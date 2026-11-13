@@ -1,0 +1,87 @@
+services:
+  postgres:
+    image: postgres:16
+    # Values come from the .env file next to this one (copy .env.example to .env).
+    # ":?" makes compose stop with a clear error if a variable is missing.
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  control-plane:
+    build: ./control-plane
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  storefront:
+    build: ./target-app
+    image: redline-target
+    ports:
+      - "8001:8000"
+    environment:
+      ORDERS_URL: http://orders:8000
+      INVENTORY_URL: http://inventory:8000
+      REDIS_URL: redis://redis:6379
+      CONTROL_PLANE_URL: http://control-plane:8000
+    depends_on:
+      redis:
+        condition: service_healthy
+      orders:
+        condition: service_started
+      inventory:
+        condition: service_started
+
+  orders:
+    build: ./target-app
+    image: redline-target
+    command: ["uvicorn", "services.orders.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      REDIS_URL: redis://redis:6379
+      CONTROL_PLANE_URL: http://control-plane:8000
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  inventory:
+    build: ./target-app
+    image: redline-target
+    command: ["uvicorn", "services.inventory.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      REDIS_URL: redis://redis:6379
+      CONTROL_PLANE_URL: http://control-plane:8000
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  loadgen:
+    build: ./target-app
+    image: redline-target
+    command: ["python", "-m", "loadgen.loadgen"]
+    environment:
+      STOREFRONT_URL: http://storefront:8000
+    depends_on:
+      storefront:
+        condition: service_started
+
+volumes:
+  pgdata:
