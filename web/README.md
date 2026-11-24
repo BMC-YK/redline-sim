@@ -6,10 +6,10 @@ The React and TypeScript SPA opens on Launcher and checks whether the control pl
 
 Use Python 3.12 or newer and Node.js 20.19+ or 22.12+.
 
-From the repository root, install and start the control plane in a Python environment:
+From the repository root, install the control plane's runtime dependencies in an active Python virtual environment and start the server:
 
 ```sh
-python -m pip install -e ./control-plane
+python -m pip install fastapi "uvicorn[standard]"
 python -m uvicorn app.main:app --app-dir control-plane --port 8000
 ```
 

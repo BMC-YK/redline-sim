@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { checkControlPlane } from "../api/client";
 
 type Status = "checking" | "connected" | "unavailable";
@@ -12,24 +12,34 @@ const statusLabels: Record<Status, string> = {
 export default function Launcher() {
   const [status, setStatus] = useState<Status>("checking");
   const [attempt, setAttempt] = useState(0);
+  const statusRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    let active = true;
 
-    checkControlPlane(signal).then(
-      () => {
-        if (!controller.signal.aborted) setStatus("connected");
-      },
-      () => {
-        if (!controller.signal.aborted) setStatus("unavailable");
-      },
-    );
+    async function check() {
+      try {
+        await checkControlPlane(controller.signal);
+        if (active) setStatus("connected");
+      } catch {
+        if (active) setStatus("unavailable");
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    }
 
-    return () => controller.abort();
+    void check();
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
   }, [attempt]);
 
   function retry() {
+    statusRef.current?.focus();
     setStatus("checking");
     setAttempt((previous) => previous + 1);
   }
@@ -40,7 +50,13 @@ export default function Launcher() {
       <section className="health" aria-labelledby="health-title">
         <h2 id="health-title">Control plane</h2>
         <div className="health-result">
-          <span role="status" className="health-status" data-status={status}>
+          <span
+            ref={statusRef}
+            tabIndex={-1}
+            role="status"
+            className="health-status"
+            data-status={status}
+          >
             {statusLabels[status]}
           </span>
           {status === "unavailable" && <button onClick={retry}>Retry</button>}
