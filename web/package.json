@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:preview": "vite --mode launcher-preview",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build",
     "generate:api": "openapi-typescript http://127.0.0.1:8000/openapi.json -o src/api/schema.d.ts",
