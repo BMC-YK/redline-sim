@@ -18,7 +18,7 @@ function EventFeed({ runId, token }: { runId: string; token: string }) {
     <section aria-labelledby="run-events-heading">
       <h2 id="run-events-heading">Run events</h2>
       <p role="status">{connectionLabels[connection]}</p>
-      {gap && <p>Some events may have been missed while disconnected.</p>}
+      {gap && <p>Replaying missed events when the stream reconnects.</p>}
       <ol>
         {events.map((event) => (
           <li key={event.type === "alert" ? `alert-${event.telemetry_id}` : `sample-${event.id}`}>

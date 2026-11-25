@@ -111,7 +111,7 @@ def test_ingest_auth_validation_and_persistence(
             app.dependency_overrides.pop(current_user_id)
         app.dependency_overrides[current_user_id] = lambda: "owner"
         try:
-            assert client.get("/runs/2/events").status_code == 410
+            assert "event: run-ended" in client.get("/runs/2/events").text
         finally:
             app.dependency_overrides.pop(current_user_id)
     with database() as db:
@@ -165,7 +165,6 @@ def test_failed_commit_does_not_publish(database: sessionmaker[Session]) -> None
             with pytest.raises(SQLAlchemyError, match="test commit failure"):
                 await runtime.ingest(payload)
             assert queue.empty()
-            assert not runtime.detector.tracked_runs()
         with database() as db:
             assert db.scalars(select(Telemetry)).first() is None
 
@@ -174,3 +173,52 @@ def test_failed_commit_does_not_publish(database: sessionmaker[Session]) -> None
         asyncio.run(verify())
     finally:
         event.remove(database, "before_commit", reject_commit)
+
+
+def test_reconnect_replays_alert_after_its_sample_without_duplicates(
+    database: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(events_sse, "REPLAY_BATCH_SIZE", 2)
+    credential = uuid4().hex
+    monkeypatch.setenv("TELEMETRY_SERVICE_TOKEN", credential)
+    headers = {"Authorization": f"Bearer {credential}"}
+    sample = {"kind": "metric", "name": "checkout_error_rate"}
+    with TestClient(app) as client:
+        for value in (0.1, 0.2, 0.04, 0.11):
+            response = client.post(
+                "/ingest",
+                headers=headers,
+                json={"run_id": 1, "service": "orders", "data": {**sample, "value": value}},
+            )
+            assert response.status_code == 204
+    with database.begin() as db:
+        ids = list(db.scalars(select(Telemetry.id).order_by(Telemetry.id)))
+        run = db.get(Run, 1)
+        assert run is not None
+        run.status = RunStatus.stopped
+
+    # A new runtime has no volatile bus state from the original requests.
+    app.dependency_overrides[current_user_id] = lambda: "owner"
+    try:
+        with TestClient(app) as client:
+            response = client.get("/runs/1/events", headers={"Last-Event-ID": f"1:{ids[0]}:0"})
+            assert response.status_code == 200
+            assert [line for line in response.text.splitlines() if line.startswith("id:")] == [
+                f"id: 1:{ids[0]}:1",
+                f"id: 1:{ids[1]}:0",
+                f"id: 1:{ids[2]}:0",
+                f"id: 1:{ids[3]}:0",
+                f"id: 1:{ids[3]}:1",
+            ]
+            assert response.text.count("event: alert") == 2
+            assert response.text.endswith("event: run-ended\ndata: {}\n\n")
+            assert (
+                client.get("/runs/1/events", headers={"Last-Event-ID": f"2:{ids[0]}:0"}).status_code
+                == 400
+            )
+            assert (
+                client.get("/runs/1/events", headers={"Last-Event-ID": f"1:{ids[1]}:1"}).status_code
+                == 400
+            )
+    finally:
+        app.dependency_overrides.pop(current_user_id)

@@ -262,7 +262,9 @@ export interface operations {
     run_events_runs__run_id__events_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "last-event-id"?: string | null;
+            };
             path: {
                 run_id: number;
             };
@@ -279,8 +281,8 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description The run has ended */
-            410: {
+            /** @description Invalid Last-Event-ID */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
