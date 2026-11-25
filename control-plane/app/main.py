@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from app.api import actions, events_sse, ingest
+from app.api import actions, events_sse, ingest, scenarios
 from app.api.ingest import TelemetryRuntime
 
 
@@ -28,10 +28,12 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(actions.router)
 app.include_router(ingest.router)
 app.include_router(events_sse.router)
+app.include_router(scenarios.router)
 
 
 class HealthResponse(BaseModel):
     status: Literal["ok"]
+
 
 
 @app.get("/health")

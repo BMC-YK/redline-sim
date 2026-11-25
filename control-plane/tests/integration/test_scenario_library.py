@@ -1,0 +1,105 @@
+import os
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from app.db.models import Base, ScenarioSpec, SpecSource
+from app.db.session import get_db
+from app.main import app
+from app.scenarios.curated import SPEC_DIRECTORY, CuratedImportError, import_curated
+from app.scenarios.factory import build_commands
+from app.scenarios.spec import ScenarioDefinition
+
+
+@pytest.fixture
+def sessions() -> Iterator[sessionmaker[Session]]:
+    url = os.environ.get("RL25_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set RL25_TEST_DATABASE_URL to run the Postgres scenario library tests.")
+    schema = f"rl25_{uuid4().hex}"
+    admin = create_engine(url)
+    engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+    try:
+        with admin.begin() as connection:
+            connection.execute(CreateSchema(schema))
+        Base.metadata.create_all(engine)
+        yield sessionmaker(engine)
+    finally:
+        engine.dispose()
+        with admin.begin() as connection:
+            connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+        admin.dispose()
+
+
+def test_import_and_public_list(sessions: sessionmaker[Session], tmp_path: Path) -> None:
+    def seed() -> dict[str, int]:
+        with sessions() as db:
+            return import_curated(db)
+
+    def override_db() -> Iterator[Session]:
+        with sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        with TestClient(app) as client:
+            assert client.get("/scenarios").json() == []
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                first, second = [
+                    future.result() for future in (executor.submit(seed), executor.submit(seed))
+                ]
+            assert first == second == seed()
+
+            with sessions() as db:
+                rows = db.scalars(select(ScenarioSpec).order_by(ScenarioSpec.id)).all()
+                assert len(rows) == 3
+                public = [
+                    {"id": row.id, "title": row.title, "difficulty": row.difficulty.value}
+                    for row in rows
+                ]
+                for row in rows:
+                    spec = ScenarioDefinition.model_validate(
+                        {field: getattr(row, field) for field in ScenarioDefinition.model_fields}
+                    )
+                    assert build_commands(spec)[0].settings["kind"] == row.fault["kind"]
+                db.add(
+                    ScenarioSpec(
+                        title="Unvalidated draft",
+                        difficulty=rows[0].difficulty,
+                        learning_goal=rows[0].learning_goal,
+                        fault=rows[0].fault,
+                        alert_text=rows[0].alert_text,
+                        answer_key=rows[0].answer_key,
+                        source=SpecSource.generated,
+                    )
+                )
+                db.commit()
+
+            assert client.get("/scenarios").json() == public
+            properties = client.get("/openapi.json").json()["components"]["schemas"][
+                "ScenarioSummary"
+            ]["properties"]
+            assert set(properties) == {"id", "title", "difficulty"}
+
+            original = (SPEC_DIRECTORY / "f1_db_failure.yaml").read_text(encoding="utf-8")
+            (tmp_path / "new.yaml").write_text(
+                original.replace("orders-db-pool-v1", "aaa-new-v1"), encoding="utf-8"
+            )
+            (tmp_path / "changed.yaml").write_text(
+                original.replace("Checkout errors increased.", "New alert."), encoding="utf-8"
+            )
+            with sessions() as db, pytest.raises(CuratedImportError, match="has changed"):
+                import_curated(db, tmp_path)
+            (tmp_path / "changed.yaml").write_text("invalid: true", encoding="utf-8")
+            with sessions() as db, pytest.raises(CuratedImportError, match="changed.yaml"):
+                import_curated(db, tmp_path)
+            assert client.get("/scenarios").json() == public
+    finally:
+        app.dependency_overrides.pop(get_db, None)

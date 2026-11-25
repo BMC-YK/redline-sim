@@ -144,6 +144,7 @@ class ScenarioSpec(Base):
     __tablename__ = "scenario_specs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    curated_key: Mapped[str | None] = mapped_column(String(100), unique=True)
     title: Mapped[str] = mapped_column(String(200))
     difficulty: Mapped[Difficulty] = mapped_column(Enum(Difficulty, name="difficulty"))
     learning_goal: Mapped[str] = mapped_column(Text)

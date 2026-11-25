@@ -1,5 +1,6 @@
 # control-plane
 
+
 ## Live telemetry
 
 Send `POST /ingest` with a service bearer token matching `TELEMETRY_SERVICE_TOKEN`. Leave that variable unset to disable ingest. The browser must never receive the service token.
@@ -17,5 +18,22 @@ Supported services are `storefront`, `orders`, and `inventory`. A log uses `data
 The stream checks run status on idle heartbeats (every 15 seconds) and sends `run-ended` before closing when the run has finished. New requests for an owned, finished run return HTTP 410. The server closes blocked sends after 10 seconds, and Live Console reconnects after 35 seconds without stream bytes.
 
 To run the PostgreSQL telemetry tests, point `TELEMETRY_TEST_DATABASE_URL` at a disposable Postgres database and run `uv run pytest tests/integration/test_telemetry_ingest.py` from this directory.
+
+## Curated scenarios
+
+With `DATABASE_URL` pointing to Postgres, run these commands from `control-plane/`:
+
+```sh
+uv sync --locked
+uv run alembic upgrade head
+uv run python -m app.scenarios.curated
+```
+
+The importer validates the YAML files as a batch before writing. Each YAML slug identifies an immutable definition. Re-importing identical content preserves the ID. Use a new key for revised content so historical runs retain their original answer keys. Removing a YAML file leaves its database row in place.
+
+`GET /scenarios` lists validated scenarios as an array of ID, title, and difficulty. The endpoint currently has no auth dependency because Firebase verification is pending. It returns no private spec fields.
+
+The Factory builds `inject_fault` and `inject_decoy` commands for the Scenario Runner to submit with system origin through the Approval Gate. Each command carries its `kind` and the settings for that kind. These names and settings are provisional until the target admin contract is implemented. The Factory does not call the target.
+
 
 The FastAPI server that runs on Cloud Run and orchestrates every drill. It serves the REST API and the live SSE stream, receives telemetry from the target app, and hosts the in-process Event Bus. Inside it, the Runner starts and stops runs, the Approval Gate is the only code allowed to change the target, and the Referee holds the answer key, grades responders and trainees, and guarantees cleanup. It also contains the three responders (runbook bot, single agent, 3-agent team), the Red Director and its validator, the Scribe that writes postmortems, the benchmark runner, and the database models and migrations.
