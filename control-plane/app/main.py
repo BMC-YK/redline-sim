@@ -29,7 +29,6 @@ app.include_router(actions.router)
 app.include_router(ingest.router)
 app.include_router(events_sse.router)
 
-
 class HealthResponse(BaseModel):
     status: Literal["ok"]
 

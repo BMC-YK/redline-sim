@@ -35,3 +35,13 @@ def test_subclass_without_risk_is_rejected() -> None:
 
         class Broken(Command):
             name = "broken"
+
+
+def test_fake_target_applies_each_idempotency_key_once() -> None:
+    target = FakeTargetClient()
+    RestartService(service="orders").execute(target, idempotency_key="action-1")
+    RestartService(service="orders").execute(target, idempotency_key="action-1")
+    RestartService(service="orders").execute(target, idempotency_key="action-2")
+
+    assert target.attempts == 3
+    assert target.commands == ["restart_service", "restart_service"]  # action-1 once, action-2 once

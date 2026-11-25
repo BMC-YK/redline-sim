@@ -199,7 +199,9 @@ class ApprovalGate:
 
     def _execute(self, action: Action, command: Command) -> None:
         try:
-            command.execute(self.target)
+            # Keyed by action id: if this transaction fails to commit after the
+            # target applied the command, a retry won't apply it a second time.
+            command.execute(self.target, idempotency_key=f"action-{action.id}")
         except TargetError as exc:
             action.status = ActionStatus.failed
             log.warning("action %s (%s) failed on target: %s", action.id, action.command, exc)

@@ -1,7 +1,13 @@
 import createClient from "openapi-fetch";
 import type { paths } from "./schema";
 
-export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/+$/, "");
+declare const __LAUNCHER_PREVIEW__: boolean;
+
+export const isLauncherPreview = __LAUNCHER_PREVIEW__;
+export const apiBaseUrl = (
+  (isLauncherPreview ? undefined : import.meta.env.VITE_API_BASE_URL) || "/api"
+).replace(/\/+$/, "");
+
 const api = createClient<paths>({ baseUrl: apiBaseUrl });
 
 export async function checkControlPlane(signal: AbortSignal): Promise<void> {

@@ -23,7 +23,21 @@ npm run dev
 
 Open the URL printed by Vite. Launcher calls `GET /api/health`. The development proxy forwards it to `GET /health` on port 8000. Stop the control plane to see the failure state, then restart it and choose Retry.
 
+### Launcher preview
+
+From `web/`, run `npm run dev:preview` to try the Launcher without a control plane. This opt-in Vite development mode serves fixture scenarios and simulates Start and Reset on the same origin, regardless of `VITE_API_BASE_URL`. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
+
 ## API types and build
+
+The Launcher uses the following provisional contract while the backend routes are being implemented:
+
+| Request | Expected data |
+| --- | --- |
+| `GET /scenarios` | A JSON array with positive integer `id`, string `title`, and `difficulty` of `easy`, `medium`, or `hard`. |
+| `POST /runs` | Sends `spec_id`, `responder`, `mode: "training"`, `approval_policy: "manual"`, and an integer `seed`. Expects a JSON object with a positive integer `id`. |
+| `POST /environment/reset` | Sends an empty request and expects `204 No Content` to confirm completion. |
+
+The shell's local control plane currently implements `/health`. Once the routes are in OpenAPI, regenerate the schema, confirm the Firebase authentication requirements and reset completion semantics, and verify all three calls against the backend. The server should omit answer keys from the scenario list.
 
 With the control plane running on port 8000, run `npm run generate:api` from `web/` and commit the updated `src/api/schema.d.ts`. Run `npm run check:api` to check the generated types against the live OpenAPI schema. A clean `npm ci` and `npm run build` use the committed types and can run with the control plane offline.
 

@@ -86,3 +86,65 @@ button {
   font: inherit;
   cursor: pointer;
 }
+
+.launcher-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 1rem;
+  margin-bottom: 1rem;
+  align-items: start;
+}
+
+.launcher-panel {
+  padding: 1.25rem;
+  border: 1px solid #d9dee7;
+  border-radius: 0.5rem;
+  background: #fff;
+}
+
+.launcher-panel h2 { margin: 0 0 1rem; }
+
+.scenario-list {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.scenario-list legend { margin-bottom: 0.5rem; }
+
+.scenario-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #e4e8ee;
+  overflow-wrap: anywhere;
+}
+
+.scenario-option:last-child { border-bottom: 0; }
+.scenario-option input { accent-color: #a92236; }
+
+.difficulty {
+  padding: 0.15rem 0.5rem;
+  border-radius: 0.25rem;
+  background: #eaf0f8;
+  color: #304968;
+  text-transform: capitalize;
+}
+
+.difficulty[data-difficulty="easy"] { background: #e6f3eb; color: #206548; }
+.difficulty[data-difficulty="hard"] { background: #f9e8eb; color: #8e2235; }
+
+.responder-control { display: grid; gap: 0.25rem; margin-bottom: 0.75rem; }
+.responder-control select { padding: 0.35rem; font: inherit; }
+.start-run { background: #a92236; color: #fff; border-color: #a92236; }
+button:disabled,
+button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
+.reset-environment { border-top: 1px solid #e4e8ee; margin-top: 1rem; }
+.launcher-status:empty { margin: 0; }
+
+@media (max-width: 44rem) {
+  .launcher-layout { grid-template-columns: minmax(0, 1fr); }
+}
