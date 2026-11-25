@@ -1,0 +1,12 @@
+# gitleaks config: the default rules, plus known false positives.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known non-secrets"
+regexTarget = "line"
+regexes = [
+  # Scenario spec IDs, e.g. `key: inventory-crash-loop-v1`. The generic-api-key
+  # rule fires on any `key:` with a random-looking value.
+  '''^key: [a-z0-9][a-z0-9-]*$''',
+]
