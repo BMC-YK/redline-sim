@@ -8,7 +8,10 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER}"]
+      # -h 127.0.0.1 checks over TCP, like the control plane connects. On a fresh
+      # volume Postgres first runs a socket-only init server, which a socket
+      # check would wrongly report as ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "${POSTGRES_USER}", "-d", "${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
