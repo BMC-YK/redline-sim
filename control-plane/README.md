@@ -1,5 +1,15 @@
 # control-plane
 
+## Scenario Runner
+
+`POST /runs` accepts a validated spec ID, responder, seed, and training/manual approval. Start returns 503 until the hosting app configures `app.state.runner_services` before startup. The Firebase dependency must return the authenticated user's existing database ID. The runner starts the selected responder on the first alert for the run.
+
+`GET /runs/{id}` returns the owner's lifecycle phase. `POST /runs/{id}/stop` records Stop durably and returns 202 while cleanup is pending. The five-minute execution deadline includes setup. Cleanup has a separate 30-second budget. The install requires a single supervising process, which also owns the in-process Event Bus. PostgreSQL prevents a second process from reserving the same environment.
+
+Traffic start and stop must be idempotent for a run ID. Implement transport-level deadlines for target, load generator, and responder adapters. The Referee's `quiesce` must confirm that no delayed target mutations can arrive. Its `restore` must confirm the environment is back at baseline. An uncertain or failed cleanup leaves the reservation held. To recover, stop the previous worker, then call the operator-only `ScenarioRunner.recover(run_id, previous_owner)` hook with configured adapters and the owner from `run_reservations`. It retries and verifies restoration before releasing the reservation. No browser endpoint can release it.
+
+Set `RUNNER_TEST_DATABASE_URL` to a disposable PostgreSQL database and run `uv run pytest tests/integration/test_scenario_runner.py` to test the lifecycle with fake adapters.
+
 
 ## Live telemetry
 

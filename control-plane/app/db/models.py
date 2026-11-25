@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -208,6 +209,18 @@ class Run(Base):
     postmortem: Mapped["Postmortem | None"] = relationship(
         back_populates="run", passive_deletes=True
     )
+
+
+class RunReservation(Base):
+    __tablename__ = "run_reservations"
+    __table_args__ = (CheckConstraint("slot = 1", name="single_slot"),)
+
+    slot: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    owner: Mapped[str | None] = mapped_column(String(32))
+    phase: Mapped[str] = mapped_column(String(24), default="idle")
+    deadline: Mapped[datetime | None]
+    outcome: Mapped[str | None] = mapped_column(String(16))
 
 
 class Fault(Base):
