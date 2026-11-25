@@ -1,4 +1,4 @@
-key: orders-db-pool-v1
+slug: orders-db-pool-v1
 title: Orders database connection failure
 difficulty: easy
 learning_goal: Recognize connection-pool exhaustion in Orders.

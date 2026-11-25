@@ -1,4 +1,4 @@
-key: checkout-latency-v1
+slug: checkout-latency-v1
 title: Slow Inventory dependency
 difficulty: hard
 learning_goal: Trace checkout latency through Orders to Inventory.

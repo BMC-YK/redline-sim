@@ -10,7 +10,7 @@ uv run alembic upgrade head
 uv run python -m app.scenarios.curated
 ```
 
-The importer validates the YAML files as a batch before writing. Each curated key identifies an immutable definition. Re-importing identical content preserves the ID. Use a new key for revised content so historical runs retain their original answer keys. Removing a YAML file leaves its database row in place.
+The importer validates the YAML files as a batch before writing. Each YAML slug identifies an immutable definition. Re-importing identical content preserves the ID. Use a new key for revised content so historical runs retain their original answer keys. Removing a YAML file leaves its database row in place.
 
 `GET /scenarios` lists validated scenarios as an array of ID, title, and difficulty. The endpoint currently has no auth dependency because Firebase verification is pending. It returns no private spec fields.
 

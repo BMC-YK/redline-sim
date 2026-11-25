@@ -114,4 +114,4 @@ class ScenarioDefinition(SpecModel):
 
 
 class CuratedScenario(ScenarioDefinition):
-    key: CuratedKey
+    slug: CuratedKey

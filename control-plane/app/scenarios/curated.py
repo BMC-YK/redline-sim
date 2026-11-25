@@ -43,11 +43,11 @@ def load_curated(directory: Path = SPEC_DIRECTORY) -> list[CuratedScenario]:
             spec = CuratedScenario.model_validate(
                 yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
             )
-            if spec.key in specs:
-                raise CuratedImportError(f"duplicate curated key {spec.key!r}")
+            if spec.slug in specs:
+                raise CuratedImportError(f"duplicate curated key {spec.slug!r}")
         except (OSError, ValueError, yaml.YAMLError) as exc:
             raise CuratedImportError(f"{path}: {exc}") from exc
-        specs[spec.key] = spec
+        specs[spec.slug] = spec
     return list(specs.values())
 
 
@@ -55,25 +55,25 @@ def import_curated(db: Session, directory: Path = SPEC_DIRECTORY) -> dict[str, i
     specs = load_curated(directory)
     ids: dict[str, int] = {}
     with db.begin():
-        for spec in sorted(specs, key=lambda item: item.key):
-            values = spec.model_dump(mode="json", exclude={"key"})
+        for spec in sorted(specs, key=lambda item: item.slug):
+            values = spec.model_dump(mode="json", exclude={"slug"})
             values.update(difficulty=spec.difficulty, source=SpecSource.curated, validated=True)
             statement = (
                 insert(ScenarioSpec)
-                .values(curated_key=spec.key, **values)
+                .values(curated_key=spec.slug, **values)
                 .on_conflict_do_nothing(index_elements=[ScenarioSpec.curated_key])
                 .returning(ScenarioSpec.id)
             )
             new_id = db.scalar(statement)
             if new_id is not None:
-                ids[spec.key] = new_id
+                ids[spec.slug] = new_id
                 continue
             existing = db.scalars(
-                select(ScenarioSpec).where(ScenarioSpec.curated_key == spec.key)
+                select(ScenarioSpec).where(ScenarioSpec.curated_key == spec.slug)
             ).one()
             if any(getattr(existing, name) != value for name, value in values.items()):
-                raise CuratedImportError(f"{spec.key!r} has changed. Use a new curated key.")
-            ids[spec.key] = existing.id
+                raise CuratedImportError(f"{spec.slug!r} has changed. Use a new curated key.")
+            ids[spec.slug] = existing.id
     return ids
 
 
