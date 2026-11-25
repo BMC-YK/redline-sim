@@ -1,0 +1,17 @@
+key: inventory-crash-loop-v1
+title: Inventory crash loop
+difficulty: medium
+learning_goal: Distinguish an Inventory crash loop from unrelated warning logs.
+fault:
+  kind: f3_crash_loop
+  leak_kib_per_request: 8192
+decoys:
+  - kind: d1_noisy_warnings
+    service: storefront
+    message: Cache warmup warning.
+alert_text: Inventory has intermittent errors.
+answer_key:
+  true_cause: A leaking Inventory feature triggers repeated restarts.
+  correct_fix: disable_leak_and_restart
+  decoy_explanations:
+    d1_noisy_warnings: Storefront cache warnings do not explain Inventory restarts.

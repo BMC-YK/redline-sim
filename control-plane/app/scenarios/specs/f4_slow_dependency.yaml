@@ -1,0 +1,21 @@
+key: checkout-latency-v1
+title: Slow Inventory dependency
+difficulty: hard
+learning_goal: Trace checkout latency through Orders to Inventory.
+fault:
+  kind: f4_slow_dependency
+  delay_ms: 2500
+decoys:
+  - kind: d2_innocent_deploy
+    service: storefront
+    version: catalog-labels-v2
+  - kind: d3_slow_side_endpoint
+    endpoint: /catalog
+    delay_ms: 750
+alert_text: Checkout latency exceeded its threshold.
+answer_key:
+  true_cause: Inventory responses on the checkout path are delayed.
+  correct_fix: enable_orders_timeout_fallback
+  decoy_explanations:
+    d2_innocent_deploy: The Storefront deploy changed catalog labels only.
+    d3_slow_side_endpoint: Catalog requests are outside the checkout path.

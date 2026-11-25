@@ -1,0 +1,11 @@
+key: orders-db-pool-v1
+title: Orders database connection failure
+difficulty: easy
+learning_goal: Recognize connection-pool exhaustion in Orders.
+fault:
+  kind: f1_db_failure
+  pool_size: 1
+alert_text: Checkout errors increased.
+answer_key:
+  true_cause: The Orders database pool has only one connection.
+  correct_fix: revert_orders_db_config
