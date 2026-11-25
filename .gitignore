@@ -99,6 +99,7 @@ docs/_build/
 /site
 .pybuilder/
 target/
+!control-plane/app/target/
 .ipynb_checkpoints
 profile_default/
 ipython_config.py
