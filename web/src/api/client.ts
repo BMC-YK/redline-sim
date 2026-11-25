@@ -1,9 +1,8 @@
 import createClient from "openapi-fetch";
 import type { paths } from "./schema";
 
-const api = createClient<paths>({
-  baseUrl: import.meta.env.VITE_API_BASE_URL || "/api",
-});
+export const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/+$/, "");
+const api = createClient<paths>({ baseUrl: apiBaseUrl });
 
 export async function checkControlPlane(signal: AbortSignal): Promise<void> {
   const { data, response } = await api.GET("/health", { signal });

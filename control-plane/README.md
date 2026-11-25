@@ -1,3 +1,21 @@
 # control-plane
 
+## Live telemetry
+
+Send `POST /ingest` with a service bearer token matching `TELEMETRY_SERVICE_TOKEN`. Leave that variable unset to disable ingest. The browser must never receive the service token.
+
+Example metric body for an active run:
+
+```json
+{"run_id":1,"service":"orders","data":{"kind":"metric","name":"checkout_error_rate","value":0.08}}
+```
+
+Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. An alert fires strictly above the threshold and re-arms at or below it. Detector state starts empty on restart.
+
+`GET /runs/{id}/events` sends live telemetry and alerts to the authenticated run owner. The Firebase verifier and browser sign-in provider still need wiring. Use verified test identities in integration tests. SSE has no replay, and reconnects can miss events. Acknowledged ingest writes are stored in Postgres. Delivery after commit is best effort and the in-process bus requires one worker and one replica. Avoid automatically retrying an ingest whose outcome is unknown.
+
+The stream checks run status on idle heartbeats (every 15 seconds) and sends `run-ended` before closing when the run has finished. New requests for an owned, finished run return HTTP 410. The server closes blocked sends after 10 seconds, and Live Console reconnects after 35 seconds without stream bytes.
+
+To run the PostgreSQL telemetry tests, point `TELEMETRY_TEST_DATABASE_URL` at a disposable Postgres database and run `uv run pytest tests/integration/test_telemetry_ingest.py` from this directory.
+
 The FastAPI server that runs on Cloud Run and orchestrates every drill. It serves the REST API and the live SSE stream, receives telemetry from the target app, and hosts the in-process Event Bus. Inside it, the Runner starts and stops runs, the Approval Gate is the only code allowed to change the target, and the Referee holds the answer key, grades responders and trainees, and guarantees cleanup. It also contains the three responders (runbook bot, single agent, 3-agent team), the Red Director and its validator, the Scribe that writes postmortems, the benchmark runner, and the database models and migrations.
