@@ -1,0 +1,248 @@
+"""The Approval Gate: the only code allowed to send Commands to the target app.
+
+Rules for a submitted command:
+  system command            -> executed immediately
+  agent, low risk           -> executed immediately
+  agent, high risk, bench.  -> executed immediately, logged as auto_approve
+  agent, high risk, training-> held as pending until a human decides, or it is
+                               denied automatically after `timeout`
+
+Every command becomes a row in `actions` (that is the log), and every
+approve/deny/timeout/auto_approve becomes a row in `decisions`.
+
+The gate never commits: the caller owns the transaction. Time comes from an
+injected clock so tests can move it forward instead of waiting.
+"""
+
+import asyncio
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Protocol
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.commands.base import Command, UnknownCommandError
+from app.config import APPROVAL_TIMEOUT_SECONDS
+from app.db.models import (
+    Action,
+    ActionOrigin,
+    ActionRisk,
+    ActionStatus,
+    Decision,
+    Run,
+    RunMode,
+    Verdict,
+)
+from app.target.client import TargetClient, TargetError
+
+log = logging.getLogger(__name__)
+
+
+class Clock(Protocol):
+    def now(self) -> datetime: ...
+
+
+class SystemClock:
+    def now(self) -> datetime:
+        return datetime.now(UTC)
+
+
+class GateError(Exception):
+    """Base class for errors the API turns into 4xx responses."""
+
+
+class ActionNotFoundError(GateError):
+    pass
+
+
+class ActionNotPendingError(GateError):
+    """The action was already decided, timed out, cancelled or never needed a decision."""
+
+
+class RunNotFoundError(GateError):
+    pass
+
+
+HUMAN_VERDICTS = (Verdict.approve, Verdict.deny)
+
+
+@dataclass
+class ApprovalGate:
+    target: TargetClient
+    clock: Clock = field(default_factory=SystemClock)
+    timeout: timedelta = timedelta(seconds=APPROVAL_TIMEOUT_SECONDS)
+
+    # ------------------------------------------------------------ submit
+
+    def submit(
+        self,
+        db: Session,
+        run_id: int,
+        command: Command,
+        origin: ActionOrigin,
+        reasoning: str | None = None,
+        cited_event_ids: Sequence[int] = (),
+    ) -> Action:
+        """Log a command and either run it now or hold it for a human."""
+        run = db.get(Run, run_id)
+        if run is None:
+            raise RunNotFoundError(run_id)
+
+        now = self.clock.now()
+        action = Action(
+            run_id=run_id,
+            command=command.name,
+            settings=command.settings,
+            origin=origin,
+            risk=command.risk,
+            reasoning=reasoning,
+            cited_event_ids=list(cited_event_ids),
+            status=ActionStatus.pending,
+            created_at=now,
+        )
+        db.add(action)
+        db.flush()  # assigns action.id
+
+        if origin is ActionOrigin.system or command.risk is ActionRisk.low:
+            self._execute(action, command)
+        elif run.mode is RunMode.benchmark:
+            self._record_decision(db, action, Verdict.auto_approve, user_id=None, now=now)
+            self._execute(action, command)
+        else:
+            log.info("action %s (%s) waiting for approval", action.id, action.command)
+
+        return action
+
+    # ------------------------------------------------------------ decide
+
+    def decide(
+        self,
+        db: Session,
+        action_id: int,
+        verdict: Verdict,
+        user_id: str,
+        reason: str | None = None,
+    ) -> Action:
+        """Apply a human's approve/deny to a pending action."""
+        if verdict not in HUMAN_VERDICTS:
+            raise ValueError(f"a human can only approve or deny, not {verdict.value}")
+
+        # Lock the row so two simultaneous decisions cannot both succeed.
+        action = db.get(Action, action_id, with_for_update=True)
+        if action is None:
+            raise ActionNotFoundError(action_id)
+
+        now = self.clock.now()
+        # A decision that arrives after the deadline loses, even if the
+        # background expiry has not run yet.
+        if action.status is ActionStatus.pending and self._is_expired(action, now):
+            self._deny_for_timeout(db, action, now)
+
+        if action.status is not ActionStatus.pending:
+            raise ActionNotPendingError(f"action {action_id} is {action.status.value}")
+
+        self._record_decision(db, action, verdict, user_id=user_id, now=now, reason=reason)
+        if verdict is Verdict.approve:
+            try:
+                command = Command.from_saved(action.command, action.settings)
+            except UnknownCommandError:
+                log.error("action %s: no Command class named %r", action.id, action.command)
+                action.status = ActionStatus.failed
+            else:
+                self._execute(action, command)
+        else:
+            action.status = ActionStatus.denied
+            log.info("action %s denied by %s", action.id, user_id)
+        return action
+
+    # ------------------------------------------------------- timeouts / stop
+
+    def expire_pending(self, db: Session) -> list[Action]:
+        """Deny every pending action older than the timeout. Call this periodically."""
+        now = self.clock.now()
+        overdue = db.scalars(
+            select(Action)
+            .where(
+                Action.status == ActionStatus.pending,
+                Action.created_at <= now - self.timeout,
+            )
+            .with_for_update(skip_locked=True)
+        ).all()
+        for action in overdue:
+            self._deny_for_timeout(db, action, now)
+        return list(overdue)
+
+    def cancel_pending(self, db: Session, run_id: int) -> list[Action]:
+        """Cancel a run's pending actions (used when the run is stopped)."""
+        pending = db.scalars(
+            select(Action)
+            .where(Action.run_id == run_id, Action.status == ActionStatus.pending)
+            .with_for_update()
+        ).all()
+        for action in pending:
+            action.status = ActionStatus.cancelled
+            log.info("action %s cancelled: run %s stopped", action.id, run_id)
+        return list(pending)
+
+    # ------------------------------------------------------------ helpers
+
+    def _is_expired(self, action: Action, now: datetime) -> bool:
+        return now >= action.created_at + self.timeout
+
+    def _deny_for_timeout(self, db: Session, action: Action, now: datetime) -> None:
+        self._record_decision(db, action, Verdict.timeout, user_id=None, now=now)
+        action.status = ActionStatus.denied
+        log.info("action %s denied automatically after %s", action.id, self.timeout)
+
+    def _execute(self, action: Action, command: Command) -> None:
+        try:
+            # Keyed by action id: if this transaction fails to commit after the
+            # target applied the command, a retry won't apply it a second time.
+            command.execute(self.target, idempotency_key=f"action-{action.id}")
+        except TargetError as exc:
+            action.status = ActionStatus.failed
+            log.warning("action %s (%s) failed on target: %s", action.id, action.command, exc)
+        else:
+            action.status = ActionStatus.executed
+            log.info("action %s (%s) executed", action.id, action.command)
+
+    def _record_decision(
+        self,
+        db: Session,
+        action: Action,
+        verdict: Verdict,
+        user_id: str | None,
+        now: datetime,
+        reason: str | None = None,
+    ) -> None:
+        db.add(
+            Decision(
+                action_id=action.id,
+                run_id=action.run_id,
+                created_by=user_id,
+                verdict=verdict,
+                reason=reason,
+                shown_at=action.created_at,
+                decided_at=now,
+                correct=None,  # the Referee grades it later
+            )
+        )
+
+
+async def auto_deny_loop(
+    gate: ApprovalGate, session_factory: Callable[[], Session], interval: float = 1.0
+) -> None:
+    """Background task: every `interval` seconds, deny overdue pending actions.
+    Start it with asyncio.create_task() in the app's lifespan."""
+    while True:
+        await asyncio.to_thread(_expire_once, gate, session_factory)
+        await asyncio.sleep(interval)
+
+
+def _expire_once(gate: ApprovalGate, session_factory: Callable[[], Session]) -> None:
+    with session_factory() as db:
+        if gate.expire_pending(db):
+            db.commit()

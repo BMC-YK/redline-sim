@@ -115,12 +115,15 @@ class ActionStatus(enum.Enum):
     pending = "pending"
     executed = "executed"
     denied = "denied"
+    failed = "failed"  # approved, but the target returned an error
+    cancelled = "cancelled"  # still pending when the run was stopped
 
 
 class Verdict(enum.Enum):
     approve = "approve"
     deny = "deny"
     timeout = "timeout"
+    auto_approve = "auto_approve"  # high-risk command passed automatically in benchmark mode
 
 
 # Shared because it is used by two tables (runs, benchmarks): one Postgres type.
@@ -289,6 +292,8 @@ class Action(Base):
     status: Mapped[ActionStatus] = mapped_column(
         Enum(ActionStatus, name="action_status"), default=ActionStatus.pending
     )
+    # When the gate received it; the auto-deny timer counts from here.
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     run: Mapped[Run] = relationship(back_populates="actions")
     decision: Mapped["Decision | None"] = relationship(
@@ -314,7 +319,7 @@ class Decision(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     shown_at: Mapped[datetime]
     decided_at: Mapped[datetime | None]
-    correct: Mapped[bool]  # matched the answer key
+    correct: Mapped[bool | None]  # matched the answer key; filled in later by the Referee
 
     action: Mapped[Action] = relationship(back_populates="decision", overlaps="decisions,run")
     run: Mapped[Run] = relationship(back_populates="decisions", overlaps="decision,action")
