@@ -59,6 +59,64 @@ jobs:
       - name: Tests (pytest)
         run: uv run pytest
 
+  # Applies every migration to a real Postgres, then checks that the models
+  # and the migrations agree. Fails if someone changes models.py without
+  # generating a migration, or if a migration does not run cleanly.
+  migrations:
+    name: Migrations (alembic)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/ci
+    defaults:
+      run:
+        working-directory: control-plane
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.5.11"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: control-plane/uv.lock
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Upgrade to head
+        run: uv run alembic upgrade head
+
+      - name: Models match migrations
+        run: uv run alembic check
+
+      # Proves downgrade() works and leaves nothing behind (e.g. enum types).
+      - name: Downgrade to base and upgrade again
+        run: |
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+
+      # Tests that need a real Postgres (skipped in the job above). Runs last:
+      # the fixtures drop and recreate the tables in this database.
+      - name: Database tests
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/ci
+        run: uv run pytest
+
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
