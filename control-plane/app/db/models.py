@@ -315,6 +315,29 @@ class Decision(Base):
     run: Mapped[Run] = relationship(back_populates="decisions")
 
 
+class RefereeRecord(Base):
+    __tablename__ = "referee_records"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    answer_key: Mapped[dict[str, Any]]
+    cutoff: Mapped[datetime | None]
+    recovered_before_restore: Mapped[bool | None]
+    baseline_verified_at: Mapped[datetime | None]
+    scored_at: Mapped[datetime | None]
+
+
+class RunMutation(Base):
+    __tablename__ = "run_mutations"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    command: Mapped[str] = mapped_column(String(100))
+    settings: Mapped[dict[str, Any]]
+    dispatched_at: Mapped[datetime | None]
+    applied_at: Mapped[datetime | None]
+    reverted_at: Mapped[datetime | None]
+
+
 class Score(Base):
     """One row per run. Responder columns are filled in every run; trainee
     columns only in training runs."""

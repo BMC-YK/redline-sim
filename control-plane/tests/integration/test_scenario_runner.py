@@ -16,12 +16,11 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api.auth import current_user_id
 from app.bus.events import AlertEvent
-from app.db.models import Base, Responder, User
+from app.db.models import Base, RefereeRecord, Responder, User
 from app.gate.approval_gate import ApprovalGate
 from app.main import app
 from app.runner import run_lock, runner
 from app.scenarios.curated import import_curated
-from app.scenarios.spec import ScenarioDefinition
 from app.target.fake import FakeTargetClient
 
 
@@ -89,9 +88,17 @@ class Adapters:
         self.calls.append("quiesce")
         return True
 
-    async def restore(self, run_id: int) -> bool:
+    async def restore(self, run_id: int, owner: str) -> bool:
         self.calls.append("restore")
+        if self.restore_succeeds:
+            with run_lock.SessionLocal.begin() as db:
+                record = db.get(RefereeRecord, run_id)
+                assert record is not None
+                record.baseline_verified_at = datetime.now(UTC)
         return self.restore_succeeds
+
+    async def grade(self, run_id: int) -> bool:
+        return True
 
     def services(self) -> runner.RunnerServices:
         return runner.RunnerServices(
@@ -188,7 +195,7 @@ def test_recovery_waits_for_cancelled_cleanup_to_finish(
     released = Event()
 
     class SlowRestore(Adapters):
-        async def restore(self, run_id: int) -> bool:
+        async def restore(self, run_id: int, owner: str) -> bool:
             if not released.is_set():
                 entered.set()
                 try:
@@ -196,7 +203,7 @@ def test_recovery_waits_for_cancelled_cleanup_to_finish(
                 except asyncio.CancelledError:
                     while not released.is_set():
                         await asyncio.sleep(0.01)
-            return True
+            return await super().restore(run_id, owner)
 
     monkeypatch.setattr(app.state, "runner_services", SlowRestore().services(), raising=False)
     app.dependency_overrides[current_user_id] = lambda: "owner"
@@ -231,7 +238,7 @@ def test_interrupted_start_still_has_a_supervisor(
 
     def delayed_claim(
         ident: int, user: str, responder: Responder, seed: int, owner: str, timeout: float
-    ) -> tuple[int, ScenarioDefinition, datetime]:
+    ) -> tuple[int, int, datetime]:
         value = real_claim(ident, user, responder, seed, owner, timeout)
         run_ids.append(value[0])
         committed.set()

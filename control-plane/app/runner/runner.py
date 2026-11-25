@@ -12,12 +12,11 @@ from starlette.concurrency import run_in_threadpool
 
 from app.bus.event_bus import EventBus
 from app.commands.base import Command
-from app.db.models import ActionOrigin, ActionStatus, Responder, RunStatus
+from app.db.models import ActionOrigin, ActionStatus, Responder, RunMutation, RunStatus
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate, lock_target_writes
+from app.referee.journal import can_dispatch, mark_dispatched, operation_id
 from app.runner import run_lock
-from app.scenarios.factory import build_commands
-from app.scenarios.spec import ScenarioDefinition
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +29,11 @@ class Traffic(Protocol):
 class Referee(Protocol):
     async def recovered(self, run_id: int) -> bool: ...
     async def quiesce(self, run_id: int) -> bool: ...
-    async def restore(self, run_id: int) -> bool: ...
+    async def restore(self, run_id: int, owner: str) -> bool:
+        """Persist verified baseline evidence before returning success."""
+        ...
+
+    async def grade(self, run_id: int) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -80,14 +83,16 @@ class ScenarioRunner:
     async def _start_owned(
         self, spec_id: int, user_id: str, responder: Responder, seed: int, services: RunnerServices
     ) -> int:
-        run_id, spec, deadline = await run_in_threadpool(
+        run_id, command_count, deadline = await run_in_threadpool(
             run_lock.claim, spec_id, user_id, responder, seed, self.owner, self.timeout
         )
         if self._closing:
             await run_in_threadpool(run_lock.require_recovery, run_id, self.owner)
             return run_id
         remaining = max(0, (deadline - datetime.now(UTC)).total_seconds())
-        task = asyncio.create_task(self._supervise(run_id, spec, responder, services, remaining))
+        task = asyncio.create_task(
+            self._supervise(run_id, command_count, responder, services, remaining)
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return run_id
@@ -106,16 +111,17 @@ class ScenarioRunner:
         task.add_done_callback(done)
 
     async def _work(
-        self, run_id: int, spec: ScenarioDefinition, responder: Responder, services: RunnerServices
+        self, run_id: int, command_count: int, responder: Responder, services: RunnerServices
     ) -> RunStatus:
         if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
             return RunStatus.stopped
         with self.bus.subscribe(run_id) as events:
             await services.traffic.start(run_id)
-            for command in build_commands(spec):
+            for sequence in range(command_count):
                 if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
                     return RunStatus.stopped
-                await run_in_threadpool(self._inject, run_id, command, services.gate)
+                if not await run_in_threadpool(self._inject, run_id, sequence, services.gate):
+                    return RunStatus.stopped
             if await run_in_threadpool(run_lock.stopping, run_id, self.owner, running=True):
                 return RunStatus.stopped
             while (event := await events.get()) is not None:
@@ -133,14 +139,14 @@ class ScenarioRunner:
     async def _supervise(
         self,
         run_id: int,
-        spec: ScenarioDefinition,
+        command_count: int,
         responder: Responder,
         services: RunnerServices,
         remaining: float,
     ) -> None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + remaining
-        work = asyncio.create_task(self._work(run_id, spec, responder, services))
+        work = asyncio.create_task(self._work(run_id, command_count, responder, services))
         self._track_child(run_id, work)
         outcome = RunStatus.unresolved
         try:
@@ -168,6 +174,7 @@ class ScenarioRunner:
                 await run_in_threadpool(run_lock.require_recovery, run_id, self.owner)
                 return
             await run_in_threadpool(run_lock.finish, run_id, self.owner)
+            await self._grade(run_id, services)
         except Exception:
             # The durable reservation is retained when cleanup or finalization is uncertain.
             log.exception("Run %s requires environment recovery", run_id)
@@ -184,7 +191,9 @@ class ScenarioRunner:
                 await asyncio.gather(work, return_exceptions=True)
             await run_in_threadpool(self._cancel_pending, run_id, services.gate)
             await services.traffic.stop(run_id)
-            return await services.referee.quiesce(run_id) and await services.referee.restore(run_id)
+            return await services.referee.quiesce(run_id) and await services.referee.restore(
+                run_id, self.owner
+            )
 
         task = asyncio.create_task(cleanup())
         self._track_child(run_id, task)
@@ -206,18 +215,42 @@ class ScenarioRunner:
         try:
             if await self._bounded_cleanup(run_id, None, services):
                 await run_in_threadpool(run_lock.finish, run_id, self.owner)
+                await self._grade(run_id, services)
                 return True
         except Exception:
             log.exception("Recovery for run %s failed", run_id)
         await run_in_threadpool(run_lock.require_recovery, run_id, self.owner)
         return False
 
-    @staticmethod
-    def _inject(run_id: int, command: Command, gate: ApprovalGate) -> None:
+    async def _grade(self, run_id: int, services: RunnerServices) -> None:
+        try:
+            await services.referee.grade(run_id)
+        except Exception:
+            log.exception("Grading for run %s remains pending", run_id)
+
+    def _inject(self, run_id: int, sequence: int, gate: ApprovalGate) -> bool:
         with SessionLocal.begin() as db:
+            intent = mark_dispatched(db, run_id, self.owner, sequence)
+        if intent is None:
+            return False
+
+        with SessionLocal.begin() as db:
+            lock_target_writes(db, run_id)
+            # Stop or recovery can win between the journal commit and admission.
+            if not can_dispatch(db, run_id, self.owner):
+                return False
+            name, settings = intent
+            command = Command.from_saved(
+                name, {**settings, "operation_id": operation_id(run_id, sequence, "apply")}
+            )
             action = gate.submit(db, run_id, command, ActionOrigin.system)
+            if action.status is ActionStatus.executed:
+                item = db.get(RunMutation, (run_id, sequence))
+                assert item is not None
+                item.applied_at = datetime.now(UTC)
         if action.status is not ActionStatus.executed:
             raise RuntimeError("Scenario command did not execute")
+        return True
 
     @staticmethod
     def _cancel_pending(run_id: int, gate: ApprovalGate) -> None:

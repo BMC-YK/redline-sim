@@ -34,10 +34,12 @@ from app.db.models import (
     Decision,
     Run,
     RunMode,
+    RunMutation,
     RunReservation,
     RunStatus,
     Verdict,
 )
+from app.referee.journal import operation_id
 from app.target.client import TargetClient, TargetError
 
 log = logging.getLogger(__name__)
@@ -101,6 +103,32 @@ class ApprovalGate:
                 raise RunNotAcceptingActionsError("Run is no longer accepting actions")
         if run.status is not RunStatus.running:
             raise RunNotAcceptingActionsError("Run is no longer accepting actions")
+
+    def require_cleanup_access(self, db: Session, run_id: int, owner: str) -> None:
+        lease = db.get(RunReservation, 1, populate_existing=True)
+        if (
+            lease is None
+            or lease.run_id != run_id
+            or lease.owner != owner
+            or lease.phase != "cleaning"
+            or lease.outcome is None
+        ):
+            raise RunNotAcceptingActionsError("Run does not own the cleanup reservation")
+
+    def revert_scenario_mutation(self, db: Session, run_id: int, owner: str, sequence: int) -> None:
+        lock_target_writes(db, run_id)
+        self.require_cleanup_access(db, run_id, owner)
+        item = db.get(RunMutation, (run_id, sequence), with_for_update=True)
+        if item is None or item.dispatched_at is None or item.reverted_at is not None:
+            return
+        self.target.send(
+            "revert_injection",
+            {
+                "operation_id": operation_id(run_id, sequence, "revert"),
+                "injection_id": operation_id(run_id, sequence, "apply"),
+            },
+        )
+        item.reverted_at = self.clock.now()
 
     # ------------------------------------------------------------ submit
 
