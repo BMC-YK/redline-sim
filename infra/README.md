@@ -1,3 +1,39 @@
 # infra
 
-Cloud setup that isn't application code: scripts and notes for the GCP project (Cloud SQL, Secret Manager, Artifact Registry, Workload Identity) and the VM's startup script that installs Docker and runs the target app.
+Cloud setup that isn't application code. The deploy pipeline itself is
+[`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml).
+
+| File | What it is |
+|---|---|
+| `gcp/setup.sh` | One-time setup of the GCP project: APIs, Artifact Registry, Cloud SQL, secrets, service accounts, Workload Identity Federation, firewall, target VM. Safe to re-run. |
+| `vm/startup.sh` | Runs on the target VM at every boot: installs Docker, lets it pull from Artifact Registry, writes the target app's secrets to `/opt/redline/.env`. |
+| `vm/docker-compose.deploy.yml` | Override for `target-app/docker-compose.vm.yml` that runs the image from Artifact Registry instead of building it on the VM. |
+
+## How a merge to main is deployed
+
+1. **Build:** the control-plane and target-app images are built and pushed to Artifact Registry, tagged with the commit SHA.
+2. **Migrate:** a Cloud Run Job runs `alembic upgrade head` against Cloud SQL with the new image. If it fails, nothing else deploys.
+3. **Control plane:** deployed to Cloud Run with the database URL from Secret Manager, then its `/health` is checked.
+4. **Target app:** the compose files are copied to the VM over IAP SSH and `docker compose up -d` starts the new image.
+5. **Web app:** built with `VITE_API_BASE_URL` set to the Cloud Run URL and deployed to Firebase Hosting.
+
+Rolling back: re-run the Deploy workflow on an older commit (Actions > Deploy > Run workflow), since every image is tagged with its commit SHA.
+
+## First-time setup
+
+Needs a GCP project with billing enabled and Owner (or Editor + Project IAM Admin) access.
+
+```bash
+gcloud auth login
+PROJECT_ID=<team project id> ./infra/gcp/setup.sh
+```
+
+The script ends by printing two manual steps: adding Firebase to the project, and the `gh variable set` commands for the GitHub repository variables the workflow reads (`GCP_PROJECT_ID`, `GCP_REGION`, `GCP_ZONE`, `GCP_WIF_PROVIDER`, `GCP_DEPLOYER_SA`, `GCP_RUNTIME_SA`, `CLOUD_SQL_CONNECTION`, `TARGET_VM_NAME`). Until `GCP_PROJECT_ID` is set, the Deploy workflow skips every job.
+
+Costs: Cloud SQL (`db-f1-micro`) bills while the instance exists, even when idle; the VM (`e2-small`) bills while it runs. Stop the VM between sessions to save credits.
+
+## Security notes
+
+- GitHub Actions authenticates with Workload Identity Federation, limited to this repository's `main` branch. There are no service-account keys anywhere.
+- All secrets (database URL, target tokens) live in Secret Manager. Values are random hex, so they are safe inside URLs.
+- The VM accepts SSH only through Identity-Aware Proxy, and its service ports only from inside the VPC, which the control plane reaches through Cloud Run Direct VPC egress.
