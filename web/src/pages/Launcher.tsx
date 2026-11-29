@@ -1,21 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { isLauncherPreview } from "../api/client";
 import {
   LauncherRequestError,
+  findActiveRun,
   listScenarios,
   resetEnvironment,
   startRun,
   type Responder,
   type Scenario,
 } from "../api/launcher";
+import { FirebaseSession } from "../auth/firebase";
 import ControlPlaneStatus from "../components/ControlPlaneStatus";
 
 type ScenarioList =
   | { status: "loading" | "error" }
   | { status: "ready"; scenarios: Scenario[] };
 
-type Operation = "start" | "reset";
+type Operation = "start" | "reset" | "find";
 
 const responders: { value: Responder; label: string }[] = [
   { value: "multi", label: "Multi-agent" },
@@ -24,9 +26,10 @@ const responders: { value: Responder; label: string }[] = [
 ];
 
 function operationError(operation: Operation, error: unknown): string {
+  if (operation === "find") return "Couldn’t look up your active run.";
   if (error instanceof LauncherRequestError) {
     if (error.status === 409 && operation === "start") {
-      return "A run may already be active. Check Run History before trying again.";
+      return "The environment is reserved. Use Reopen active run to check for your drill.";
     }
     if (error.status === 409) return "The environment could not be reset in its current state.";
     if (error.status >= 400 && error.status < 500) {
@@ -34,12 +37,14 @@ function operationError(operation: Operation, error: unknown): string {
     }
   }
   return operation === "start"
-    ? "Couldn’t confirm that the run started. Check Run History before trying again."
+    ? "Couldn’t confirm that the run started. Use Reopen active run before trying again."
     : "Couldn’t confirm the reset. Check the environment before starting a run.";
 }
 
 export default function Launcher() {
   const navigate = useNavigate();
+  const session = useContext(FirebaseSession);
+  const token = isLauncherPreview ? undefined : session?.token;
   const [list, setList] = useState<ScenarioList>({ status: "loading" });
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [scenarioId, setScenarioId] = useState<number | null>(null);
@@ -72,11 +77,16 @@ export default function Launcher() {
     };
   }, [loadAttempt]);
 
-  useEffect(() => () => {
-    const controller = pending.current;
-    pending.current = null;
-    controller?.abort();
-  }, []);
+  const userId = isLauncherPreview ? undefined : session?.uid;
+  useEffect(() => {
+    setOperation(null);
+    setFeedback(null);
+    return () => {
+      const controller = pending.current;
+      pending.current = null;
+      controller?.abort();
+    };
+  }, [userId]);
 
   function reloadScenarios() {
     scenariosHeading.current?.focus();
@@ -86,6 +96,7 @@ export default function Launcher() {
 
   async function perform(kind: Operation) {
     if (pending.current || (kind === "start" && scenarioId === null)) return;
+    if (kind === "find" && !token) return;
     const controller = new AbortController();
     pending.current = controller;
     setOperation(kind);
@@ -93,7 +104,13 @@ export default function Launcher() {
     const timer = window.setTimeout(() => controller.abort(), 15000);
 
     try {
-      if (kind === "reset") {
+      if (kind === "find" && token) {
+        const id = await findActiveRun(token, controller.signal);
+        if (pending.current === controller) {
+          if (id === null) setFeedback({ message: "You don’t have an active run.", error: false });
+          else void navigate(`/runs/${id}`);
+        }
+      } else if (kind === "reset") {
         await resetEnvironment(controller.signal);
         if (pending.current === controller) {
           setFeedback({ message: "Environment reset.", error: false });
@@ -105,7 +122,7 @@ export default function Launcher() {
           mode: "training",
           approval_policy: "manual",
           seed: Math.floor(Math.random() * 2 ** 31),
-        }, controller.signal);
+        }, controller.signal, token);
         if (pending.current === controller) void navigate(`/runs/${id}`);
       }
     } catch (error) {
@@ -177,6 +194,11 @@ export default function Launcher() {
           >
             Start
           </button>
+          {token && (
+            <button type="button" aria-disabled={operation !== null} onClick={() => void perform("find")}>
+              Reopen active run
+            </button>
+          )}
           <div className="reset-environment">
             <p>Use Reset to recover an environment stuck after a previous run.</p>
             <button type="button" aria-disabled={operation !== null} onClick={() => void perform("reset")}>
@@ -186,6 +208,7 @@ export default function Launcher() {
           <p className="launcher-status" role="status">
             {operation === "start" && "Starting…"}
             {operation === "reset" && "Resetting…"}
+            {operation === "find" && "Looking for your active run…"}
             {feedback && !feedback.error && feedback.message}
           </p>
           {feedback?.error && <p role="alert">{feedback.message}</p>}
