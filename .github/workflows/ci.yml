@@ -104,6 +104,14 @@ jobs:
       - name: Models match migrations
         run: uv run alembic check
 
+
+      - name: Scenario library integration tests
+        run: RL25_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_scenario_library.py
+
+      - name: Telemetry integration tests
+        run: TELEMETRY_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_telemetry_ingest.py
+
+
       # Proves downgrade() works and leaves nothing behind (e.g. enum types).
       - name: Downgrade to base and upgrade again
         run: |
