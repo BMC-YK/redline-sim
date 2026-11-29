@@ -1,0 +1,17 @@
+name: WIF test
+on:
+  push:
+    branches: [feature/gcp-deploy]
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  whoami:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth list
