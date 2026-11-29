@@ -1,0 +1,198 @@
+# Deploys Redline on every merge to main:
+#   build -> push images to Artifact Registry
+#         -> run Alembic migrations on Cloud SQL (Cloud Run Job)
+#         -> deploy the control plane to Cloud Run
+#         -> deploy the target app to the VM, and the web app to Firebase Hosting
+#
+# One-time setup: infra/gcp/setup.sh creates the GCP resources and prints the
+# repository variables to set. Until GCP_PROJECT_ID is set, every job is skipped.
+# Auth uses Workload Identity Federation: no service-account keys in GitHub.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # lets google-github-actions/auth exchange GitHub's OIDC token
+
+# Never run two deploys at once, and never cancel one halfway through.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+  REGION: ${{ vars.GCP_REGION }}
+  ZONE: ${{ vars.GCP_ZONE }}
+  CONTROL_PLANE_IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/redline/control-plane:${{ github.sha }}
+  TARGET_IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/redline/target:${{ github.sha }}
+
+jobs:
+  config:
+    name: Check deploy configuration
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        run: |
+          if [ -z "$PROJECT_ID" ]; then
+            echo "::notice::Deploy skipped: GCP_PROJECT_ID is not set. Run infra/gcp/setup.sh first."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build and push images
+    needs: config
+    if: needs.config.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+      - name: Control plane image
+        run: |
+          docker build -t "$CONTROL_PLANE_IMAGE" control-plane
+          docker push "$CONTROL_PLANE_IMAGE"
+      - name: Target app image
+        run: |
+          docker build -t "$TARGET_IMAGE" target-app
+          docker push "$TARGET_IMAGE"
+
+  migrate:
+    name: Run migrations on Cloud SQL
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
+      SQL_CONNECTION: ${{ vars.CLOUD_SQL_CONNECTION }}
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      # A one-off Cloud Run Job with the new image, so it reaches Cloud SQL the same way
+      # the service does. --wait fails this step (and stops the deploy) if Alembic fails.
+      - run: |
+          gcloud run jobs deploy redline-migrate \
+            --image "$CONTROL_PLANE_IMAGE" --region "$REGION" \
+            --service-account "$RUNTIME_SA" \
+            --set-cloudsql-instances "$SQL_CONNECTION" \
+            --set-secrets DATABASE_URL=database-url:latest \
+            --command alembic --args upgrade,head \
+            --max-retries 0 --task-timeout 600 \
+            --execute-now --wait
+
+  deploy-control-plane:
+    name: Deploy control plane to Cloud Run
+    needs: migrate
+    runs-on: ubuntu-latest
+    outputs:
+      url: ${{ steps.url.outputs.url }}
+    env:
+      RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
+      SQL_CONNECTION: ${{ vars.CLOUD_SQL_CONNECTION }}
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      # --allow-unauthenticated: the API checks Firebase sign-in itself.
+      # --timeout 3600: keeps the live-console SSE stream open for up to an hour.
+      # Direct VPC egress: private traffic (to the target VM) goes through the VPC.
+      - run: |
+          gcloud run deploy control-plane \
+            --image "$CONTROL_PLANE_IMAGE" --region "$REGION" --port 8000 \
+            --service-account "$RUNTIME_SA" \
+            --add-cloudsql-instances "$SQL_CONNECTION" \
+            --set-secrets DATABASE_URL=database-url:latest,OPENAI_API_KEY=openai-api-key:latest,TELEMETRY_SERVICE_TOKEN=target-service-token:latest \
+            --set-env-vars "CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com" \
+            --network default --subnet default --vpc-egress private-ranges-only \
+            --timeout 3600 --max-instances 1 \
+            --allow-unauthenticated
+      - id: url
+        run: |
+          url="$(gcloud run services describe control-plane --region "$REGION" --format 'value(status.url)')"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Control plane: $url"
+          curl -fsS --retry 5 --retry-delay 3 "$url/health"
+
+  deploy-target:
+    name: Deploy target app to the VM
+    needs: [build, deploy-control-plane]
+    runs-on: ubuntu-latest
+    env:
+      VM: ${{ vars.TARGET_VM_NAME }}
+      CONTROL_PLANE_URL: ${{ needs.deploy-control-plane.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the target compose file exists
+        id: compose
+        run: |
+          if [ -s target-app/docker-compose.vm.yml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping VM deploy: target-app/docker-compose.vm.yml is empty."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.compose.outputs.present == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - if: steps.compose.outputs.present == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+      - name: Copy compose files and start the new image
+        if: steps.compose.outputs.present == 'true'
+        run: |
+          printf 'TARGET_IMAGE=%s\nTELEMETRY_URL=%s/ingest\n' "$TARGET_IMAGE" "$CONTROL_PLANE_URL" > deploy.env
+          gcloud compute scp --zone "$ZONE" --tunnel-through-iap --quiet \
+            target-app/docker-compose.vm.yml infra/vm/docker-compose.deploy.yml deploy.env \
+            "$VM:/tmp/"
+          # Single quotes on purpose: the command's variables expand on the VM, not here.
+          # shellcheck disable=SC2016
+          gcloud compute ssh "$VM" --zone "$ZONE" --tunnel-through-iap --quiet --command '
+            set -e
+            sudo install -m 0640 /tmp/docker-compose.vm.yml /tmp/docker-compose.deploy.yml /tmp/deploy.env /opt/redline/
+            cd /opt/redline
+            compose="sudo docker compose --env-file .env --env-file deploy.env -f docker-compose.vm.yml -f docker-compose.deploy.yml"
+            $compose pull --quiet
+            $compose up -d --remove-orphans --wait
+            sudo docker image prune -f
+          '
+
+  deploy-web:
+    name: Deploy web app to Firebase Hosting
+    needs: deploy-control-plane
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Build
+        env:
+          VITE_API_BASE_URL: ${{ needs.deploy-control-plane.outputs.url }}
+        run: npm run build
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - run: npx --yes firebase-tools@14 deploy --only hosting --project "$PROJECT_ID" --non-interactive
