@@ -1,3 +1,44 @@
-# web
+# Redline Sim web console
 
-The React + Vite + TypeScript single-page app, hosted on Firebase Hosting. It contains the six screens (sign-in, launcher and library, live console, debrief, run history, benchmark), the live console's parts (status stepper, health tiles, event feed, agent timeline, evidence card, budget bars), a typed API client generated from the control plane's OpenAPI spec, and the hook that reads the SSE stream. During development it runs outside Docker with npm run dev.
+The React and TypeScript SPA opens on Launcher and checks whether the control plane is reachable. It also routes to Sign-In, Run History, Live Console, Debrief, and Benchmark.
+
+## Local development
+
+Use Python 3.12 or newer and Node.js 20.19+ or 22.12+.
+
+From the repository root, install the control plane's runtime dependencies in an active Python virtual environment and start the server:
+
+```sh
+python -m pip install fastapi "uvicorn[standard]"
+python -m uvicorn app.main:app --app-dir control-plane --port 8000
+```
+
+In a second terminal, start Vite:
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+Open the URL printed by Vite. Launcher calls `GET /api/health`. The development proxy forwards it to `GET /health` on port 8000. Stop the control plane to see the failure state, then restart it and choose Retry.
+
+### Launcher preview
+
+From `web/`, run `npm run dev:preview` to try the Launcher without a control plane. This opt-in Vite development mode serves fixture scenarios and simulates Start and Reset on the same origin, regardless of `VITE_API_BASE_URL`. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
+
+## API types and build
+
+The Launcher uses the following provisional contract while the backend routes are being implemented:
+
+| Request | Expected data |
+| --- | --- |
+| `GET /scenarios` | A JSON array with positive integer `id`, string `title`, and `difficulty` of `easy`, `medium`, or `hard`. |
+| `POST /runs` | Sends `spec_id`, `responder`, `mode: "training"`, `approval_policy: "manual"`, and an integer `seed`. Expects a JSON object with a positive integer `id`. |
+| `POST /environment/reset` | Sends an empty request and expects `204 No Content` to confirm completion. |
+
+The shell's local control plane currently implements `/health`. Once the routes are in OpenAPI, regenerate the schema, confirm the Firebase authentication requirements and reset completion semantics, and verify all three calls against the backend. The server should omit answer keys from the scenario list.
+
+With the control plane running on port 8000, run `npm run generate:api` from `web/` and commit the updated `src/api/schema.d.ts`. Run `npm run check:api` to check the generated types against the live OpenAPI schema. A clean `npm ci` and `npm run build` use the committed types and can run with the control plane offline.
+
+Vite's development proxy is local only. A production host can forward `/api/*` to the control plane before rewriting page URLs to `index.html`. Alternatively, set `VITE_API_BASE_URL` at build time to a control-plane origin configured to allow the frontend via CORS.

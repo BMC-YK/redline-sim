@@ -38,6 +38,7 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           version: "0.5.11" # same version as the Dockerfiles
+          python-version: "3.12" # same Python as the Dockerfiles (python:3.12-slim)
           enable-cache: true
           cache-dependency-glob: ${{ matrix.project }}/uv.lock
 
@@ -90,6 +91,7 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           version: "0.5.11"
+          python-version: "3.12"
           enable-cache: true
           cache-dependency-glob: control-plane/uv.lock
 
@@ -102,14 +104,26 @@ jobs:
       - name: Models match migrations
         run: uv run alembic check
 
+
       - name: Scenario library integration tests
         run: RL25_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_scenario_library.py
+
+      - name: Telemetry integration tests
+        run: TELEMETRY_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_telemetry_ingest.py
+
 
       # Proves downgrade() works and leaves nothing behind (e.g. enum types).
       - name: Downgrade to base and upgrade again
         run: |
           uv run alembic downgrade base
           uv run alembic upgrade head
+
+      # Tests that need a real Postgres (skipped in the job above). Runs last:
+      # the fixtures drop and recreate the tables in this database.
+      - name: Database tests
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://ci:ci@localhost:5432/ci
+        run: uv run pytest
 
   secret-scan:
     name: Secret scan (gitleaks)
@@ -128,5 +142,14 @@ jobs:
 
       # Exits non-zero (failing the job) if any secret is found.
       # --redact keeps the secret itself out of the public job log.
+      # On a PR, scan only the commits the PR adds; otherwise every other
+      # branch's history would be scanned too (gitleaks uses `git log --all`).
+      # On a push to main, scan main's whole history.
       - name: Scan git history
-        run: gitleaks detect --source . --redact --verbose
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then RANGE="$BASE_SHA..$HEAD_SHA"; else RANGE="HEAD"; fi
+          echo "Scanning $RANGE"
+          gitleaks detect --source . --redact --verbose --log-opts="$RANGE"
