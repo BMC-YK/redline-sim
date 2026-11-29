@@ -3,11 +3,11 @@
 Cloud setup that isn't application code. The deploy pipeline itself is
 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml).
 
-| File | What it is |
-|---|---|
-| `gcp/setup.sh` | One-time setup of the GCP project: APIs, Artifact Registry, Cloud SQL, secrets, service accounts, Workload Identity Federation, firewall, target VM. Safe to re-run. |
-| `vm/startup.sh` | Runs on the target VM at every boot: installs Docker, lets it pull from Artifact Registry, writes the target app's secrets to `/opt/redline/.env`. |
-| `vm/docker-compose.deploy.yml` | Override for `target-app/docker-compose.vm.yml` that runs the image from Artifact Registry instead of building it on the VM. |
+| File                             | What it is                                                                                                                                                           |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gcp/setup.sh`                 | One-time setup of the GCP project: APIs, Artifact Registry, Cloud SQL, secrets, service accounts, Workload Identity Federation, firewall, target VM. Safe to re-run. |
+| `vm/startup.sh`                | Runs on the target VM at every boot: installs Docker, lets it pull from Artifact Registry, writes the target app's secrets to `/opt/redline/.env`.                 |
+| `vm/docker-compose.deploy.yml` | Override for `target-app/docker-compose.vm.yml` that runs the image from Artifact Registry instead of building it on the VM.                                       |
 
 ## How a merge to main is deployed
 
@@ -17,7 +17,7 @@ Cloud setup that isn't application code. The deploy pipeline itself is
 4. **Target app:** the compose files are copied to the VM over IAP SSH and `docker compose up -d` starts the new image.
 5. **Web app:** built with `VITE_API_BASE_URL` set to the Cloud Run URL and deployed to Firebase Hosting.
 
-Rolling back: re-run the Deploy workflow on an older commit (Actions > Deploy > Run workflow), since every image is tagged with its commit SHA.
+Rolling back: open an older successful Deploy run (Actions > Deploy) and choose **Re-run all jobs**. A re-run uses that run's original commit, and its images are still in Artifact Registry because every image is tagged with its commit SHA. **Run workflow** is not a rollback: it always deploys the latest commit on `main`. GitHub only allows re-runs for 30 days; for an older commit, revert it on `main` instead. If a migration was added since that run, the re-run stops at the migrate step (the older image doesn't know the newer revision), so revert on `main` in that case too.
 
 ## First-time setup
 
