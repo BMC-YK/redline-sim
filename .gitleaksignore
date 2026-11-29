@@ -1,0 +1,2 @@
+# Historical false positive: curated scenario slug in RL-25 YAML.
+7fdad9d5131904cf293aac6824498f8b4b9b82b4:control-plane/app/scenarios/specs/f3_crash_loop.yaml:generic-api-key:1

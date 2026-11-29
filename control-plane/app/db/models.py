@@ -244,13 +244,17 @@ class Fault(Base):
 
 class Telemetry(Base):
     __tablename__ = "telemetry"
-    __table_args__ = (Index("ix_telemetry_run_id_recorded_at", "run_id", "recorded_at"),)
+    __table_args__ = (
+        Index("ix_telemetry_run_id_recorded_at", "run_id", "recorded_at"),
+        Index("ix_telemetry_run_id_id", "run_id", "id"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
     service: Mapped[str] = mapped_column(String(50))
     kind: Mapped[TelemetryKind] = mapped_column(Enum(TelemetryKind, name="telemetry_kind"))
     data: Mapped[dict[str, Any]]
+    alert_threshold: Mapped[float | None]
     recorded_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     run: Mapped[Run] = relationship(back_populates="telemetry")
