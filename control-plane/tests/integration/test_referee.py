@@ -75,7 +75,9 @@ class FakeTarget:
         self.lose_apply_ack = False
         self.lose_revert_ack: str | None = None
 
-    def send(self, command: str, settings: dict[str, Any]) -> None:
+    def send(
+        self, command: str, settings: dict[str, Any], idempotency_key: str | None = None
+    ) -> None:
         if command == "revert_injection":
             operation = settings["operation_id"]
             if operation not in self.reverted:
