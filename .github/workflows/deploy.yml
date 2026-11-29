@@ -117,7 +117,7 @@ jobs:
             --service-account "$RUNTIME_SA" \
             --add-cloudsql-instances "$SQL_CONNECTION" \
             --set-secrets DATABASE_URL=database-url:latest,OPENAI_API_KEY=openai-api-key:latest,TELEMETRY_SERVICE_TOKEN=target-service-token:latest \
-            --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com" \ 
+            --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com" \
             --network default --subnet default --vpc-egress private-ranges-only \
             --timeout 3600 --max-instances 1 \
             --allow-unauthenticated
