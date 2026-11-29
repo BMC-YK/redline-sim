@@ -14,8 +14,8 @@
 set -euo pipefail
 
 : "${PROJECT_ID:?set PROJECT_ID to the team GCP project id}"
-REGION="${REGION:-us-central1}"
-ZONE="${ZONE:-${REGION}-a}"
+REGION="${REGION:-us-east1}"
+ZONE="${ZONE:-${REGION}-b}"
 GITHUB_REPO="${GITHUB_REPO:-BMC-YK/redline-sim}"
 AR_REPO="${AR_REPO:-redline}"
 SQL_INSTANCE="${SQL_INSTANCE:-redline-db}"
@@ -27,9 +27,13 @@ VM_MACHINE_TYPE="${VM_MACHINE_TYPE:-e2-small}"
 WIF_POOL="${WIF_POOL:-github}"
 WIF_PROVIDER="${WIF_PROVIDER:-github}"
 
-DEPLOYER_SA="redline-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
-RUNTIME_SA="redline-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
-VM_SA="redline-vm@${PROJECT_ID}.iam.gserviceaccount.com"
+DEPLOYER_SA_ID="${DEPLOYER_SA_ID:-redline-deployer}"
+RUNTIME_SA_ID="${RUNTIME_SA_ID:-redline-runtime}"
+VM_SA_ID="${VM_SA_ID:-redline-vm}"
+DEPLOYER_SA="${DEPLOYER_SA_ID}@${PROJECT_ID}.iam.gserviceaccount.com"
+RUNTIME_SA="${RUNTIME_SA_ID}@${PROJECT_ID}.iam.gserviceaccount.com"
+VM_SA="${VM_SA_ID}@${PROJECT_ID}.iam.gserviceaccount.com"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 gc() { gcloud --project "$PROJECT_ID" --quiet "$@"; }
@@ -86,8 +90,8 @@ ensure_secret target-service-token "$(random_hex)"
 ensure_secret target-db-password "$(random_hex)"
 
 step "Service accounts"
-for sa in redline-deployer:"GitHub Actions deploys" redline-runtime:"Control plane (Cloud Run)" \
-  redline-vm:"Target app VM"; do
+for sa in "${DEPLOYER_SA_ID}":"GitHub Actions deploys" "${RUNTIME_SA_ID}":"Control plane (Cloud Run)" \
+  "${VM_SA_ID}":"Target app VM"; do
   id="${sa%%:*}"
   gc iam service-accounts describe "${id}@${PROJECT_ID}.iam.gserviceaccount.com" >/dev/null 2>&1 ||
     gc iam service-accounts create "$id" --display-name "${sa#*:}"
