@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.commands.base import Command
-from app.db.models import Action, ActionOrigin, Run, RunStatus
+from app.db.models import Action, ActionOrigin, Run, RunStatus, Telemetry
 from app.gate.approval_gate import ApprovalGate
 
 
@@ -24,6 +24,19 @@ class ResponderTools:
         run = self.db.get(Run, self.run_id, populate_existing=True, with_for_update=True)
         if run is None or run.status is not RunStatus.running:
             return None
+
+        event_ids = set(cited_event_ids or ())
+        if event_ids:
+            matching_ids = set(
+                self.db.scalars(
+                    select(Telemetry.id).where(
+                        Telemetry.run_id == self.run_id,
+                        Telemetry.id.in_(event_ids),
+                    )
+                )
+            )
+            if matching_ids != event_ids:
+                raise ValueError("Cited events must belong to the current run")
 
         prior_actions = self.db.scalars(
             select(Action.settings).where(
