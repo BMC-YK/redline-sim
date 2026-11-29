@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from app.api import actions, events_sse, ingest
+from app.api import actions, events_sse, ingest, scenarios
 from app.api.ingest import TelemetryRuntime
 
 
@@ -21,6 +21,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(actions.router)
+app.include_router(scenarios.router)
 app.include_router(ingest.router)
 app.include_router(events_sse.router)
 
