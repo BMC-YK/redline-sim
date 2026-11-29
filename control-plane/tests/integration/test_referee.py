@@ -104,6 +104,56 @@ class FakeTarget:
         return not self.applied
 
 
+def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
+    database: tuple[sessionmaker[Session], int],
+) -> None:
+    sessions, spec = database
+
+    class TargetWithFailedProbe(FakeTarget):
+        baseline_ready = False
+
+        def baseline(self, run_id: int) -> bool:
+            return self.baseline_ready and super().baseline(run_id)
+
+    class StoppedTraffic:
+        async def start(self, run_id: int) -> None:
+            raise AssertionError("Recovery must not start traffic")
+
+        async def stop(self, run_id: int) -> None:
+            pass
+
+    target = TargetWithFailedProbe(sessions)
+    gate = ApprovalGate(target)
+    referee = JournalReferee(gate, target, sessions)
+    worker = runner.ScenarioRunner(
+        EventBus(), runner.RunnerServices(gate, StoppedTraffic(), {}, referee)
+    )
+    run_id, count, _ = run_lock.claim(spec, "owner", Responder.single, 0, worker.owner, 300)
+    for sequence in range(count):
+        assert worker._inject(run_id, sequence, gate)
+    run_lock.begin_cleanup(run_id, worker.owner, RunStatus.stopped)
+
+    recovery = runner.ScenarioRunner(
+        EventBus(), runner.RunnerServices(gate, StoppedTraffic(), {}, referee)
+    )
+    assert not asyncio.run(recovery.recover(run_id, worker.owner))
+    assert not target.applied
+    reverts = [operation_id(run_id, sequence, "revert") for sequence in reversed(range(count))]
+    assert target.reverted == reverts
+    state = run_lock.state(run_id, "owner", recovery.owner)
+    assert state is not None and state["phase"] == "recovery_required"
+    with pytest.raises(run_lock.EnvironmentBusy):
+        run_lock.claim(spec, "owner", Responder.single, 0, "next-worker", 300)
+
+    target.baseline_ready = True
+    assert asyncio.run(recovery.recover(run_id, recovery.owner))
+    assert target.reverted == reverts
+    state = run_lock.state(run_id, "owner", recovery.owner)
+    assert state is not None and state["status"] is RunStatus.stopped
+    next_run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "next-worker", 300)
+    assert next_run_id != run_id
+
+
 def test_recovery_reverts_uncertain_dispatch_and_retries_same_operation(
     database: tuple[sessionmaker[Session], int],
 ) -> None:
