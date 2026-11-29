@@ -1,12 +1,16 @@
 import os
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
@@ -16,6 +20,17 @@ from app.main import app
 from app.scenarios.curated import SPEC_DIRECTORY, CuratedImportError, import_curated
 from app.scenarios.factory import build_commands
 from app.scenarios.spec import ScenarioDefinition
+
+
+def test_downgrade_preserves_imported_scenario_keys(sessions: sessionmaker[Session]) -> None:
+    with sessions() as db:
+        original = import_curated(db)
+    migration = import_module("migrations.versions.2026_11_24_1800-a82cef402a25_curated_key")
+    with sessions.begin() as db, pytest.raises(DBAPIError, match="Cannot downgrade"):
+        with Operations.context(MigrationContext.configure(db.connection())):
+            migration.downgrade()
+    with sessions() as db:
+        assert import_curated(db) == original
 
 
 @pytest.fixture

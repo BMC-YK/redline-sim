@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     MetaData,
@@ -197,17 +198,33 @@ class Run(Base):
     spec: Mapped[ScenarioSpec] = relationship(back_populates="runs")
     benchmark: Mapped[Benchmark | None] = relationship(back_populates="runs")
 
-    # Children. passive_deletes: let the database's ON DELETE CASCADE do the work.
-    faults: Mapped[list["Fault"]] = relationship(back_populates="run", passive_deletes=True)
-    telemetry: Mapped[list["Telemetry"]] = relationship(back_populates="run", passive_deletes=True)
-    agent_steps: Mapped[list["AgentStep"]] = relationship(
-        back_populates="run", passive_deletes=True, order_by="AgentStep.step_number"
+    # Children are deleted with the run, matching the database's ON DELETE CASCADE.
+    # cascade="all": children already loaded in the session are deleted by the
+    # ORM (without it, the ORM would set their run_id to NULL and fail).
+    # passive_deletes: children not loaded are left to the database's cascade.
+    faults: Mapped[list["Fault"]] = relationship(
+        back_populates="run", cascade="all", passive_deletes=True
     )
-    actions: Mapped[list["Action"]] = relationship(back_populates="run", passive_deletes=True)
-    decisions: Mapped[list["Decision"]] = relationship(back_populates="run", passive_deletes=True)
-    score: Mapped["Score | None"] = relationship(back_populates="run", passive_deletes=True)
+    telemetry: Mapped[list["Telemetry"]] = relationship(
+        back_populates="run", cascade="all", passive_deletes=True
+    )
+    agent_steps: Mapped[list["AgentStep"]] = relationship(
+        back_populates="run",
+        cascade="all",
+        passive_deletes=True,
+        order_by="AgentStep.step_number",
+    )
+    actions: Mapped[list["Action"]] = relationship(
+        back_populates="run", cascade="all", passive_deletes=True
+    )
+    decisions: Mapped[list["Decision"]] = relationship(
+        back_populates="run", cascade="all", passive_deletes=True, overlaps="decision,action"
+    )
+    score: Mapped["Score | None"] = relationship(
+        back_populates="run", cascade="all", passive_deletes=True
+    )
     postmortem: Mapped["Postmortem | None"] = relationship(
-        back_populates="run", passive_deletes=True
+        back_populates="run", cascade="all", passive_deletes=True
     )
 
 
@@ -241,13 +258,17 @@ class Fault(Base):
 
 class Telemetry(Base):
     __tablename__ = "telemetry"
-    __table_args__ = (Index("ix_telemetry_run_id_recorded_at", "run_id", "recorded_at"),)
+    __table_args__ = (
+        Index("ix_telemetry_run_id_recorded_at", "run_id", "recorded_at"),
+        Index("ix_telemetry_run_id_id", "run_id", "id"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
     service: Mapped[str] = mapped_column(String(50))
     kind: Mapped[TelemetryKind] = mapped_column(Enum(TelemetryKind, name="telemetry_kind"))
     data: Mapped[dict[str, Any]]
+    alert_threshold: Mapped[float | None]
     recorded_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     run: Mapped[Run] = relationship(back_populates="telemetry")
@@ -275,6 +296,8 @@ class Action(Base):
     """A proposed fix. Only the Approval Gate may execute it."""
 
     __tablename__ = "actions"
+    # Lets decisions reference (id, run_id) together; see Decision.
+    __table_args__ = (UniqueConstraint("id", "run_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
@@ -292,17 +315,22 @@ class Action(Base):
 
     run: Mapped[Run] = relationship(back_populates="actions")
     decision: Mapped["Decision | None"] = relationship(
-        back_populates="action", passive_deletes=True
+        back_populates="action", cascade="all", passive_deletes=True, overlaps="decisions,run"
     )
 
 
 class Decision(Base):
     __tablename__ = "decisions"
+    # The action must belong to the same run as the decision: one foreign key
+    # over both columns, so a decision can't be filed under the wrong run.
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["action_id", "run_id"], ["actions.id", "actions.run_id"], ondelete="CASCADE"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    action_id: Mapped[int] = mapped_column(
-        ForeignKey("actions.id", ondelete="CASCADE"), unique=True
-    )
+    action_id: Mapped[int] = mapped_column(unique=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))  # None = auto/timeout
     verdict: Mapped[Verdict] = mapped_column(Enum(Verdict, name="verdict"))
@@ -311,8 +339,8 @@ class Decision(Base):
     decided_at: Mapped[datetime | None]
     correct: Mapped[bool | None]  # matched the answer key; filled in later by the Referee
 
-    action: Mapped[Action] = relationship(back_populates="decision")
-    run: Mapped[Run] = relationship(back_populates="decisions")
+    action: Mapped[Action] = relationship(back_populates="decision", overlaps="decisions,run")
+    run: Mapped[Run] = relationship(back_populates="decisions", overlaps="decision,action")
 
 
 class RefereeRecord(Base):

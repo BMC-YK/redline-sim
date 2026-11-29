@@ -1,6 +1,5 @@
-import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI
@@ -20,23 +19,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.runner = runner
     if services is not None:
         app.state.gate = services.gate
-    cleanup = asyncio.create_task(runtime.cleanup())
     try:
         yield
     finally:
         await runner.shutdown()
-        cleanup.cancel()
-        with suppress(asyncio.CancelledError):
-            await cleanup
         runtime.bus.close()
 
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(actions.router)
-app.include_router(ingest.router)
-app.include_router(events_sse.router)
 app.include_router(scenarios.router)
 app.include_router(runs.router)
+app.include_router(ingest.router)
+app.include_router(events_sse.router)
 
 
 class HealthResponse(BaseModel):

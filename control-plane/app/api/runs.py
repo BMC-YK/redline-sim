@@ -64,6 +64,13 @@ async def status_for(run_id: int, user_id: str, runner: ScenarioRunner, stop: bo
     return RunState.model_validate(value)
 
 
+@router.get("/active")
+async def get_active_run(user_id: UserId, response: Response) -> RunId | None:
+    response.headers["Cache-Control"] = "no-store"
+    run_id = await run_in_threadpool(run_lock.active_run_id, user_id)
+    return RunId(id=run_id) if run_id is not None else None
+
+
 @router.get("/{run_id}")
 async def get_run(run_id: int, user_id: UserId, runner: Runner) -> RunState:
     return await status_for(run_id, user_id, runner, False)
