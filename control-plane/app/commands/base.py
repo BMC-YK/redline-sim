@@ -29,9 +29,12 @@ class Command(ABC):
     def __init__(self, **settings: Any) -> None:
         self.settings: dict[str, Any] = settings
 
-    def execute(self, target: TargetClient) -> None:
-        """Apply the change. Raises TargetError if the target fails."""
-        target.send(self.name, self.settings)
+    def execute(self, target: TargetClient, idempotency_key: str | None = None) -> None:
+        """Apply the change. Raises TargetError if the target fails.
+
+        The target applies a given idempotency_key at most once (see TargetClient).
+        """
+        target.send(self.name, self.settings, idempotency_key=idempotency_key)
 
     def undo(self, target: TargetClient) -> None:
         """Reverse the change, for commands that can be reversed."""

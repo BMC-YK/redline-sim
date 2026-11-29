@@ -1,5 +1,4 @@
 import asyncio
-import logging
 import math
 import os
 from secrets import compare_digest
@@ -9,19 +8,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError, model_validator
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
 from app.bus.alert_detector import AlertDetector
 from app.bus.event_bus import EventBus
-from app.bus.events import Metric, TelemetryEvent, TelemetryIn
+from app.bus.events import AlertEvent, Metric, TelemetryEvent, TelemetryIn
 from app.db.models import Run, RunStatus, Telemetry, TelemetryKind
 from app.db.session import SessionLocal
 
 router = APIRouter(tags=["telemetry"])
 bearer = HTTPBearer(auto_error=False)
 MAX_BODY_BYTES = 16_384
-log = logging.getLogger(__name__)
 
 
 class IngestPayload(TelemetryIn):
@@ -45,13 +42,30 @@ def require_service_token(
         raise HTTPException(401, "Invalid service token", headers={"WWW-Authenticate": "Bearer"})
 
 
-def persist(payload: TelemetryIn) -> TelemetryEvent:
+def persist(
+    payload: TelemetryIn, detector: AlertDetector
+) -> tuple[TelemetryEvent, AlertEvent | None]:
     with SessionLocal.begin() as db:
         run = db.get(Run, payload.run_id, with_for_update=True)
         if run is None:
             raise HTTPException(404, "Run not found")
         if run.status != RunStatus.running:
             raise HTTPException(409, "Run is no longer active")
+        previous_value = None
+        if isinstance(payload.data, Metric):
+            previous = db.scalar(
+                select(Telemetry.data)
+                .where(
+                    Telemetry.run_id == payload.run_id,
+                    Telemetry.service == payload.service,
+                    Telemetry.kind == TelemetryKind.metric,
+                    Telemetry.data["name"].astext == payload.data.name,
+                )
+                .order_by(Telemetry.id.desc())
+                .limit(1)
+            )
+            if previous is not None:
+                previous_value = previous["value"]
         row = Telemetry(
             run_id=payload.run_id,
             service=payload.service,
@@ -66,14 +80,10 @@ def persist(payload: TelemetryIn) -> TelemetryEvent:
             id=row.id,
             recorded_at=row.recorded_at,
         )
-    return event
-
-
-def active_runs(run_ids: tuple[int, ...]) -> set[int]:
-    with SessionLocal() as db:
-        return set(
-            db.scalars(select(Run.id).where(Run.id.in_(run_ids), Run.status == RunStatus.running))
-        )
+        alert = detector.observe(event, previous_value)
+        if alert is not None:
+            row.alert_threshold = alert.threshold
+    return event, alert
 
 
 class TelemetryRuntime:
@@ -91,30 +101,10 @@ class TelemetryRuntime:
 
     async def ingest(self, payload: TelemetryIn) -> None:
         async with self.locks[payload.run_id % len(self.locks)]:
-            try:
-                event = await run_in_threadpool(persist, payload)
-            except HTTPException as exc:
-                if exc.status_code in (404, 409):
-                    self.detector.end_run(payload.run_id)
-                raise
+            event, alert = await run_in_threadpool(persist, payload, self.detector)
             self.bus.publish(event)
-            alert = self.detector.observe(event)
             if alert is not None:
                 self.bus.publish(alert)
-
-    async def cleanup(self) -> None:
-        while True:
-            await asyncio.sleep(30)
-            candidates = self.detector.tracked_runs()
-            if not candidates:
-                continue
-            try:
-                active = await run_in_threadpool(active_runs, tuple(candidates))
-            except SQLAlchemyError:
-                log.warning("Could not check for ended telemetry runs")
-                continue
-            for run_id in candidates - active:
-                self.detector.end_run(run_id)
 
 
 @router.post(

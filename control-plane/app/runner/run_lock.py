@@ -32,6 +32,15 @@ def reservation(db: Session, *, lock: bool = False) -> RunReservation | None:
     return db.scalar(query.with_for_update() if lock else query)
 
 
+def active_run_id(user_id: str) -> int | None:
+    with SessionLocal() as db:
+        return db.scalar(
+            select(Run.id)
+            .join(RunReservation, RunReservation.run_id == Run.id)
+            .where(RunReservation.slot == 1, Run.created_by == user_id)
+        )
+
+
 def claim(
     spec_id: int, user_id: str, responder: Responder, seed: int, owner: str, timeout: float
 ) -> tuple[int, ScenarioDefinition, datetime]:

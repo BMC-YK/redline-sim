@@ -1,0 +1,103 @@
+import { apiBaseUrl } from "./client";
+
+// TODO(RL-32): When the Launcher routes land in OpenAPI, regenerate the API
+// types, replace these provisional shapes, and verify auth and reset completion.
+const difficulties = ["easy", "medium", "hard"] as const;
+type Difficulty = (typeof difficulties)[number];
+export type Responder = "single" | "multi" | "runbook";
+
+export type Scenario = {
+  id: number;
+  title: string;
+  difficulty: Difficulty;
+};
+
+type StartRun = {
+  spec_id: number;
+  responder: Responder;
+  mode: "training";
+  approval_policy: "manual";
+  seed: number;
+};
+
+export class LauncherRequestError extends Error {
+  constructor(readonly status: number) {
+    super(`Launcher API returned HTTP ${status}`);
+  }
+}
+
+function isId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function isDifficulty(value: unknown): value is Difficulty {
+  return difficulties.some((difficulty) => difficulty === value);
+}
+
+function isScenario(value: unknown): value is Scenario {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    isId(value.id) &&
+    "title" in value &&
+    typeof value.title === "string" &&
+    value.title.trim().length > 0 &&
+    "difficulty" in value &&
+    isDifficulty(value.difficulty)
+  );
+}
+
+async function request(path: string, options: RequestInit): Promise<Response> {
+  const response = await fetch(`${apiBaseUrl}${path}`, options);
+  if (!response.ok) throw new LauncherRequestError(response.status);
+  return response;
+}
+
+export async function listScenarios(signal: AbortSignal): Promise<Scenario[]> {
+  const response = await request("/scenarios", { signal });
+  const data: unknown = await response.json();
+  if (!Array.isArray(data) || !data.every(isScenario)) {
+    throw new Error("Invalid scenario list");
+  }
+  return data.map(({ id, title, difficulty }) => ({ id, title, difficulty }));
+}
+
+export async function startRun(body: StartRun, signal: AbortSignal, token?: string): Promise<number> {
+  const response = await request("/runs", {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data: unknown = await response.json();
+  if (typeof data !== "object" || data === null || !("id" in data) || !isId(data.id)) {
+    throw new Error("Invalid run response");
+  }
+  return data.id;
+}
+
+export async function findActiveRun(token: string, signal: AbortSignal): Promise<number | null> {
+  const response = await request("/runs/active", {
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: "error",
+    signal,
+  });
+  const data: unknown = await response.json();
+  if (data === null) return null;
+  if (typeof data !== "object" || !("id" in data) || !isId(data.id)) {
+    throw new Error("Invalid active run response");
+  }
+  return data.id;
+}
+
+export async function resetEnvironment(signal: AbortSignal): Promise<void> {
+  const response = await request("/environment/reset", { method: "POST", redirect: "error", signal });
+  if (response.status !== 204) {
+    throw new Error("Reset completion not confirmed");
+  }
+}

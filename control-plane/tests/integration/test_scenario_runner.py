@@ -128,6 +128,7 @@ def test_stop_restores_and_releases(
     try:
         with TestClient(app) as client:
             body = start_body(spec_id)
+            assert client.get("/runs/active").json() is None
             with ThreadPoolExecutor(max_workers=2) as executor:
                 requests = [executor.submit(client.post, "/runs", json=body) for _ in range(2)]
                 responses = [request.result() for request in requests]
@@ -138,11 +139,14 @@ def test_stop_restores_and_releases(
             wait_phase(client, run_id, "running")
             assert adapters.respond_started.wait(3)
             assert client.post("/runs", json=body).status_code == 409
+            assert client.get("/runs/active").json() == {"id": run_id}
             app.dependency_overrides[current_user_id] = lambda: "other"
+            assert client.get("/runs/active").json() is None
             assert client.post(f"/runs/{run_id}/stop").status_code == 404
             app.dependency_overrides[current_user_id] = lambda: "owner"
             assert client.post(f"/runs/{run_id}/stop").status_code == 202
             wait_phase(client, run_id, "stopped")
+            assert client.get("/runs/active").json() is None
             assert client.post(f"/runs/{run_id}/stop").status_code == 200
             assert adapters.target.commands == ["inject_fault"]
             assert adapters.calls == [

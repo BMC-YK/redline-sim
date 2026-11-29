@@ -15,5 +15,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("LOCK TABLE scenario_specs IN SHARE ROW EXCLUSIVE MODE")
+    op.execute(
+        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM scenario_specs WHERE curated_key IS NOT NULL) "
+        "THEN RAISE EXCEPTION 'Cannot downgrade after curated scenarios have been imported'; "
+        "END IF; END $$"
+    )
     op.drop_constraint("uq_scenario_specs_curated_key", "scenario_specs", type_="unique")
     op.drop_column("scenario_specs", "curated_key")

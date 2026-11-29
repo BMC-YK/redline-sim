@@ -12,6 +12,14 @@ class TargetError(Exception):
 
 
 class TargetClient(Protocol):
-    def send(self, command: str, settings: dict[str, Any]) -> None:
-        """Run one command on the target. Raises TargetError on failure."""
+    def send(
+        self, command: str, settings: dict[str, Any], idempotency_key: str | None = None
+    ) -> None:
+        """Run one command on the target. Raises TargetError on failure.
+
+        idempotency_key: the target must apply a command at most once per key.
+        A repeat send with a key it has already applied succeeds without
+        applying the command again. The gate passes "action-<action id>", so a
+        retried approval (e.g. after the database commit failed) is safe.
+        """
         ...
