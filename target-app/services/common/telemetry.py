@@ -1,15 +1,18 @@
 """Telemetry sender (T-2).
 
-Every 5 s each service sends one batch covering the window since the last one:
+Every 5 s each service drains the window since the last send into events in the
+control plane's ``/ingest`` format, one event per POST:
 
-    {"run_id": "uuid-or-null", "service": "orders", "sent_at": "ISO-8601",
-     "metrics": {"request_count": 0, "error_count": 0, "error_rate": 0.0,
-                 "p95_latency_ms": 0.0, "memory_mb": 0.0},
-     "logs": [{"recorded_at": "ISO-8601", "level": "ERROR", "message": "..."}]}
+    {"run_id": 42, "service": "orders",
+     "data": {"kind": "metric", "name": "request_count", "value": 12}}
+    {"run_id": 42, "service": "orders",
+     "data": {"kind": "log", "level": "error", "message": "..."}}
 
-It is POSTed to ``TELEMETRY_URL`` with ``X-Service-Token: <SERVICE_TOKEN>``, or
-written to stdout as one JSON line when ``TELEMETRY_URL`` is unset. A failed send
-(2 s timeout) logs a warning and drops the batch; it never affects requests.
+Five metrics per window (skipped when the window had no requests), then up to 20 log lines.
+Events are POSTed to ``TELEMETRY_URL`` with ``Authorization: Bearer <SERVICE_TOKEN>``, and
+only while a run is set. With ``TELEMETRY_URL`` unset they go to stdout, one JSON line each.
+A failed send (2 s timeout) logs a warning and drops the rest of the window; it never
+affects requests. A metric that ``/ingest`` rejects (422) is skipped silently.
 """
 
 from __future__ import annotations
@@ -24,7 +27,6 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, MutableMapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -36,7 +38,17 @@ logger = logging.getLogger(__name__)
 
 SEND_TIMEOUT_S = 2.0
 LOG_BUFFER_MAX = 500
+MAX_LOGS_PER_WINDOW = 20
+MAX_LOG_CHARS = 1000
+MAX_RUN_ID = 2_147_483_647  # /ingest takes a positive 32-bit run id
 UNTRACKED_PREFIXES = ("/health", "/admin")  # not shopper traffic
+INGEST_LEVELS = {"INFO": "info", "WARNING": "warning", "ERROR": "error", "CRITICAL": "error"}
+
+
+def valid_run_id(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MAX_RUN_ID:
+        return value
+    return None
 
 
 @dataclass(frozen=True)
@@ -55,10 +67,10 @@ class RunContext:
 
     def __init__(self, store: JsonStateFile) -> None:
         self._store = store
-        value = store.load().get("run_id")
-        self.run_id: str | None = value if isinstance(value, str) else None
+        # An unusable saved value (e.g. a string id from before /ingest took integers) means no run.
+        self.run_id: int | None = valid_run_id(store.load().get("run_id"))
 
-    def set(self, run_id: str | None) -> None:
+    def set(self, run_id: int | None) -> None:
         self.run_id = run_id
         self._store.save({"run_id": run_id})
 
@@ -66,13 +78,21 @@ class RunContext:
 class _LogBuffer(logging.Handler):
     def __init__(self) -> None:
         super().__init__(level=logging.INFO)
-        self.records: deque[dict[str, str]] = deque(maxlen=LOG_BUFFER_MAX)
+        self.records: deque[tuple[int, str, str]] = deque(maxlen=LOG_BUFFER_MAX)
 
     def emit(self, record: logging.LogRecord) -> None:
-        recorded_at = datetime.fromtimestamp(record.created, UTC).isoformat()
-        self.records.append(
-            {"recorded_at": recorded_at, "level": record.levelname, "message": record.getMessage()}
-        )
+        if record.name == __name__:
+            return  # the sender's own failure warnings must not feed back into telemetry
+        self.records.append((record.levelno, record.levelname, record.getMessage()))
+
+
+def pick_logs(records: list[tuple[int, str, str]]) -> list[tuple[int, str, str]]:
+    """At most MAX_LOGS_PER_WINDOW lines: when over the cap, WARNING and above go first."""
+    if len(records) <= MAX_LOGS_PER_WINDOW:
+        return records
+    important = [r for r in records if r[0] >= logging.WARNING]
+    rest = [r for r in records if r[0] < logging.WARNING]
+    return (important + rest)[:MAX_LOGS_PER_WINDOW]
 
 
 def memory_mb() -> float:
@@ -104,43 +124,56 @@ class Telemetry:
         self.error_count += int(error)
         self.latencies_ms.append(latency_ms)
 
-    def build_batch(self) -> dict[str, Any]:
+    def build_events(self) -> list[dict[str, Any]]:
+        """Drain the window into /ingest events: metrics first, then logs."""
         count, errors, latencies = self.request_count, self.error_count, sorted(self.latencies_ms)
         self.request_count, self.error_count, self.latencies_ms = 0, 0, []
-        p95 = latencies[max(1, math.ceil(0.95 * len(latencies))) - 1] if latencies else 0.0
-        logs = list(self.logs.records)
+        records = list(self.logs.records)
         self.logs.records.clear()
-        return {
-            "run_id": self.run_context.run_id,
-            "service": self.service,
-            "sent_at": datetime.now(UTC).isoformat(),
-            "metrics": {
+
+        data: list[dict[str, Any]] = []
+        if count:  # a window with no requests sends no metrics
+            p95 = latencies[max(1, math.ceil(0.95 * len(latencies))) - 1]
+            metrics = {
+                "checkout_error_rate": round(errors / count, 4),
+                "checkout_p95_latency_ms": round(p95, 2),
                 "request_count": count,
                 "error_count": errors,
-                "error_rate": round(errors / count, 4) if count else 0.0,
-                "p95_latency_ms": round(p95, 2),
                 "memory_mb": memory_mb(),
-            },
-            "logs": logs,
-        }
+            }
+            data += [{"kind": "metric", "name": n, "value": v} for n, v in metrics.items()]
+        for _, levelname, message in pick_logs(records):
+            message = message.replace("\x00", "")[:MAX_LOG_CHARS]
+            if message:
+                level = INGEST_LEVELS.get(levelname, "info")
+                data.append({"kind": "log", "level": level, "message": message})
+        return [
+            {"run_id": self.run_context.run_id, "service": self.service, "data": d} for d in data
+        ]
 
     async def send_once(self) -> None:
-        """Build and deliver one batch. Never raises."""
-        batch = self.build_batch()
+        """Build and deliver one window. Never raises."""
+        events = self.build_events()
         if self.config.url is None:
-            sys.stdout.write(json.dumps(batch) + "\n")
+            for event in events:
+                sys.stdout.write(json.dumps(event) + "\n")
             sys.stdout.flush()
             return
-        try:
-            response = await self._client.post(
-                self.config.url, json=batch, headers={"X-Service-Token": self.config.service_token}
-            )
-            response.raise_for_status()
-        except Exception as exc:
-            logger.warning(
-                f"telemetry send to {self.config.url} failed: "
-                f"{type(exc).__name__}: {exc}; batch dropped"
-            )
+        if self.run_context.run_id is None:
+            return  # outside a run there is nothing for the control plane to attach events to
+        headers = {"Authorization": f"Bearer {self.config.service_token}"}
+        for event in events:
+            try:
+                response = await self._client.post(self.config.url, json=event, headers=headers)
+                if response.status_code == 422 and event["data"]["kind"] == "metric":
+                    continue  # /ingest doesn't accept this metric name (yet)
+                response.raise_for_status()
+            except Exception as exc:
+                logger.warning(
+                    f"telemetry send to {self.config.url} failed: "
+                    f"{type(exc).__name__}: {exc}; rest of window dropped"
+                )
+                return
 
     async def _loop(self) -> None:
         while True:

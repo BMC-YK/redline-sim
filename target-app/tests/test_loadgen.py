@@ -5,7 +5,13 @@ import asyncio
 import httpx
 import pytest
 
-from loadgen.loadgen import SKUS, LoadgenConfig, LoadGenerator, create_control_app
+from loadgen.loadgen import (
+    SKUS,
+    LoadgenConfig,
+    LoadGenerator,
+    create_control_app,
+    run_with_server,
+)
 from tests.helpers import ADMIN_HEADERS, ADMIN_TOKEN, client_for
 
 pytestmark = pytest.mark.asyncio
@@ -54,3 +60,14 @@ async def test_pause_and_resume_require_admin_token() -> None:
 
 async def test_never_orders_the_sold_out_sku() -> None:
     assert "SKU-1099" not in SKUS
+
+
+async def test_generator_stops_and_closes_its_client_when_the_server_exits() -> None:
+    gen = make(httpx.MockTransport(lambda r: httpx.Response(201)))
+
+    async def serve() -> None:  # stands in for uvicorn returning after SIGTERM
+        await asyncio.sleep(0.1)
+
+    await asyncio.wait_for(run_with_server(gen, serve), timeout=5)
+    assert gen.totals["checkout:ok"] > 0
+    assert gen._client.is_closed

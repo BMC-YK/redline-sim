@@ -26,7 +26,9 @@ class AlertDetector:
         metric = event.data
         if not isinstance(metric, Metric):
             return None
-        threshold = self._thresholds[metric.name]
+        threshold = self._thresholds.get(metric.name)
+        if threshold is None:
+            return None  # only metrics with a configured threshold can alert
         if metric.value <= threshold or (previous_value is not None and previous_value > threshold):
             return None
         return build_alert(event, threshold)

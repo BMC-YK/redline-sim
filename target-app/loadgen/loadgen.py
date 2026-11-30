@@ -19,7 +19,7 @@ import logging
 import random
 import time
 from collections import Counter
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
@@ -181,6 +181,22 @@ def create_control_app(generator: LoadGenerator) -> FastAPI:
     return app
 
 
+async def run_with_server(generator: LoadGenerator, serve: Callable[[], Awaitable[None]]) -> None:
+    """Run the generator alongside the control server; stop it when the server exits.
+
+    uvicorn handles SIGTERM itself, so the server's exit is the only shutdown signal.
+    """
+    stop = asyncio.Event()
+
+    async def serve_then_stop() -> None:
+        try:
+            await serve()
+        finally:
+            stop.set()
+
+    await asyncio.gather(generator.run(stop), serve_then_stop())
+
+
 async def main() -> None:
     configure_logging("loadgen")
     generator = LoadGenerator(LoadgenConfig.from_env())
@@ -189,7 +205,7 @@ async def main() -> None:
             create_control_app(generator), host="0.0.0.0", port=CONTROL_PORT, access_log=False
         )
     )
-    await asyncio.gather(generator.run(), server.serve())
+    await run_with_server(generator, server.serve)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import uuid
 
 import httpx
 import pytest
@@ -72,7 +71,7 @@ async def test_out_of_stock_is_409() -> None:
 
 @pytest.mark.asyncio
 async def test_admin_api_requires_token_and_sets_run_context() -> None:
-    run_id = str(uuid.uuid4())
+    run_id = 424242
     async with httpx.AsyncClient(timeout=10) as client:
         for base in (STOREFRONT, ORDERS, INVENTORY):
             assert (await client.get(f"{base}/admin/run-context")).status_code == 401

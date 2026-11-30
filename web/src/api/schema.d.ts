@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scenarios": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Scenarios */
+        get: operations["list_scenarios_scenarios_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ingest": {
         parameters: {
             query?: never;
@@ -95,6 +112,11 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /**
+         * Difficulty
+         * @enum {string}
+         */
+        Difficulty: "easy" | "medium" | "hard";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -107,6 +129,14 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /** ScenarioSummary */
+        ScenarioSummary: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+            difficulty: components["schemas"]["Difficulty"];
         };
         /** ValidationError */
         ValidationError: {
@@ -147,7 +177,7 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "checkout_error_rate" | "checkout_p95_latency_ms";
+            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
             /** Value */
             value: number;
         };
@@ -191,6 +221,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_scenarios_scenarios_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScenarioSummary"][];
                 };
             };
         };
@@ -241,7 +291,7 @@ export interface operations {
                              * Name
                              * @enum {string}
                              */
-                            name: "checkout_error_rate" | "checkout_p95_latency_ms";
+                            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
                             /** Value */
                             value: number;
                         };

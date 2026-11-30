@@ -5,9 +5,11 @@ matching the ``ADMIN_TOKEN`` env var; a missing or wrong token gets 401. If
 ``ADMIN_TOKEN`` is unset the API fails closed and rejects everything.
 
 Endpoints (phase 1):
-    GET    /admin/run-context   -> {"run_id": str | null}
-    PUT    /admin/run-context   {"run_id": str} -> {"run_id": str}
+    GET    /admin/run-context   -> {"run_id": int | null}
+    PUT    /admin/run-context   {"run_id": int} -> {"run_id": int}
     DELETE /admin/run-context   -> {"run_id": null}
+
+``run_id`` is the control plane's run id: an integer from 1 to 2147483647.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
-from services.common.telemetry import RunContext
+from services.common.telemetry import MAX_RUN_ID, RunContext
 
 logger = logging.getLogger(__name__)
 
@@ -28,11 +30,11 @@ ADMIN_TOKEN_HEADER = "X-Admin-Token"
 
 
 class RunContextBody(BaseModel):
-    run_id: str = Field(min_length=1, max_length=128)
+    run_id: int = Field(gt=0, le=MAX_RUN_ID, strict=True)
 
 
 class RunContextOut(BaseModel):
-    run_id: str | None
+    run_id: int | None
 
 
 def admin_token_dependency(expected: str | None) -> Callable[..., Awaitable[None]]:
@@ -54,8 +56,13 @@ def admin_token_dependency(expected: str | None) -> Callable[..., Awaitable[None
 
 
 def create_admin_router(
-    service: str, admin_token: str | None, run_context: RunContext
+    service: str,
+    admin_token: str | None,
+    run_context: RunContext,
+    flush: Callable[[], Awaitable[None]] | None = None,
 ) -> APIRouter:
+    """``flush`` sends the pending telemetry window; it runs before the run id changes,
+    so that window is reported under the run it belongs to."""
     if not admin_token:
         logger.warning(
             f"{service}: ADMIN_TOKEN is not set; the admin API will reject every request"
@@ -73,6 +80,8 @@ def create_admin_router(
     async def set_run_context(body: RunContextBody) -> RunContextOut:
         previous = run_context.run_id
         if previous != body.run_id:
+            if flush is not None:
+                await flush()
             run_context.set(body.run_id)
             logger.info(f"admin: run context set to {body.run_id} (was {previous})")
         else:
@@ -83,6 +92,8 @@ def create_admin_router(
     async def clear_run_context() -> RunContextOut:
         previous = run_context.run_id
         if previous is not None:
+            if flush is not None:
+                await flush()
             run_context.set(None)
             logger.info(f"admin: run context cleared (was {previous})")
         else:

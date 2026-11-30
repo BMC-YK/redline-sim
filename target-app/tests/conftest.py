@@ -32,7 +32,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
 @pytest.fixture
 def common_config(tmp_path: Path) -> CommonConfig:
-    # A long interval keeps the background sender quiet; tests call build_batch()/send_once().
+    # A long interval keeps the background sender quiet; tests call build_events()/send_once().
     return CommonConfig(
         admin_token=ADMIN_TOKEN,
         run_context_path=str(tmp_path / "run-context.json"),

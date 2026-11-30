@@ -11,7 +11,7 @@ name: redline-target
 x-target-env: &target-env
   ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin-token}
   SERVICE_TOKEN: ${SERVICE_TOKEN:-dev-service-token}
-  # Empty = print telemetry batches to stdout as JSON lines (the control plane's /ingest isn't built yet).
+  # The control plane's <url>/ingest; on the VM, deploy.env sets it. Empty = telemetry events go to stdout.
   TELEMETRY_URL: ${TELEMETRY_URL:-}
   DATABASE_URL: postgresql+asyncpg://redline:${TARGET_DB_PASSWORD:-redline}@target-db:5432/redline_target
   REDIS_URL: redis://redis:6379/0

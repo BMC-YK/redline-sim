@@ -39,5 +39,10 @@ class ServiceRuntime:
     def install(self, app: FastAPI) -> None:
         app.add_middleware(TelemetryMiddleware, telemetry=self.telemetry)
         app.include_router(
-            create_admin_router(self.service, self.config.admin_token, self.run_context)
+            create_admin_router(
+                self.service,
+                self.config.admin_token,
+                self.run_context,
+                flush=self.telemetry.send_once,
+            )
         )

@@ -4,7 +4,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints
 
 Service = Literal["storefront", "orders", "inventory"]
-MetricName = Literal["checkout_error_rate", "checkout_p95_latency_ms"]
+MetricName = Literal[
+    "checkout_error_rate", "checkout_p95_latency_ms", "request_count", "error_count", "memory_mb"
+]
 LogMessage = Annotated[str, StringConstraints(min_length=1, max_length=1000, pattern=r"^[^\x00]+$")]
 
 

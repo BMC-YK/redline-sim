@@ -20,7 +20,7 @@ The load generator **starts paused**. To send traffic:
 curl -X POST localhost:8090/resume -H "X-Admin-Token: dev-admin-token"
 ```
 
-Once it's running, it logs a report every 5 s (`checkout ok=15 failed=0 ...`). Each service prints a telemetry batch to stdout every 5 s.
+Once it's running, it logs a report every 5 s (`checkout ok=15 failed=0 ...`). Each service prints its telemetry events to stdout every 5 s.
 
 On the VM, `.github/workflows/deploy.yml` runs this same compose file with `infra/vm/docker-compose.deploy.yml` layered on top. The overlay swaps in the image from Artifact Registry. On the VM, `TELEMETRY_URL` comes from the deploy workflow, and `ADMIN_TOKEN`, `SERVICE_TOKEN` and `TARGET_DB_PASSWORD` come from Secret Manager via `infra/vm/startup.sh`. Keep the service names and env var names in sync with those files.
 
@@ -54,7 +54,7 @@ Every setting comes from an env var. An empty value means "use the default".
 |---|---|---|
 | `ADMIN_TOKEN` | all services, loadgen | unset → admin API and loadgen pause/resume reject everything (compose: `dev-admin-token`) |
 | `SERVICE_TOKEN` | all | `""` (compose: `dev-service-token`) |
-| `TELEMETRY_URL` | all | unset → batches go to stdout |
+| `TELEMETRY_URL` | all | unset → events go to stdout |
 | `RUN_CONTEXT_PATH` | all | unset → in memory only (compose: `/var/lib/redline/<service>-run-context.json` on the `knob-state` volume) |
 | `DATABASE_URL` | orders, inventory | `postgresql+asyncpg://redline:redline@target-db:5432/redline_target` |
 | `REDIS_URL` | storefront | `redis://redis:6379/0` |
@@ -69,33 +69,26 @@ Every setting comes from an env var. An empty value means "use the default".
 
 ## Contracts
 
-### Telemetry batch → control plane `POST /ingest`
+### Telemetry → control plane `POST /ingest`
 
-> **Known mismatch:** the control plane's `/ingest` (on `main`) expects a different contract: an `Authorization: Bearer` token, one event per POST, an integer `run_id`, and only the metrics `checkout_error_rate` and `checkout_p95_latency_ms`. See `control-plane/app/bus/events.py`. Until the sender below is adapted, batches sent to a real `/ingest` are rejected and dropped. The stdout fallback is unaffected.
-
-Each service sends one batch every 5 s to `TELEMETRY_URL` with the header `X-Service-Token: <SERVICE_TOKEN>`, as a JSON body:
+Every 5 s each service sends the window since its last send to `TELEMETRY_URL`, in the control plane's `/ingest` format (`control-plane/app/bus/events.py`): **one event per POST**, with the header `Authorization: Bearer <SERVICE_TOKEN>`.
 
 ```json
-{
-  "run_id": "uuid-or-null",
-  "service": "orders",
-  "sent_at": "2026-11-25T02:59:15.419940+00:00",
-  "metrics": {"request_count": 15, "error_count": 0, "error_rate": 0.0, "p95_latency_ms": 38.09, "memory_mb": 87.89},
-  "logs": [{"recorded_at": "2026-11-25T02:59:10.426055+00:00", "level": "INFO", "message": "order d069... confirmed: total 3298 cents"}]
-}
+{"run_id": 42, "service": "orders", "data": {"kind": "metric", "name": "request_count", "value": 15}}
+{"run_id": 42, "service": "orders", "data": {"kind": "log", "level": "info", "message": "order d069... confirmed: total 3298 cents"}}
 ```
 
-- `run_id`: whatever was last set with `PUT /admin/run-context`, otherwise `null`. It is an opaque string (1–128 chars). The control plane sends UUIDs.
+- **Only during a run.** `run_id` is the integer last set with `PUT /admin/run-context`. While no run is set, nothing is sent.
 - `service`: `storefront`, `orders`, or `inventory`.
-- Timestamps are ISO-8601 with a UTC offset.
-- `metrics` covers only the window since the previous batch:
-  - `request_count` counts requests that are not `/health` or `/admin/*`.
-  - `error_count` counts responses with status ≥ 500, plus unhandled exceptions. A 4xx such as a 409 out-of-stock is a business outcome, not an error.
-  - `error_rate` is `error_count / request_count`, or 0.0 when there were no requests.
-  - `p95_latency_ms` is the nearest-rank p95 of request latency in the window, or 0.0.
-  - `memory_mb` is the process's resident memory (VmRSS) at send time.
-- `logs`: the service's log records at INFO and above from the window, oldest first. At most 500 per batch; when there are more, the oldest are dropped.
-- Delivery is fire-and-forget: a 2 s timeout, no retries. A failure logs a warning and drops the batch, so `/ingest` may see gaps. Any 2xx counts as accepted. If `TELEMETRY_URL` is unset, the same JSON is written to stdout, one batch per line. Logs go to stderr, so stdout carries nothing but batches.
+- **Metrics:** five per window, sent first, covering only the window since the previous send. A window with no requests sends no metrics.
+  - `checkout_error_rate`: `error_count / request_count`, a fraction from 0 to 1.
+  - `checkout_p95_latency_ms`: the nearest-rank p95 of request latency in the window.
+  - `request_count`: requests that are not `/health` or `/admin/*`.
+  - `error_count`: responses with status ≥ 500, plus unhandled exceptions. A 4xx such as a 409 out-of-stock is a business outcome, not an error.
+  - `memory_mb`: the process's resident memory (VmRSS) at send time.
+- **Logs:** the service's log records at INFO and above from the window, oldest first, with lowercase levels (`info`, `warning`, `error`) and messages cut to 1,000 characters. At most 20 per window; when there are more, WARNING and above go first and INFO fills the rest. The sender's own failure warnings are never sent.
+- **Delivery** is fire-and-forget: a 2 s timeout per POST, no retries. A failure logs a warning and drops the rest of the window, so `/ingest` may see gaps. A metric that `/ingest` rejects with 422 is skipped silently and the window continues.
+- **No `TELEMETRY_URL`:** the same events are written to stdout, one JSON line each, whether or not a run is set (`run_id` is `null` outside a run). Logs go to stderr, so stdout carries nothing but events.
 
 ### `GET /health` (all services)
 
@@ -118,22 +111,33 @@ Every request needs `X-Admin-Token: <ADMIN_TOKEN>`. A missing or wrong token get
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| `GET` | `/admin/run-context` | | `{"run_id": str or null}` |
-| `PUT` | `/admin/run-context` | `{"run_id": str}` | `{"run_id": str}` (idempotent) |
+| `GET` | `/admin/run-context` | | `{"run_id": int or null}` |
+| `PUT` | `/admin/run-context` | `{"run_id": int}` | `{"run_id": int}` (idempotent) |
 | `DELETE` | `/admin/run-context` | | `{"run_id": null}` (idempotent) |
 
+`run_id` is the control plane's run id, an integer from 1 to 2147483647; anything else gets **422**.
+
 The run context is stored per service, in the file named by `RUN_CONTEXT_PATH` on the `knob-state` volume, so it survives a crash or restart. Set it on all three services at the start of a run, and clear it at the end.
+
+Before the run id changes (`PUT` with a different id, or `DELETE`), the service first sends its pending telemetry window under the old id, so the end of one run is never reported under the next run or dropped. The call can therefore take up to a few seconds.
 
 ### Load control (load generator, port 8090)
 
 The store sits idle outside runs (`LOADGEN_PAUSED=true` in compose). The control plane's Runner:
 
-- **at run start:** `POST :8090/resume` with `X-Admin-Token: <ADMIN_TOKEN>`
-- **at run end:** `POST :8090/pause` with `X-Admin-Token: <ADMIN_TOKEN>`
+- **at run start:** set the run context on all three services, then `POST :8090/resume` with `X-Admin-Token: <ADMIN_TOKEN>`.
+- **at run end, in this order:**
+  1. `POST :8090/pause` with `X-Admin-Token: <ADMIN_TOKEN>`. This stops *new* requests only.
+  2. Poll `GET :8090/status` until `in_flight` is 0, for at most 15 s. Each request gives up after `LOADGEN_TIMEOUT_S` (15 s), so waiting longer never helps.
+  3. Clear the run context on all three services (`DELETE /admin/run-context`). This flushes their last telemetry under the finished run.
 
-Both return the status below. A missing or wrong token gets 401, as on `/admin/*`.
+`/pause` and `/resume` return the status below. A missing or wrong token gets 401, as on `/admin/*`.
 
 `GET :8090/status` is open: `{"paused": bool, "rate": float, "in_flight": int, "totals": {"checkout": {"ok": n, "http_503": n, ...}, "products": {...}}}`. Outcome keys are `ok`, `out_of_stock`, `http_<code>`, `timeout`, and `connection_error`.
+
+## Known limitations
+
+- **Stock can drift after an inventory timeout.** When orders stops waiting for `/reserve` (a timeout, or a connection error after the request was sent), it marks the order `failed`, but inventory may still commit the stock decrement afterwards. Reservations aren't recorded per order and there's no release endpoint, so that stock stays reserved. This happens most during F4 (slow dependency). It's accepted because it's harmless in Redline: each product starts with 1,000,000 units, nothing in Redline reads or checks stock consistency between orders and inventory, and a release step would conflict with F4's fix, `enable_orders_timeout_fallback`, which accepts timed-out orders as `pending_reservation` instead of failing them.
 
 ## Logs
 
