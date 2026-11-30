@@ -119,6 +119,7 @@ jobs:
           echo "ip=$ip" >> "$GITHUB_OUTPUT"
       # --allow-unauthenticated: the API checks Firebase sign-in itself.
       # --timeout 3600: keeps the live-console SSE stream open for up to an hour.
+      # Runner supervision continues in the background after POST /runs returns.
       # Direct VPC egress: private traffic (to the target VM) goes through the VPC.
       - env:
           TARGET: http://${{ steps.target.outputs.ip }}
@@ -131,6 +132,7 @@ jobs:
             --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com;TARGET_STOREFRONT_URL=${TARGET}:8001;TARGET_ORDERS_URL=${TARGET}:8002;TARGET_INVENTORY_URL=${TARGET}:8003;TARGET_LOADGEN_URL=${TARGET}:8090" \
             --network default --subnet default --vpc-egress private-ranges-only \
             --timeout 3600 --max-instances 1 \
+            --no-cpu-throttling --min-instances 1 \
             --allow-unauthenticated
       - id: url
         run: |
