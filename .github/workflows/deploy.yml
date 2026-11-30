@@ -110,6 +110,7 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       # --allow-unauthenticated: the API checks Firebase sign-in itself.
       # --timeout 3600: keeps the live-console SSE stream open for up to an hour.
+      # Runner supervision continues in the background after POST /runs returns.
       # Direct VPC egress: private traffic (to the target VM) goes through the VPC.
       - run: |
           gcloud run deploy control-plane \
@@ -120,6 +121,7 @@ jobs:
             --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com" \
             --network default --subnet default --vpc-egress private-ranges-only \
             --timeout 3600 --max-instances 1 \
+            --no-cpu-throttling --min-instances 1 \
             --allow-unauthenticated
       - id: url
         run: |
