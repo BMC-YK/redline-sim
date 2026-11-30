@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import (
     ApprovalPolicy,
+    RefereeRecord,
     Responder,
     Run,
     RunMode,
@@ -16,6 +17,8 @@ from app.db.models import (
     ScenarioSpec,
 )
 from app.db.session import SessionLocal
+from app.gate.approval_gate import lock_target_writes
+from app.referee.journal import freeze_cutoff, initialize
 from app.scenarios.spec import ScenarioDefinition
 
 
@@ -43,7 +46,7 @@ def active_run_id(user_id: str) -> int | None:
 
 def claim(
     spec_id: int, user_id: str, responder: Responder, seed: int, owner: str, timeout: float
-) -> tuple[int, ScenarioDefinition, datetime]:
+) -> tuple[int, int, datetime]:
     with SessionLocal.begin() as db:
         db.execute(insert(RunReservation).values(slot=1).on_conflict_do_nothing())
         lease = reservation(db, lock=True)
@@ -68,12 +71,13 @@ def claim(
         )
         db.add(run)
         db.flush()
+        command_count = initialize(db, run.id, definition)
         deadline = now + timedelta(seconds=timeout)
         lease.run_id = run.id
         lease.owner = owner
         lease.deadline = deadline
         lease.phase = "starting"
-        return run.id, definition, deadline
+        return run.id, command_count, deadline
 
 
 def state(run_id: int, user_id: str, owner: str, *, stop: bool = False) -> dict[str, object] | None:
@@ -130,6 +134,7 @@ def begin_cleanup(run_id: int, owner: str, outcome: RunStatus) -> None:
         lease = owned(db, run_id, owner)
         lease.outcome = lease.outcome or outcome.value
         lease.phase = "cleaning"
+        freeze_cutoff(db, run_id)
 
 
 def require_recovery(run_id: int, owner: str) -> None:
@@ -142,6 +147,9 @@ def finish(run_id: int, owner: str) -> None:
         lease = owned(db, run_id, owner)
         run = db.get(Run, run_id)
         assert run is not None and lease.outcome is not None
+        record = db.get(RefereeRecord, run_id)
+        if record is None or record.baseline_verified_at is None:
+            raise EnvironmentBusy("Baseline has not been verified")
         run.status = RunStatus(lease.outcome)
         run.ended_at = datetime.now(UTC)
         lease.run_id = None
@@ -153,9 +161,11 @@ def finish(run_id: int, owner: str) -> None:
 
 def take_for_recovery(run_id: int, expected_owner: str, new_owner: str) -> None:
     with SessionLocal.begin() as db:
+        lock_target_writes(db, run_id)
         lease = owned(db, run_id, expected_owner)
         if expected_owner == new_owner and lease.phase != "recovery_required":
             raise EnvironmentBusy("Recovery is already in progress or the run is active")
         lease.owner = new_owner
         lease.outcome = lease.outcome or RunStatus.unresolved.value
         lease.phase = "cleaning"
+        freeze_cutoff(db, run_id)
