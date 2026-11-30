@@ -11,6 +11,14 @@ Traffic start and stop must be idempotent for a run ID. Implement transport-leve
 
 Set `RUNNER_TEST_DATABASE_URL` to a disposable PostgreSQL database and run `uv run pytest tests/integration/test_scenario_runner.py` to test the lifecycle with fake adapters.
 
+During graceful shutdown the runner attempts normal cleanup within its shutdown budget. After a hard crash or an interrupted cleanup, pause the control-plane worker and verify the previous process is stopped. In PostgreSQL, look up the reserved pair with `SELECT run_id, owner FROM run_reservations WHERE slot = 1 AND run_id IS NOT NULL;`. From `control-plane`, in the environment that supplies the production database and adapter configuration, run the following with the actual run ID and owner. The configured application module must populate `app.state.runner_services` before lifespan startup. Substitute that module for `app.main` if your deployment uses a separate entry point.
+
+```sh
+uv run python -c 'import asyncio, sys; from app.main import app; from app.bus.event_bus import EventBus; from app.runner.runner import ScenarioRunner; runner = ScenarioRunner(EventBus(), app.state.runner_services); sys.exit(0 if asyncio.run(runner.recover(int(sys.argv[1]), sys.argv[2])) else 1)' RUN_ID PREVIOUS_OWNER
+```
+
+Resume the worker after the command succeeds. If recovery fails or is interrupted, the reservation stays held. Check the cleanup logs and reread the owner before retrying, since taking over recovery changes it.
+
 ## Curated scenarios
 
 With `DATABASE_URL` pointing to Postgres, run these commands from `control-plane/`:
