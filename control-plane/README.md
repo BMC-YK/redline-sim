@@ -1,5 +1,11 @@
 # control-plane
 
+## Single-agent baseline
+
+`SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. The default budget allows ten tool calls. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
+
+The Runner must supply a run-scoped tool adapter. The multi-agent responder should use the same tool contract and limits so the benchmark can compare both strategies under the same conditions.
+
 ## Shared LLM client
 
 Agents can depend on `app.llm.client.LLMClient`. Both methods are asynchronous and require a model and output-token limit. `generate_text` returns text, and `generate_structured` validates the completed response as the supplied Pydantic type. For structured output, use object models with `extra="forbid"` and required fields throughout, including nested objects. A required field can be nullable. Defaults and open-ended dictionaries are outside this supported subset. The provider validates any additional schema restrictions.
