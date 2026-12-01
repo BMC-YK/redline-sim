@@ -1,18 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { readRunEvents, StreamError, type RunEvent } from "../api/sse";
-
-type MetricReading = { value: number; service: string };
-
-export type CheckoutMetrics = Partial<
-  Record<"checkout_error_rate" | "checkout_p95_latency_ms", MetricReading>
->;
+import { recordMetric, type HealthMetrics } from "./runMetrics";
 
 type Connection = "connecting" | "live" | "reconnecting" | "unavailable" | "ended";
 const MAX_EVENTS = 100;
 
 export function useRunEvents(runId: string, token: string) {
   const [events, setEvents] = useState<RunEvent[]>([]);
-  const [latestMetrics, setLatestMetrics] = useState<CheckoutMetrics>({});
+  const [latestMetrics, setLatestMetrics] = useState<HealthMetrics>({});
   const [connection, setConnection] = useState<Connection>("connecting");
   const [gap, setGap] = useState(false);
   const previousToken = useRef(token);
@@ -45,10 +40,7 @@ export function useRunEvents(runId: string, token: string) {
             setEvents((previous) => [...previous.slice(1 - MAX_EVENTS), event]);
             if (event.type === "telemetry" && event.data.kind === "metric") {
               const { name, value } = event.data;
-              setLatestMetrics((previous) => ({
-                ...previous,
-                [name]: { value, service: event.service },
-              }));
+              setLatestMetrics((previous) => recordMetric(previous, name, event.service, value));
             }
           },
           cursor.current,

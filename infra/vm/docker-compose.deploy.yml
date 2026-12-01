@@ -1,0 +1,22 @@
+# Override for target-app/docker-compose.vm.yml on the GCE VM: run the image the
+# deploy workflow pushed to Artifact Registry instead of building it locally.
+#
+#   docker compose --env-file .env --env-file deploy.env \
+#     -f docker-compose.vm.yml -f docker-compose.deploy.yml up -d
+#
+# deploy.env (written by the deploy workflow) sets TARGET_IMAGE and TELEMETRY_URL;
+# .env (written by infra/vm/startup.sh from Secret Manager) holds the tokens.
+services:
+  inventory:
+    build: !reset null
+    image: ${TARGET_IMAGE:?TARGET_IMAGE is required}
+    pull_policy: missing
+  orders:
+    image: ${TARGET_IMAGE:?TARGET_IMAGE is required}
+    pull_policy: missing
+  storefront:
+    image: ${TARGET_IMAGE:?TARGET_IMAGE is required}
+    pull_policy: missing
+  loadgen:
+    image: ${TARGET_IMAGE:?TARGET_IMAGE is required}
+    pull_policy: missing

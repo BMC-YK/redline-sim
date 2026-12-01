@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -145,6 +146,7 @@ class ScenarioSpec(Base):
     __tablename__ = "scenario_specs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    curated_key: Mapped[str | None] = mapped_column(String(100), unique=True)
     title: Mapped[str] = mapped_column(String(200))
     difficulty: Mapped[Difficulty] = mapped_column(Enum(Difficulty, name="difficulty"))
     learning_goal: Mapped[str] = mapped_column(Text)
@@ -224,6 +226,18 @@ class Run(Base):
     postmortem: Mapped["Postmortem | None"] = relationship(
         back_populates="run", cascade="all", passive_deletes=True
     )
+
+
+class RunReservation(Base):
+    __tablename__ = "run_reservations"
+    __table_args__ = (CheckConstraint("slot = 1", name="single_slot"),)
+
+    slot: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"))
+    owner: Mapped[str | None] = mapped_column(String(32))
+    phase: Mapped[str] = mapped_column(String(24), default="idle")
+    deadline: Mapped[datetime | None]
+    outcome: Mapped[str | None] = mapped_column(String(16))
 
 
 class Fault(Base):
@@ -327,6 +341,29 @@ class Decision(Base):
 
     action: Mapped[Action] = relationship(back_populates="decision", overlaps="decisions,run")
     run: Mapped[Run] = relationship(back_populates="decisions", overlaps="decision,action")
+
+
+class RefereeRecord(Base):
+    __tablename__ = "referee_records"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    answer_key: Mapped[dict[str, Any]]
+    cutoff: Mapped[datetime | None]
+    recovered_before_restore: Mapped[bool | None]
+    baseline_verified_at: Mapped[datetime | None]
+    scored_at: Mapped[datetime | None]
+
+
+class RunMutation(Base):
+    __tablename__ = "run_mutations"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    sequence: Mapped[int] = mapped_column(primary_key=True)
+    command: Mapped[str] = mapped_column(String(100))
+    settings: Mapped[dict[str, Any]]
+    dispatched_at: Mapped[datetime | None]
+    applied_at: Mapped[datetime | None]
+    reverted_at: Mapped[datetime | None]
 
 
 class Score(Base):
