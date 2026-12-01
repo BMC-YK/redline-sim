@@ -69,6 +69,9 @@ class UnusedReferee:
 
 def test_reset_without_configured_gate_returns_503(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app.state, "runner_services", None, raising=False)
+    # main.py's lifespan only ever sets app.state.gate, never clears it, so an
+    # earlier test that configured a real gate would otherwise leak into this one.
+    monkeypatch.delattr(app.state, "gate", raising=False)
     app.dependency_overrides[current_user_id] = lambda: "owner"
     try:
         with TestClient(app) as client:

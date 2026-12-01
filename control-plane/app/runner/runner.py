@@ -12,7 +12,15 @@ from starlette.concurrency import run_in_threadpool
 
 from app.bus.event_bus import EventBus
 from app.commands.base import Command
-from app.db.models import ActionOrigin, ActionStatus, Responder, RunMutation, RunStatus
+from app.db.models import (
+    ActionOrigin,
+    ActionStatus,
+    ApprovalPolicy,
+    Responder,
+    RunMode,
+    RunMutation,
+    RunStatus,
+)
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate, lock_target_writes
 from app.referee.journal import can_dispatch, mark_dispatched, operation_id
@@ -70,13 +78,27 @@ class ScenarioRunner:
         self._children: dict[int, set[asyncio.Task[Any]]] = {}
         self._closing = False
 
-    async def start(self, spec_id: int, user_id: str, responder: Responder, seed: int) -> int:
+    async def start(
+        self,
+        spec_id: int,
+        user_id: str,
+        responder: Responder,
+        seed: int,
+        *,
+        mode: RunMode = RunMode.training,
+        approval_policy: ApprovalPolicy = ApprovalPolicy.manual,
+        benchmark_id: int | None = None,
+    ) -> int:
         services = self.services
         if self._closing:
             raise RunnerUnavailable("Runner is shutting down")
         if services is None or responder not in services.responders:
             raise RunnerUnavailable("Runner integrations are not configured")
-        task = asyncio.create_task(self._start_owned(spec_id, user_id, responder, seed, services))
+        task = asyncio.create_task(
+            self._start_owned(
+                spec_id, user_id, responder, seed, services, mode, approval_policy, benchmark_id
+            )
+        )
         self._starts.add(task)
         task.add_done_callback(self._start_done)
         return await asyncio.shield(task)
@@ -87,10 +109,27 @@ class ScenarioRunner:
             task.exception()
 
     async def _start_owned(
-        self, spec_id: int, user_id: str, responder: Responder, seed: int, services: RunnerServices
+        self,
+        spec_id: int,
+        user_id: str,
+        responder: Responder,
+        seed: int,
+        services: RunnerServices,
+        mode: RunMode,
+        approval_policy: ApprovalPolicy,
+        benchmark_id: int | None,
     ) -> int:
         run_id, command_count, deadline = await run_in_threadpool(
-            run_lock.claim, spec_id, user_id, responder, seed, self.owner, self.timeout
+            run_lock.claim,
+            spec_id,
+            user_id,
+            responder,
+            seed,
+            self.owner,
+            self.timeout,
+            mode=mode,
+            approval_policy=approval_policy,
+            benchmark_id=benchmark_id,
         )
         remaining = max(0, (deadline - datetime.now(UTC)).total_seconds())
         task = asyncio.create_task(
