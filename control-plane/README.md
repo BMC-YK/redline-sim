@@ -1,6 +1,5 @@
 # control-plane
 
-<<<<<<< HEAD
 ## Responder tools
 
 Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service. Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500. `read_config(service)` returns the latest saved snapshot, or `None` when none has been recorded. It does not infer current settings from the scenario's private answer key.
@@ -43,7 +42,6 @@ uv run python -c 'import asyncio, sys; from app.main import app; from app.bus.ev
 ```
 
 Resume the worker after the command succeeds. If recovery fails or is interrupted, the reservation stays held. Check the cleanup logs and reread the owner before retrying, since taking over recovery changes it.
-=======
 ## Shared LLM client
 
 Agents can depend on `app.llm.client.LLMClient`. Both methods are asynchronous and require a model and output-token limit. `generate_text` returns text, and `generate_structured` validates the completed response as the supplied Pydantic type. For structured output, use object models with `extra="forbid"` and required fields throughout, including nested objects. A required field can be nullable. Defaults and open-ended dictionaries are outside this supported subset. The provider validates any additional schema restrictions.
@@ -53,7 +51,89 @@ Create `OpenAILLMClient` at runtime with `OPENAI_API_KEY` or an explicit key. Re
 Calls default to three attempts, a 15-second per-attempt timeout and a 30-second total deadline. Transient failures can retry within that budget. Refusals, incomplete or invalid output, and quota failures return a typed error. An ambiguous failure may still be billed. Costs are estimates for the final reported response at configured standard-tier rates, keyed by the returned model ID. Missing usage, cache detail, or rates leave the estimate unset. The wrapper logs metadata without recording prompts, replies, credentials, or raw provider errors.
 
 Tests can pass a `FakeLLMClient` as the same interface. Script plain text, JSON text for structured results, or an `LLMError` in call order. The fake records calls and fails if the script runs out.
->>>>>>> origin/RL-40/llm-wrapper
+
+## Agent loop (RL-41)
+
+`app.llm.agent_loop.AgentLoop(client, recorder, clock=time.monotonic)` exposes
+`await loop.run(config: AgentConfig) -> AgentResult`. Use the existing `LLMClient`
+or `FakeLLMClient`. RL-40 has no native tool-call interface, so the loop uses
+`generate_structured` with `AgentReply(message, tool_calls)`; each `ToolCall` has
+a name and a JSON-object string of arguments. The prompt includes the allowed
+tools' JSON schemas and the conversation, including prior tool results.
+
+RL-42/43/44 should supply their own prompt, public run context, and tool subset:
+
+```python
+from app.llm.agent_loop import AgentConfig, AgentLoop
+from app.llm.step_recorder import DatabaseStepRecorder
+from app.responders.agent_tools import evidence_tools
+from app.responders.tools import ResponderTools
+
+scoped_tools = ResponderTools(run_id, gate)
+config = AgentConfig(
+    run_id=run_id,
+    agent="investigator",
+    system_prompt=role_prompt,
+    run_context={"alert": alert.model_dump(mode="json")},
+    tools=evidence_tools(scoped_tools),  # Filter this tuple for narrower roles.
+    model=model,
+    token_budget=20_000,
+)
+result = await AgentLoop(llm_client, DatabaseStepRecorder()).run(config)
+```
+
+`AgentTool(name, description, arguments, execute)` binds a Pydantic argument model
+with `extra="forbid"` to an async handler accepting that validated model and
+returning JSON-compatible data. `AgentTool.from_sync(name, description, arguments,
+handler)` calls a synchronous handler in a worker thread with validated keyword
+arguments. The evidence bindings expose only `search_logs`, `read_metrics`,
+`list_deploys`, and `read_config`. For remediations, define a restricted argument
+model and a handler that constructs an explicitly allowed `Command` and calls
+`scoped_tools.propose_action(...)`; the Approval Gate remains the execution path.
+Do not expose the global command registry to the model.
+
+An empty tool-call list completes the invocation. Role-specific handoffs can be
+implemented as custom tools, or by interpreting `result.message` and passing
+selected evidence from `json.loads(result.conversation)` to the next role's
+`run_context`. Context must not contain the scenario's private answer key.
+The loop does not choose roles, approve actions, or subscribe to alerts; the Runner
+and future team orchestrator own those decisions. The current Event Bus carries
+telemetry/alerts only; agent progress is journaled in the database.
+
+Each invocation permits at most 15 attempted tool calls and 300 seconds, with
+lower values configurable through `max_tool_calls` and `timeout_seconds`.
+Unknown tools, invalid arguments, and execution errors return sanitized tool
+results and consume the tool allowance. Invalid response envelopes and wrapper
+failures stop cleanly. `AgentResult` contains `stop_reason`, `message`,
+`tool_calls`, `tokens_used`, `loop_id`, and the JSON `conversation`. Stop reasons
+are `completed`, `tool_limit`, `timeout`, `token_budget`, `usage_unavailable`, and
+`llm_error`. External cancellation is journaled and propagated.
+
+The token budget counts reported input plus output tokens (cached input is already
+included). Each response is checked before any returned tool is dispatched, and
+the next output allowance is capped to the remaining budget. Provider input usage
+is only known after a call: the final response can exceed the remaining allowance,
+and ambiguous retries may incur unreported usage. This is a reported-usage stop
+cap, not a prepaid billing guarantee. Missing usage stops further work.
+Limits are per invocation; a team orchestrator must allocate any shared run budget
+across its role invocations rather than repeatedly restarting exhausted loops.
+
+The injected monotonic clock makes boundary tests deterministic. An asyncio
+timeout also cancels in-flight async work. Synchronous worker-thread operations
+cannot be forcibly interrupted; target adapters still need transport deadlines
+and the Runner's quiescence guarantees. Final journal writes may finish after
+the execution deadline. Never automatically replay a timed-out proposal.
+
+`DatabaseStepRecorder` appends to the existing `AgentStep` table, locking the run
+while allocating its next step number. `tool` is `agent_loop:<phase>`; `args`
+contains the loop ID, local sequence, and immutable state snapshot. It records
+start, model request/response/error, tool request/result, and stop/cancellation.
+Usage and estimated cost are attached only to model response/error rows. A tool
+request is committed before dispatch; a request without a result has an unknown
+outcome after a crash. Recording failures propagate and prevent further work.
+No automatic crash resume is provided. For tests, inject an async
+`StepRecorder.record(step: StepState)` implementation and scripted fake replies
+with explicit `CallMetadata` input/output token counts.
 
 ## Curated scenarios
 

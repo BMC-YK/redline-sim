@@ -1,3 +1,5 @@
+import asyncio
+import json
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -19,6 +21,7 @@ from app.db.models import (
     ActionOrigin,
     ActionRisk,
     ActionStatus,
+    AgentStep,
     ApprovalPolicy,
     Base,
     Decision,
@@ -31,6 +34,10 @@ from app.db.models import (
     Verdict,
 )
 from app.gate.approval_gate import ApprovalGate, RunNotAcceptingActionsError
+from app.llm.agent_loop import AgentConfig, AgentLoop
+from app.llm.client import CallMetadata, LLMResult
+from app.llm.fake_client import FakeLLMClient
+from app.llm.step_recorder import DatabaseStepRecorder
 from app.main import app
 from app.responders.tools import ResponderTools
 from app.scenarios.curated import import_curated
@@ -87,6 +94,42 @@ def save(data: dict[str, Any], *, run_id: int = 1, service: str = "orders") -> i
 
 def log(message: str, **fields: Any) -> dict[str, Any]:
     return {"kind": "log", "level": "info", "message": message, **fields}
+
+
+def test_agent_loop_journals_multiple_invocations(sessions: sessionmaker[Session]) -> None:
+    client = FakeLLMClient(
+        [
+            LLMResult(
+                json.dumps({"message": "done", "tool_calls": []}),
+                CallMetadata("test", 1, input_tokens=10, output_tokens=2),
+            )
+            for _ in range(2)
+        ]
+    )
+    loop = AgentLoop(client, DatabaseStepRecorder(sessions))
+    for agent in ("first_responder", "investigator"):
+        result = asyncio.run(
+            loop.run(
+                AgentConfig(
+                    run_id=1,
+                    agent=agent,
+                    system_prompt="Investigate",
+                    run_context={},
+                    tools=(),
+                    model="test",
+                    token_budget=100,
+                )
+            )
+        )
+        assert result.stop_reason == "completed"
+    with sessions() as db:
+        steps = list(db.scalars(select(AgentStep).order_by(AgentStep.step_number)))
+        assert [step.step_number for step in steps] == list(range(1, 9))
+        assert len({step.args["loop_id"] for step in steps}) == 2
+        assert sum(step.tokens_in for step in steps) == 20
+        assert sum(step.tokens_out for step in steps) == 4
+        assert steps[-1].args["state"]["stop_reason"] == "completed"
+        assert steps[-1].agent == "investigator"
 
 
 def test_structured_logs_round_trip_through_ingest(
