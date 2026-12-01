@@ -526,7 +526,7 @@ export interface operations {
                              * Name
                              * @enum {string}
                              */
-                            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";                            
+                            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
                             /** Value */
                             value: number;
                         };
