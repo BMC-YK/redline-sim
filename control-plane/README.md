@@ -210,6 +210,73 @@ execution/token budget across the First Responder and subsequent specialists.
 Tests inject `AlertSource.read(run_id) -> AlertBatch`, the existing fake LLM,
 an async step recorder, and a monotonic clock without network calls or sleeps.
 
+## Investigator (RL-43)
+
+`app.responders.multi_agent.investigator.Investigator` consumes an
+`IncidentHandoff` addressed to Investigator and runs RL-41 with
+`agent="investigator"`. The complete incoming handoff, including the prior loop
+ID, is supplied as structured context. Only the four evidence tools are exposed:
+`search_logs`, `read_metrics`, `list_deploys`, and `read_config`. The prompt is
+`app/responders/prompts/investigator.md`; no command or proposal tools are available.
+
+```python
+from app.responders.handoff import HandoffRouter
+from app.responders.multi_agent.investigator import Investigator
+
+investigator = Investigator(
+    llm_client, DatabaseStepRecorder(), ResponderTools(run_id, gate),
+    model=model, token_budget=20_000, remediator=remediator,
+)
+router = HandoffRouter({"investigator": investigator})
+# Pass router to FirstResponder, or inspect the result directly:
+investigation = await investigator.run(first_responder_handoff)
+```
+
+`Investigator.handle(IncidentHandoff) -> None` implements RL-42's existing router
+interface. `run(IncidentHandoff) -> InvestigationHandoff` also returns the result.
+Both journal the exact result before any downstream call. Omitting `remediator`
+returns/records a result without dispatch. Wrong-run or misaddressed handoffs are
+caller errors and are rejected before model calls.
+
+RL-44 implements `InvestigationHandler` from `app.responders.handoff`:
+
+```python
+async def handle_investigation(self, handoff: InvestigationHandoff) -> None:
+    ...
+```
+
+This method is separate from `handle(IncidentHandoff)`, which RL-44 may also
+implement to accept the optional direct First Responder route. The investigation
+payload includes:
+
+- `run_id`, `source="investigator"`, `status` (`resolved` or `inconclusive`), and
+  `recipient` (`remediator` or `None`).
+- `root_causes`: immutable `RootCause` records with `description`,
+  `affected_services`, and supporting `evidence_ids` for each cause.
+- `affected_services`, original `alert_ids`, and `prior_evidence_ids` from triage.
+- `evidence_ids`: all valid same-run telemetry IDs read during this investigation,
+  including uncited observations. Per-cause IDs identify the actual cited support.
+- `confidence`, `reasoning`, `unresolved_questions`, the Investigator `loop_id`,
+  the First Responder `prior_loop_id`, and the actual loop `stop_reason`.
+
+Prior references are leads, not automatically verified citations. A cause must
+cite records returned by this invocation's successful read tools, including
+evidence for each service it identifies. Config snapshots return a single record;
+the other tools return lists. Both shapes are supported. Unknown or cross-run
+references invalidate the assessment.
+
+Only completed assessments with supported causes covering all incoming affected
+services, medium/high confidence, and no unresolved questions dispatch Remediator.
+`resolved` means the investigation found a supported diagnosis, not that the
+incident has recovered. Causal reasoning remains a model judgment for Remediator
+to validate; citations alone cannot prove causation or authorize a mutation.
+Insufficient/conflicting evidence, malformed output, and early tool/time/token
+stops return an inconclusive result with no recipient or confirmed causes. They
+retain observed evidence, prior references, and loop lineage for escalation by
+the caller. Inconclusive results are journaled but never automatically dispatched.
+Persistence errors, downstream failures, and cancellation propagate as in RL-42.
+The caller continues to own shared run budgets and delivery deduplication.
+
 ## Curated scenarios
 
 With `DATABASE_URL` pointing to Postgres, run these commands from `control-plane/`:

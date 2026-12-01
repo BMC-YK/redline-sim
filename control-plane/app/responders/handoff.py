@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.bus.events import Service
 from app.llm.agent_loop import StopReason
@@ -42,3 +42,38 @@ class HandoffRouter:
     async def dispatch(self, handoff: IncidentHandoff) -> None:
         if handoff.recipient is not None:
             await self.handlers[handoff.recipient].handle(handoff)
+
+
+type Confidence = Literal["unknown", "low", "medium", "high"]
+
+
+class RootCause(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, str_strip_whitespace=True)
+
+    description: str = Field(min_length=1, max_length=2000)
+    affected_services: tuple[Service, ...] = Field(min_length=1)
+    evidence_ids: tuple[int, ...] = Field(min_length=1)
+
+
+class InvestigationHandoff(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: int
+    source: Literal["investigator"] = "investigator"
+    recipient: Literal["remediator"] | None
+    status: Literal["resolved", "inconclusive"]
+    root_causes: tuple[RootCause, ...]
+    affected_services: tuple[Service, ...]
+    alert_ids: tuple[int, ...]
+    prior_evidence_ids: tuple[int, ...]
+    evidence_ids: tuple[int, ...]  # Read and verified during this investigation.
+    confidence: Confidence
+    reasoning: str
+    unresolved_questions: tuple[str, ...]
+    prior_loop_id: str | None
+    loop_id: str
+    stop_reason: StopReason
+
+
+class InvestigationHandler(Protocol):
+    async def handle_investigation(self, handoff: InvestigationHandoff) -> None: ...
