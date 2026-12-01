@@ -74,7 +74,7 @@ def test_import_and_public_list(sessions: sessionmaker[Session], tmp_path: Path)
 
             with sessions() as db:
                 rows = db.scalars(select(ScenarioSpec).order_by(ScenarioSpec.id)).all()
-                assert len(rows) == 3
+                assert len(rows) == 5
                 public = [
                     {"id": row.id, "title": row.title, "difficulty": row.difficulty.value}
                     for row in rows
