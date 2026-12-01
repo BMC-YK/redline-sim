@@ -133,7 +133,7 @@ def create_app(
     )
     knobs = runtime.knobs
     leaked: list[bytes] = []
-    last_memory_warning = [0.0]
+    last_memory_warning = [float("-inf")]  # monotonic time; the first warning is never held back
     engine = make_engine(cfg.db)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
