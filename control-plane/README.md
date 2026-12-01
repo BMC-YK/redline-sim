@@ -135,6 +135,81 @@ No automatic crash resume is provided. For tests, inject an async
 `StepRecorder.record(step: StepState)` implementation and scripted fake replies
 with explicit `CallMetadata` input/output token counts.
 
+## First Responder (RL-42)
+
+`app.responders.multi_agent.first_responder.FirstResponder` triages one active
+run and returns an `IncidentHandoff`. It uses RL-41 with `agent="first_responder"`
+and only `search_logs` and `read_metrics`; it cannot propose or execute actions.
+Its prompt lives in `app/responders/prompts/first_responder.md`.
+
+The Runner receives the initial bus alert before invoking a responder callback.
+`DatabaseAlertSource` therefore reads persisted alert thresholds for that run,
+reconstructing the same `AlertEvent` used by SSE replay instead of waiting for a
+new bus notification. It checks that the run is active and returns at most the
+latest 128 alert records. Truncated snapshots escalate to Investigator. These
+are historical threshold crossings, not proof of a continuing outage; the agent
+can read newer metrics and logs to assess current impact. This is a one-shot
+snapshot; scheduling subsequent triage belongs to the caller.
+
+```python
+from app.llm.step_recorder import DatabaseStepRecorder
+from app.responders.alerts import DatabaseAlertSource
+from app.responders.handoff import HandoffRouter
+from app.responders.multi_agent.first_responder import FirstResponder
+from app.responders.tools import ResponderTools
+
+router = HandoffRouter({"investigator": investigator, "remediator": remediator})
+first = FirstResponder(
+    llm_client,
+    DatabaseStepRecorder(),
+    DatabaseAlertSource(),
+    ResponderTools(run_id, gate),
+    model=model,
+    token_budget=20_000,
+    router=router,
+)
+handoff = await first.run(run_id)
+```
+
+RL-43 and RL-44 implement `HandoffHandler` from `app.responders.handoff`:
+`async def handle(self, handoff: IncidentHandoff) -> None`.
+The router awaits the handler selected by `handoff.recipient`. Omit `router`
+to return the payload without dispatch. A Runner callback can construct the
+run-scoped First Responder and await `first.run(run_id)`; the hosting application
+still owns responder registration and specialist construction.
+
+`IncidentHandoff` contains:
+
+- `run_id`, `source="first_responder"`, and `recipient` (`investigator`,
+  `remediator`, or `None`).
+- `status`: `ready`, `escalated`, `no_alerts`, or `inactive_run`.
+- `affected_services`, `alert_ids`, and `evidence_ids` as tuples. Alert IDs are
+  the triggering telemetry IDs, not a separate alert-table identifier. All
+  supplied alerts are retained; additional evidence must have appeared in a
+  successful read for this run.
+- `severity`, `summary`, and `routing_reason` describing the triage assessment.
+- The original `loop_id` and `stop_reason`; both are `None` when no loop ran.
+
+Investigator is the default destination. `allow_remediator=True` explicitly
+permits direct Remediator routing only after a completed, validated assessment
+of one service with additional cited evidence from that service. The model must
+explain its diagnosis in `routing_reason`; this is a triage judgment, not proof
+of a root cause or authorization to execute a fix. Remediator must validate it
+and use the Approval Gate. Multiple-service incidents, truncated alert snapshots,
+invalid assessments, and all early loop stops escalate to Investigator. Early
+stops preserve collected evidence and the actual stop reason.
+
+Empty or inactive runs skip the LLM and dispatch, returning a structured result
+with no recipient. Otherwise, the exact handoff is journaled as
+`agent_loop:handoff` under the original loop ID before dispatch. Persistence and
+specialist failures propagate; cancellation remains owned by the Runner. There
+is no automatic replay or exactly-once specialist delivery; future handlers can
+use `loop_id` as their deduplication key. The caller must allocate any shared
+execution/token budget across the First Responder and subsequent specialists.
+
+Tests inject `AlertSource.read(run_id) -> AlertBatch`, the existing fake LLM,
+an async step recorder, and a monotonic clock without network calls or sleeps.
+
 ## Curated scenarios
 
 With `DATABASE_URL` pointing to Postgres, run these commands from `control-plane/`:
