@@ -280,6 +280,77 @@ the caller. Inconclusive results are journaled but never automatically dispatche
 Persistence errors, downstream failures, and cancellation propagate as in RL-42.
 The caller continues to own shared run budgets and delivery deduplication.
 
+## Remediator (RL-44)
+
+`app.responders.multi_agent.remediator.Remediator` implements RL-43's
+`handle_investigation(InvestigationHandoff) -> None` callback. Call
+`await remediator.run(handoff)` to also receive the structured `RemediationResult`.
+
+```python
+from app.responders.multi_agent.remediator import Remediator
+
+remediator = Remediator(
+    llm_client,
+    DatabaseStepRecorder(),
+    ResponderTools(run_id, gate),
+    model=model,
+    token_budget=20_000,
+)
+# Pass this instance as Investigator(..., remediator=remediator).
+result = await remediator.run(investigation)
+```
+
+The full investigation and remedy catalog become structured run context under
+`agent="remediator"`. The loop exposes the four evidence-read tools and one
+`propose_action` tool. No direct execution or approval tool is exposed.
+The prompt lives in `app/responders/prompts/remediator.md`.
+
+`app/commands/remediations.py` defines the existing catalog's fixed-scope command
+names: `revert_orders_db_config`, `rollback_deployment`, `disable_leak_and_restart`,
+`enable_orders_timeout_fallback`, and `restart_redis`. All are explicitly high
+risk, so the existing Gate holds training proposals for human approval; benchmark
+auto-approval remains the Gate's policy. Commands have empty settings, matching
+the current Referee contract. These are control-plane command descriptions;
+target transport support remains an adapter dependency, as with scenario commands.
+
+Each proposal supplies a zero-based `cause_index`, a catalog `command`, its exact
+`risk` label, nonempty `cited_event_ids`, and `reasoning` linking the fix to that
+cause. The host checks the command's service scope, risk, and citation membership
+in both the selected cause and investigation evidence. `ResponderTools` then
+checks that citations belong to the run and commits through `ApprovalGate.submit`.
+Choosing between remedies for the same service remains a model judgment guided
+by catalog indications and evidence; the human approval step is not bypassed.
+No private scenario answer key is supplied to the model.
+
+At most one proposal attempt per cause is allowed within an invocation, including
+blocked and unknown outcomes. A duplicate request never creates another action.
+Unexpected submission failures are reported as unknown rather than retried.
+Worker-thread submissions cannot be forcibly stopped; a timed-out submission
+may still finish. Reconcile saved actions before any retry. Cross-invocation
+deduplication and shared run budgets remain the hosting orchestrator's responsibility.
+
+`RemediationResult` contains `run_id`, `status`, `proposals`, `reasoning`,
+`prior_loop_id`, `loop_id`, and `stop_reason`. Every `ProposalResult` contains the
+cause index, command, settings, authoritative risk, cited IDs, proposal reasoning,
+`action_id`, `gate_status`, `outcome` (`submitted`, `blocked`, or `unknown`), and a
+sanitized error. Action IDs/statuses come from the actual Gate response, never
+from model prose. Final model output is only a JSON object with `reasoning`.
+
+Statuses are `pending_approval`, `executed`, `escalated`, and `inconclusive`.
+Executed means the Gate executed commands, not verified recovery. Pending approval
+is a snapshot at submission; this agent neither waits for decisions nor approves
+actions. Denied, cancelled, failed, blocked, missing, or uncertain proposals
+escalate. Early loop stops and malformed final output preserve existing proposal
+details and escalate, so an already submitted action is not lost or retried.
+The final result is journaled as `agent_loop:result` with its own loop ID.
+
+An empty, inconclusive, low-confidence, or incomplete investigation returns
+`inconclusive` without calling the LLM or submitting actions (`loop_id` and
+`stop_reason` are `None`). Wrong-run handoffs are caller errors. This implementation
+requires an Investigator handoff; leave First Responder's direct Remediator
+option disabled. Persistence failures and external cancellation propagate to the
+Runner. Cancellation and in-flight uncertainty remain visible in the loop journal.
+
 ## Curated scenarios
 
 With `DATABASE_URL` pointing to Postgres, run these commands from `control-plane/`:
