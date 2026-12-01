@@ -7,10 +7,11 @@ from starlette.types import Message
 
 from app.api import events_sse
 from app.api.ingest import IngestPayload
-from app.bus.alert_detector import AlertDetector
+from app.bus.alert_detector import AlertDetector, build_alert
 from app.bus.event_bus import EventBus
 from app.bus.events import Metric, TelemetryEvent
 from app.db.models import RunStatus
+from app.decoys.registry import DecoyRegistry
 
 
 def sample(value: float, run_id: int = 1) -> TelemetryEvent:
@@ -50,6 +51,18 @@ def test_count_and_memory_metrics_are_accepted_and_never_alert(name: str, value:
     )
     detector = AlertDetector({"checkout_error_rate": 0.05, "checkout_p95_latency_ms": 1000})
     assert detector.observe(event, None) is None
+
+
+def test_alert_title_is_the_default_unless_d4_is_active() -> None:
+    decoys = DecoyRegistry()
+    alert = build_alert(sample(0.09, run_id=4), 0.05, decoys)
+    assert alert.message == "checkout_error_rate above 0.05 on orders"
+
+    decoys.apply("rl28:4:1:apply", "Disk full on inventory")
+    assert build_alert(sample(0.09, run_id=4), 0.05, decoys).message == "Disk full on inventory"
+    assert build_alert(sample(0.09, run_id=5), 0.05, decoys).message == (
+        "checkout_error_rate above 0.05 on orders"  # other runs are unaffected
+    )
 
 
 def test_bus_disconnects_slow_subscriber_and_isolates_runs() -> None:
