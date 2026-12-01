@@ -9,6 +9,7 @@ export function useRunEvents(runId: string, token: string) {
   const [connection, setConnection] = useState<Connection>("connecting");
   const [gap, setGap] = useState(false);
   const previousToken = useRef(token);
+  const cursor = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (previousToken.current !== token) {
@@ -25,16 +26,24 @@ export function useRunEvents(runId: string, token: string) {
         const outcome = await readRunEvents(
           runId, credential, controller.signal,
           () => {
-            if (!controller.signal.aborted) setConnection("live");
+            if (!controller.signal.aborted) {
+              setConnection("live");
+              setGap(false);
+            }
           },
-          (event) => {
-            if (controller.signal.aborted) return;
+          (event, id) => {
+            if (controller.signal.aborted || cursor.current === id) return;
+            cursor.current = id;
             delay = 1000;
             setEvents((previous) => [...previous.slice(1 - MAX_EVENTS), event]);
           },
+          cursor.current,
         );
         if (outcome === "ended") {
-          if (!controller.signal.aborted) setConnection("ended");
+          if (!controller.signal.aborted) {
+            setConnection("ended");
+            setGap(false);
+          }
           return;
         }
       } catch (error) {

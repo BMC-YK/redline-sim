@@ -35,24 +35,13 @@ Traffic start and stop must be idempotent for a run ID. Implement transport-leve
 
 Set `RUNNER_TEST_DATABASE_URL` to a disposable PostgreSQL database and run `uv run pytest tests/integration/test_scenario_runner.py` to test the lifecycle with fake adapters.
 
+During graceful shutdown the runner attempts normal cleanup within its shutdown budget. After a hard crash or an interrupted cleanup, pause the control-plane worker and verify the previous process is stopped. In PostgreSQL, look up the reserved pair with `SELECT run_id, owner FROM run_reservations WHERE slot = 1 AND run_id IS NOT NULL;`. From `control-plane`, in the environment that supplies the production database and adapter configuration, run the following with the actual run ID and owner. The configured application module must populate `app.state.runner_services` before lifespan startup. Substitute that module for `app.main` if your deployment uses a separate entry point.
 
-## Live telemetry
-
-Send `POST /ingest` with a service bearer token matching `TELEMETRY_SERVICE_TOKEN`. Leave that variable unset to disable ingest. The browser must never receive the service token.
-
-Example metric body for an active run:
-
-```json
-{"run_id":1,"service":"orders","data":{"kind":"metric","name":"checkout_error_rate","value":0.08}}
+```sh
+uv run python -c 'import asyncio, sys; from app.main import app; from app.bus.event_bus import EventBus; from app.runner.runner import ScenarioRunner; runner = ScenarioRunner(EventBus(), app.state.runner_services); sys.exit(0 if asyncio.run(runner.recover(int(sys.argv[1]), sys.argv[2])) else 1)' RUN_ID PREVIOUS_OWNER
 ```
 
-Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. An alert fires strictly above the threshold and re-arms at or below it. Detector state starts empty on restart.
-
-`GET /runs/{id}/events` sends live telemetry and alerts to the authenticated run owner. The Firebase verifier and browser sign-in provider still need wiring. Use verified test identities in integration tests. SSE has no replay, and reconnects can miss events. Acknowledged ingest writes are stored in Postgres. Delivery after commit is best effort and the in-process bus requires one worker and one replica. Avoid automatically retrying an ingest whose outcome is unknown.
-
-The stream checks run status on idle heartbeats (every 15 seconds) and sends `run-ended` before closing when the run has finished. New requests for an owned, finished run return HTTP 410. The server closes blocked sends after 10 seconds, and Live Console reconnects after 35 seconds without stream bytes.
-
-To run the PostgreSQL telemetry tests, point `TELEMETRY_TEST_DATABASE_URL` at a disposable Postgres database and run `uv run pytest tests/integration/test_telemetry_ingest.py` from this directory.
+Resume the worker after the command succeeds. If recovery fails or is interrupted, the reservation stays held. Check the cleanup logs and reread the owner before retrying, since taking over recovery changes it.
 
 ## Curated scenarios
 
@@ -66,9 +55,29 @@ uv run python -m app.scenarios.curated
 
 The importer validates the YAML files as a batch before writing. Each YAML slug identifies an immutable definition. Re-importing identical content preserves the ID. Use a new key for revised content so historical runs retain their original answer keys. Removing a YAML file leaves its database row in place.
 
+After curated scenarios have been imported, Alembic blocks downgrading the curated-key migration. Dropping the keys would leave the rows in place and cause the next import to create duplicates.
+
 `GET /scenarios` lists validated scenarios as an array of ID, title, and difficulty. The endpoint currently has no auth dependency because Firebase verification is pending. It returns no private spec fields.
 
 The Factory builds `inject_fault` and `inject_decoy` commands for the Scenario Runner to submit with system origin through the Approval Gate. Each command carries its `kind` and the settings for that kind. These names and settings are provisional until the target admin contract is implemented. The Factory does not call the target.
+
+## Live telemetry
+
+Send `POST /ingest` with a service bearer token matching `TELEMETRY_SERVICE_TOKEN`. Leave that variable unset to disable ingest. The browser must never receive the service token.
+
+Example metric body for an active run:
+
+```json
+{"run_id":1,"service":"orders","data":{"kind":"metric","name":"checkout_error_rate","value":0.08}}
+```
+
+Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. An alert fires strictly above the threshold and re-arms at or below it. Its threshold is stored atomically with the triggering telemetry.
+
+`GET /runs/{id}/events` sends stored telemetry and alerts to the authenticated run owner before switching to live delivery. Reconnect with the last processed frame ID in `Last-Event-ID`; cursors belong to one run and distinguish telemetry from its alert. The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record. The Firebase verifier and browser sign-in provider still need wiring.
+
+The stream checks run status on idle heartbeats (every 15 seconds) and sends `run-ended` after delivering the remaining frames. A reconnect can therefore recover events missed just before a run finished. The server closes blocked sends after 10 seconds, and Live Console reconnects after 35 seconds without stream bytes.
+
+To run the PostgreSQL telemetry tests, point `TELEMETRY_TEST_DATABASE_URL` at a disposable Postgres database and run `uv run pytest tests/integration/test_telemetry_ingest.py` from this directory.
 
 
 The FastAPI server that runs on Cloud Run and orchestrates every drill. It serves the REST API and the live SSE stream, receives telemetry from the target app, and hosts the in-process Event Bus. Inside it, the Runner starts and stops runs, the Approval Gate is the only code allowed to change the target, and the Referee holds the answer key, grades responders and trainees, and guarantees cleanup. It also contains the three responders (runbook bot, single agent, 3-agent team), the Red Director and its validator, the Scribe that writes postmortems, the benchmark runner, and the database models and migrations.

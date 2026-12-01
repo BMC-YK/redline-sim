@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.auth import current_user_id
 from app.db.models import Responder, RunStatus
 from app.runner import run_lock
-from app.runner.runner import ScenarioRunner
+from app.runner.runner import RunnerUnavailable, ScenarioRunner
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 UserId = Annotated[str, Depends(current_user_id)]
@@ -44,10 +44,10 @@ Runner = Annotated[ScenarioRunner, Depends(get_runner)]
 
 @router.post("", status_code=201)
 async def start(body: StartRun, user_id: UserId, runner: Runner) -> RunId:
-    if runner.services is None or body.responder not in runner.services.responders:
-        raise HTTPException(503, "Runner integrations are not configured")
     try:
         run_id = await runner.start(body.spec_id, user_id, body.responder, body.seed)
+    except RunnerUnavailable as exc:
+        raise HTTPException(503, str(exc)) from None
     except run_lock.EnvironmentBusy:
         raise HTTPException(409, "The environment is reserved") from None
     except (run_lock.ScenarioUnavailable, ValidationError):
@@ -62,6 +62,13 @@ async def status_for(run_id: int, user_id: str, runner: ScenarioRunner, stop: bo
     if value is None:
         raise HTTPException(404, "Run not found")
     return RunState.model_validate(value)
+
+
+@router.get("/active")
+async def get_active_run(user_id: UserId, response: Response) -> RunId | None:
+    response.headers["Cache-Control"] = "no-store"
+    run_id = await run_in_threadpool(run_lock.active_run_id, user_id)
+    return RunId(id=run_id) if run_id is not None else None
 
 
 @router.get("/{run_id}")

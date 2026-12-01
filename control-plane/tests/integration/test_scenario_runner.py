@@ -135,6 +135,7 @@ def test_stop_restores_and_releases(
     try:
         with TestClient(app) as client:
             body = start_body(spec_id)
+            assert client.get("/runs/active").json() is None
             with ThreadPoolExecutor(max_workers=2) as executor:
                 requests = [executor.submit(client.post, "/runs", json=body) for _ in range(2)]
                 responses = [request.result() for request in requests]
@@ -145,11 +146,14 @@ def test_stop_restores_and_releases(
             wait_phase(client, run_id, "running")
             assert adapters.respond_started.wait(3)
             assert client.post("/runs", json=body).status_code == 409
+            assert client.get("/runs/active").json() == {"id": run_id}
             app.dependency_overrides[current_user_id] = lambda: "other"
+            assert client.get("/runs/active").json() is None
             assert client.post(f"/runs/{run_id}/stop").status_code == 404
             app.dependency_overrides[current_user_id] = lambda: "owner"
             assert client.post(f"/runs/{run_id}/stop").status_code == 202
             wait_phase(client, run_id, "stopped")
+            assert client.get("/runs/active").json() is None
             assert client.post(f"/runs/{run_id}/stop").status_code == 200
             assert adapters.target.commands == ["inject_fault"]
             assert adapters.calls == [
@@ -162,6 +166,35 @@ def test_stop_restores_and_releases(
             assert client.post("/runs", json=body).status_code == 201
     finally:
         app.dependency_overrides.pop(current_user_id, None)
+
+
+def test_shutdown_rejects_new_starts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app.state, "runner_services", Adapters().services(), raising=False)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    with TestClient(app) as client:
+        assert client.portal is not None
+        client.portal.call(app.state.runner.shutdown)
+        response = client.post("/runs", json=start_body(1))
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Runner is shutting down"
+
+
+def test_shutdown_restores_active_run(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, spec_id = database
+    adapters = Adapters()
+    monkeypatch.setattr(app.state, "runner_services", adapters.services(), raising=False)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    with TestClient(app) as client:
+        response = client.post("/runs", json=start_body(spec_id))
+        assert response.status_code == 201
+        run_id = response.json()["id"]
+        assert adapters.respond_started.wait(3)
+    assert adapters.calls[-3:] == ["stop traffic", "quiesce", "restore"]
+    with TestClient(app) as client:
+        assert client.get(f"/runs/{run_id}").json()["status"] == "stopped"
+        assert client.get("/runs/active").json() is None
 
 
 def test_timeout_and_failed_restore_keep_reservation(

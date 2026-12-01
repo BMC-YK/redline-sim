@@ -21,6 +21,10 @@ from app.runner import run_lock
 log = logging.getLogger(__name__)
 
 
+class RunnerUnavailable(Exception):
+    pass
+
+
 class Traffic(Protocol):
     async def start(self, run_id: int) -> None: ...
     async def stop(self, run_id: int) -> None: ...
@@ -68,8 +72,10 @@ class ScenarioRunner:
 
     async def start(self, spec_id: int, user_id: str, responder: Responder, seed: int) -> int:
         services = self.services
-        if self._closing or services is None or responder not in services.responders:
-            raise RuntimeError("Runner integrations are not configured")
+        if self._closing:
+            raise RunnerUnavailable("Runner is shutting down")
+        if services is None or responder not in services.responders:
+            raise RunnerUnavailable("Runner integrations are not configured")
         task = asyncio.create_task(self._start_owned(spec_id, user_id, responder, seed, services))
         self._starts.add(task)
         task.add_done_callback(self._start_done)
@@ -86,9 +92,6 @@ class ScenarioRunner:
         run_id, command_count, deadline = await run_in_threadpool(
             run_lock.claim, spec_id, user_id, responder, seed, self.owner, self.timeout
         )
-        if self._closing:
-            await run_in_threadpool(run_lock.require_recovery, run_id, self.owner)
-            return run_id
         remaining = max(0, (deadline - datetime.now(UTC)).total_seconds())
         task = asyncio.create_task(
             self._supervise(run_id, command_count, responder, services, remaining)
@@ -113,7 +116,7 @@ class ScenarioRunner:
     async def _work(
         self, run_id: int, command_count: int, responder: Responder, services: RunnerServices
     ) -> RunStatus:
-        if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
+        if self._closing or await run_in_threadpool(run_lock.stopping, run_id, self.owner):
             return RunStatus.stopped
         with self.bus.subscribe(run_id) as events:
             await services.traffic.start(run_id)
@@ -152,7 +155,9 @@ class ScenarioRunner:
         try:
             try:
                 while True:
-                    if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
+                    if self._closing or await run_in_threadpool(
+                        run_lock.stopping, run_id, self.owner
+                    ):
                         outcome = RunStatus.stopped
                         break
                     time_left = deadline - loop.time()
@@ -259,12 +264,11 @@ class ScenarioRunner:
             gate.cancel_pending(db, run_id)
 
     async def shutdown(self) -> None:
-        # Never release a reservation on process shutdown. It can outlive remote work.
+        # Give supervisors time to verify baseline before the process exits.
         self._closing = True
-        for task in tuple(self._tasks):
-            task.cancel()
-        pending: set[asyncio.Task[Any]] = {*self._tasks, *self._starts}
-        for children in self._children.values():
-            pending.update(children)
-        if pending:
-            await asyncio.wait(pending, timeout=self.cleanup_timeout)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.cleanup_timeout
+        if self._starts:
+            await asyncio.wait(tuple(self._starts), timeout=self.cleanup_timeout)
+        if self._tasks:
+            await asyncio.wait(tuple(self._tasks), timeout=max(0, deadline - loop.time()))

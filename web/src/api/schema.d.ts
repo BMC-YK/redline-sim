@@ -21,40 +21,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/ingest": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Ingest */
-        post: operations["ingest_ingest_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/runs/{run_id}/events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Run Events */
-        get: operations["run_events_runs__run_id__events_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/scenarios": {
         parameters: {
             query?: never;
@@ -89,6 +55,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Active Run */
+        get: operations["get_active_run_runs_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -117,6 +100,40 @@ export interface paths {
         put?: never;
         /** Stop Run */
         post: operations["stop_run_runs__run_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ingest */
+        post: operations["ingest_ingest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{run_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run Events */
+        get: operations["run_events_runs__run_id__events_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -343,133 +360,6 @@ export interface operations {
             };
         };
     };
-    ingest_ingest_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** Run Id */
-                    run_id: number;
-                    /**
-                     * Service
-                     * @enum {string}
-                     */
-                    service: "storefront" | "orders" | "inventory";
-                    /** Data */
-                    data: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Metric"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Log"];
-                    $defs: {
-                        /** ConfigSnapshot */
-                        ConfigSnapshot: {
-                            /**
-                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
-                             * @enum {string}
-                             */
-                            kind: "config";
-                            /** Values */
-                            values: {
-                                [key: string]: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["JsonValue"];
-                            };
-                        };
-                        /** Deployment */
-                        Deployment: {
-                            /**
-                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
-                             * @enum {string}
-                             */
-                            kind: "deploy";
-                            /** Version */
-                            version: string;
-                        };
-                        JsonValue: unknown;
-                        /** Log */
-                        Log: {
-                            /**
-                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
-                             * @enum {string}
-                             */
-                            kind: "log";
-                            /**
-                             * Level
-                             * @enum {string}
-                             */
-                            level: "debug" | "info" | "warning" | "error";
-                            /** Message */
-                            message: string;
-                            /** Context */
-                            context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
-                        };
-                        /** Metric */
-                        Metric: {
-                            /**
-                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
-                             * @enum {string}
-                             */
-                            kind: "metric";
-                            /**
-                             * Name
-                             * @enum {string}
-                             */
-                            name: "checkout_error_rate" | "checkout_p95_latency_ms";
-                            /** Value */
-                            value: number;
-                        };
-                    };
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    run_events_runs__run_id__events_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                run_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": string;
-                };
-            };
-            /** @description The run has ended */
-            410: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_scenarios_scenarios_get: {
         parameters: {
             query?: never;
@@ -519,6 +409,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_active_run_runs_active_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunId"] | null;
                 };
             };
         };
@@ -582,6 +492,110 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RunState"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_ingest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Run Id */
+                    run_id: number;
+                    /**
+                     * Service
+                     * @enum {string}
+                     */
+                    service: "storefront" | "orders" | "inventory";
+                    /** Data */
+                    data: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Metric"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Log"];
+                    $defs: {
+                        /** Log */
+                        Log: {
+                            /**
+                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+                             * @enum {string}
+                             */
+                            kind: "log";
+                            /**
+                             * Level
+                             * @enum {string}
+                             */
+                            level: "debug" | "info" | "warning" | "error";
+                            /** Message */
+                            message: string;
+                        };
+                        /** Metric */
+                        Metric: {
+                            /**
+                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+                             * @enum {string}
+                             */
+                            kind: "metric";
+                            /**
+                             * Name
+                             * @enum {string}
+                             */
+                            name: "checkout_error_rate" | "checkout_p95_latency_ms";
+                            /** Value */
+                            value: number;
+                        };
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    run_events_runs__run_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "last-event-id"?: string | null;
+            };
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Invalid Last-Event-ID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

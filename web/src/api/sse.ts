@@ -43,8 +43,9 @@ export async function readRunEvents(
   runId: string,
   token: string,
   signal: AbortSignal,
-  onOpen: () => void,
-  onEvent: (event: RunEvent) => void,
+  onCaughtUp: () => void,
+  onEvent: (event: RunEvent, cursor: string) => void,
+  lastEventId?: string,
 ): Promise<"ended" | "disconnected"> {
   const attempt = new AbortController();
   const cancel = () => attempt.abort();
@@ -58,7 +59,9 @@ export async function readRunEvents(
   if (signal.aborted) cancel();
   resetWatchdog();
   try {
-    return await readStream(runId, token, attempt.signal, onOpen, onEvent, resetWatchdog);
+    return await readStream(
+      runId, token, attempt.signal, onCaughtUp, onEvent, resetWatchdog, lastEventId,
+    );
   } finally {
     window.clearTimeout(timeout);
     signal.removeEventListener("abort", cancel);
@@ -69,12 +72,17 @@ async function readStream(
   runId: string,
   token: string,
   signal: AbortSignal,
-  onOpen: () => void,
-  onEvent: (event: RunEvent) => void,
+  onCaughtUp: () => void,
+  onEvent: (event: RunEvent, cursor: string) => void,
   resetWatchdog: () => void,
+  lastEventId?: string,
 ): Promise<"ended" | "disconnected"> {
   const response = await fetch(`${apiBaseUrl}/runs/${encodeURIComponent(runId)}/events`, {
-    headers: { Accept: "text/event-stream", Authorization: `Bearer ${token}` },
+    headers: {
+      Accept: "text/event-stream",
+      Authorization: `Bearer ${token}`,
+      ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}),
+    },
     redirect: "error",
     signal,
   });
@@ -97,9 +105,9 @@ async function readStream(
   let pending = "";
   let data = "";
   let type = "";
+  let id = "";
   try {
     resetWatchdog();
-    onOpen();
     while (true) {
       const { done, value } = await reader.read();
       if (done) return "disconnected";
@@ -114,14 +122,20 @@ async function readStream(
         if (line === "") {
           if (data) {
             if (type === "run-ended") return "ended";
+            if (type === "caught-up") onCaughtUp();
             let event: unknown;
             try { event = JSON.parse(data); } catch { event = null; }
-            if (isRunEvent(event) && event.type === type) onEvent(event);
+            if (isRunEvent(event) && event.type === type && /^[0-9]+:[0-9]+:[01]$/.test(id)) {
+              onEvent(event, id);
+            }
           }
           data = "";
           type = "";
+          id = "";
         } else if (line.startsWith("event:")) {
           type = line.slice(6).trimStart();
+        } else if (line.startsWith("id:")) {
+          id = line.slice(3).trimStart();
         } else if (line.startsWith("data:")) {
           data += line.slice(5).trimStart() + "\n";
           if (data.length > 65_536) throw new StreamError(false);
