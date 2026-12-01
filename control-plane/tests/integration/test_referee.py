@@ -408,3 +408,22 @@ def test_stop_between_journal_and_send_prevents_target_write(
     with sessions() as db:
         item = db.get(RunMutation, (run_id, 0))
         assert item is not None and item.dispatched_at is not None and item.applied_at is None
+
+
+def test_quiesce_delegates_to_the_probe(database: tuple[sessionmaker[Session], int]) -> None:
+    sessions, spec = database
+    run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "worker", 300)
+
+    class ControllableProbe(FakeTarget):
+        quiescent_result = False
+
+        def quiescent(self, run_id: int) -> bool:
+            return self.quiescent_result
+
+    target = ControllableProbe(sessions)
+    referee = JournalReferee(ApprovalGate(target), target, sessions)
+
+    target.quiescent_result = False
+    assert asyncio.run(referee.quiesce(run_id)) is False
+    target.quiescent_result = True
+    assert asyncio.run(referee.quiesce(run_id)) is True
