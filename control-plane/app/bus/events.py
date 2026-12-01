@@ -47,6 +47,8 @@ class AlertEvent(EventModel):
     value: float
     threshold: float
     recorded_at: datetime
+    # The alert's title. D4 (misleading alert) replaces it with a plausible wrong source.
+    message: str | None = None
 
 
 type Event = TelemetryEvent | AlertEvent

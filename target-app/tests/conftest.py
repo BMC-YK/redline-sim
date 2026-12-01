@@ -40,12 +40,21 @@ def common_config(tmp_path: Path) -> CommonConfig:
     )
 
 
+@pytest.fixture
+def restarts() -> list[str]:
+    """Records inventory restarts instead of exiting the test process."""
+    return []
+
+
 @pytest_asyncio.fixture
-async def inventory_app(tmp_path: Path, common_config: CommonConfig) -> AsyncIterator[FastAPI]:
+async def inventory_app(
+    tmp_path: Path, common_config: CommonConfig, restarts: list[str]
+) -> AsyncIterator[FastAPI]:
     app = create_inventory(
         InventoryConfig(
             common=common_config, db=DbConfig(url=sqlite_url(tmp_path, "inv.db")), seed_stock=50
-        )
+        ),
+        restart=lambda: restarts.append("inventory"),
     )
     async with app.router.lifespan_context(app):
         yield app
@@ -65,10 +74,18 @@ async def orders_app(
 async def storefront_app(
     common_config: CommonConfig, orders_app: FastAPI, inventory_app: FastAPI
 ) -> AsyncIterator[FastAPI]:
+    dead_server = fakeredis.FakeServer()
+    dead_server.connected = False  # every command fails, like Redis that never answers (F5)
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection refused", request=request)  # closed port (F2)
+
     app = create_storefront(
         StorefrontConfig(common=common_config, products_cache_ttl_s=60),
         redis_client=fakeredis.FakeAsyncRedis(),
+        unreachable_redis=fakeredis.FakeAsyncRedis(server=dead_server),
         orders_transport=httpx.ASGITransport(app=orders_app),
+        broken_orders_transport=httpx.MockTransport(refuse),
         inventory_transport=httpx.ASGITransport(app=inventory_app),
     )
     async with app.router.lifespan_context(app):

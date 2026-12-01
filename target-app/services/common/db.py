@@ -27,8 +27,13 @@ class DbConfig:
 
 
 def make_engine(config: DbConfig) -> AsyncEngine:
-    if config.url.startswith("sqlite"):  # unit tests (aiosqlite)
-        return create_async_engine(config.url)
+    if config.url.startswith("sqlite"):  # unit tests (aiosqlite); same pool limits, for F1
+        return create_async_engine(
+            config.url,
+            pool_size=config.pool_size,
+            max_overflow=config.max_overflow,
+            pool_timeout=config.pool_timeout_s,
+        )
     return create_async_engine(
         config.url,
         pool_size=config.pool_size,

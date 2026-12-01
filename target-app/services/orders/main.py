@@ -7,16 +7,22 @@ Endpoints:
 
 Order statuses: ``pending`` (saved, reservation in flight), ``confirmed``,
 ``rejected`` (inventory refused: out of stock / unknown sku), ``failed``
-(inventory errored or timed out).
+(inventory errored or timed out), ``pending_reservation`` (accepted after an inventory
+timeout while ``enable_orders_timeout_fallback`` is on; HTTP 202).
+
+Knobs: F1 rebuilds the engine with a tiny pool and holds its only connection, so requests
+fail with ``QueuePool limit reached``. Fixes: ``revert_orders_db_config`` and
+``enable_orders_timeout_fallback``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,7 +30,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import JSON, DateTime, Integer, String
+from sqlalchemy import JSON, DateTime, Integer, String, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -32,10 +38,16 @@ from services.common.config import env_float, env_str
 from services.common.db import DbConfig, make_engine
 from services.common.errors import install_db_error_handler
 from services.common.health import build_health, downstream_check, postgres_check
+from services.common.knobs import FixSpec
 from services.common.runtime import CommonConfig, ServiceRuntime
 
 SERVICE = "orders"
 logger = logging.getLogger(SERVICE)
+
+REVERT_DB = "revert_orders_db_config"
+FALLBACK = "enable_orders_timeout_fallback"
+FALLBACK_TIMEOUT_S = 1.0
+F1_POOL_TIMEOUT_S = 2.0
 
 
 class Base(DeclarativeBase):
@@ -105,7 +117,7 @@ def to_out(order: Order) -> OrderOut:
 
 
 class OrdersDatabase:
-    """Holds the engine so phase 2 can rebuild it with a different ``DbConfig`` at runtime."""
+    """Holds the engine so F1 and its fix can swap it at runtime."""
 
     def __init__(self, config: DbConfig) -> None:
         self.config = config
@@ -113,14 +125,68 @@ class OrdersDatabase:
         self.sessions: async_sessionmaker[AsyncSession] = async_sessionmaker(
             self.engine, expire_on_commit=False
         )
+        self._hold: asyncio.Task[None] | None = None
+
+    async def apply(self, config: DbConfig, hold: bool) -> None:
+        """Rebuild the engine with ``config``; ``hold`` keeps one connection checked out."""
+        if config == self.config and hold == (self._hold is not None):
+            return
+        await self._release()
+        old, self.config = self.engine, config
+        self.engine = make_engine(config)
+        self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
+        await old.dispose()
+        if hold:
+            self._hold = asyncio.create_task(self._hold_connection())
+
+    async def _hold_connection(self) -> None:
+        try:
+            async with self.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+                await asyncio.Event().wait()  # until cancelled
+        except Exception as exc:
+            logger.warning(f"could not hold a database connection: {type(exc).__name__}: {exc}")
+
+    async def _release(self) -> None:
+        if self._hold is not None:
+            self._hold.cancel()
+            await asyncio.gather(self._hold, return_exceptions=True)
+            self._hold = None
+
+    async def close(self) -> None:
+        await self._release()
+        await self.engine.dispose()
 
 
 def create_app(
     config: OrdersConfig | None = None, inventory_transport: httpx.AsyncBaseTransport | None = None
 ) -> FastAPI:
     cfg = config or OrdersConfig.from_env()
-    runtime = ServiceRuntime(SERVICE, cfg.common)
+    runtime = ServiceRuntime(
+        SERVICE,
+        cfg.common,
+        checkout_route=("POST", "/orders"),
+        kinds=("f1_db_failure",),
+        fixes={REVERT_DB: FixSpec(reversible=True), FALLBACK: FixSpec(reversible=True)},
+    )
+    knobs = runtime.knobs
     db = OrdersDatabase(cfg.db)
+
+    async def apply_knobs() -> None:
+        """F1: a pool of ``pool_size`` with no overflow and its only connection held."""
+        f1 = knobs.active("f1_db_failure")
+        if f1 is not None and not knobs.fixed(REVERT_DB):
+            small = replace(
+                cfg.db,
+                pool_size=f1["pool_size"],
+                max_overflow=0,
+                pool_timeout_s=F1_POOL_TIMEOUT_S,
+            )
+            await db.apply(small, hold=True)
+        else:
+            await db.apply(cfg.db, hold=False)
+
+    knobs.on_change = apply_knobs
     inventory = httpx.AsyncClient(
         base_url=cfg.inventory_url, timeout=cfg.inventory_timeout_s, transport=inventory_transport
     )
@@ -129,14 +195,15 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with db.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-        await runtime.telemetry.start()
+        await apply_knobs()  # F1 survives a restart
+        await runtime.start()
         logger.info(
             f"orders ready; inventory at {cfg.inventory_url} (timeout {cfg.inventory_timeout_s}s)"
         )
         yield
-        await runtime.telemetry.stop()
+        await runtime.stop()
         await inventory.aclose()
-        await db.engine.dispose()
+        await db.close()
 
     app = FastAPI(title="orders", lifespan=lifespan)
     app.state.runtime = runtime
@@ -164,12 +231,22 @@ def create_app(
         async with db.sessions.begin() as session:
             session.add(Order(id=order_id, status="pending", items=items))
 
+        fallback = knobs.fixed(FALLBACK)
+        timeout = FALLBACK_TIMEOUT_S if fallback else cfg.inventory_timeout_s
         try:
-            response = await inventory.post("/reserve", json={"order_id": order_id, "items": items})
+            response = await inventory.post(
+                "/reserve", json={"order_id": order_id, "items": items}, timeout=timeout
+            )
         except httpx.TimeoutException:
+            if fallback:
+                logger.warning(
+                    f"timeout calling inventory /reserve after {timeout}s for order {order_id}; "
+                    "accepted as pending_reservation"
+                )
+                accepted = await finish(order_id, "pending_reservation")
+                return JSONResponse(accepted.model_dump(mode="json"), status_code=202)
             logger.error(
-                f"timeout calling inventory /reserve after {cfg.inventory_timeout_s}s "
-                f"for order {order_id}"
+                f"timeout calling inventory /reserve after {timeout}s for order {order_id}"
             )
             return failure(504, "timeout calling inventory", await finish(order_id, "failed"))
         except httpx.HTTPError as exc:
@@ -194,7 +271,7 @@ def create_app(
             )
 
         order = await finish(order_id, "confirmed", total=int(response.json()["total_cents"]))
-        logger.info(f"order {order_id} confirmed: total {order.total_cents} cents")
+        logger.debug(f"order {order_id} confirmed: total {order.total_cents} cents")
         return order
 
     @app.get("/orders/{order_id}")
@@ -209,7 +286,7 @@ def create_app(
     async def health() -> dict[str, object]:
         checks = {
             "postgres": postgres_check(lambda: db.engine),
-            "inventory": downstream_check(inventory),
+            "inventory": downstream_check(lambda: inventory),
         }
         return await build_health(SERVICE, checks)
 

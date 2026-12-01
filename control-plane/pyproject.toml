@@ -8,6 +8,7 @@ dependencies = ["fastapi",
                 "alembic>=1.20.1",
                 "psycopg[binary]>=3.3.8",
                 "pyyaml>=6.0",
+                "httpx2>=2.16.0",
                 ]
 
 [tool.ruff]

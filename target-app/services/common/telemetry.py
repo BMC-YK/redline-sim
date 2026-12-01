@@ -8,7 +8,10 @@ control plane's ``/ingest`` format, one event per POST:
     {"run_id": 42, "service": "orders",
      "data": {"kind": "log", "level": "error", "message": "..."}}
 
-Five metrics per window (skipped when the window had no requests), then up to 20 log lines.
+Metrics first: ``checkout_error_rate`` and ``checkout_p95_latency_ms`` over the service's own
+checkout step (storefront ``POST /checkout``, orders ``POST /orders``, inventory
+``POST /reserve``), when it had any; ``request_count``, ``error_count`` and ``memory_mb`` when
+the window had any requests. Then up to 20 log lines.
 Events are POSTed to ``TELEMETRY_URL`` with ``Authorization: Bearer <SERVICE_TOKEN>``, and
 only while a run is set. With ``TELEMETRY_URL`` unset they go to stdout, one JSON line each.
 A failed send (2 s timeout) logs a warning and drops the rest of the window; it never
@@ -37,6 +40,7 @@ from services.common.state_file import JsonStateFile
 logger = logging.getLogger(__name__)
 
 SEND_TIMEOUT_S = 2.0
+SLOW_RESPONSE_MS = 1000.0
 LOG_BUFFER_MAX = 500
 MAX_LOGS_PER_WINDOW = 20
 MAX_LOG_CHARS = 1000
@@ -108,40 +112,52 @@ def memory_mb() -> float:
 
 
 class Telemetry:
-    def __init__(self, service: str, config: TelemetryConfig, run_context: RunContext) -> None:
+    def __init__(
+        self,
+        service: str,
+        config: TelemetryConfig,
+        run_context: RunContext,
+        checkout_route: tuple[str, str] | None = None,
+    ) -> None:
         self.service = service
         self.config = config
         self.run_context = run_context
+        # The service's step in a checkout, e.g. ("POST", "/reserve"); only it feeds checkout_*.
+        self.checkout_route = checkout_route
         self.request_count = 0
         self.error_count = 0
-        self.latencies_ms: list[float] = []
+        self.checkout_errors = 0
+        self.checkout_latencies_ms: list[float] = []
         self.logs = _LogBuffer()
         self._client = httpx.AsyncClient(timeout=SEND_TIMEOUT_S)
         self._task: asyncio.Task[None] | None = None
 
-    def record(self, latency_ms: float, error: bool) -> None:
+    def record(self, latency_ms: float, error: bool, checkout: bool = False) -> None:
         self.request_count += 1
         self.error_count += int(error)
-        self.latencies_ms.append(latency_ms)
+        if checkout:
+            self.checkout_errors += int(error)
+            self.checkout_latencies_ms.append(latency_ms)
 
     def build_events(self) -> list[dict[str, Any]]:
         """Drain the window into /ingest events: metrics first, then logs."""
-        count, errors, latencies = self.request_count, self.error_count, sorted(self.latencies_ms)
-        self.request_count, self.error_count, self.latencies_ms = 0, 0, []
+        count, errors = self.request_count, self.error_count
+        checkout_errors, latencies = self.checkout_errors, sorted(self.checkout_latencies_ms)
+        self.request_count, self.error_count = 0, 0
+        self.checkout_errors, self.checkout_latencies_ms = 0, []
         records = list(self.logs.records)
         self.logs.records.clear()
 
-        data: list[dict[str, Any]] = []
-        if count:  # a window with no requests sends no metrics
+        metrics: dict[str, float] = {}
+        if latencies:  # checkout_* cover only this service's checkout step
             p95 = latencies[max(1, math.ceil(0.95 * len(latencies))) - 1]
-            metrics = {
-                "checkout_error_rate": round(errors / count, 4),
-                "checkout_p95_latency_ms": round(p95, 2),
-                "request_count": count,
-                "error_count": errors,
-                "memory_mb": memory_mb(),
-            }
-            data += [{"kind": "metric", "name": n, "value": v} for n, v in metrics.items()]
+            metrics["checkout_error_rate"] = round(checkout_errors / len(latencies), 4)
+            metrics["checkout_p95_latency_ms"] = round(p95, 2)
+        if count:  # a window with no requests sends no metrics
+            metrics.update(request_count=count, error_count=errors, memory_mb=memory_mb())
+        data: list[dict[str, Any]] = [
+            {"kind": "metric", "name": n, "value": v} for n, v in metrics.items()
+        ]
         for _, levelname, message in pick_logs(records):
             message = message.replace("\x00", "")[:MAX_LOG_CHARS]
             if message:
@@ -201,7 +217,8 @@ Send = Callable[[MutableMapping[str, Any]], Awaitable[None]]
 class TelemetryMiddleware:
     """Pure ASGI middleware that records request latency and errors.
 
-    A 5xx response or an unhandled exception is an error; a 4xx is not.
+    A 5xx response or an unhandled exception is an error; a 4xx is not. A request slower
+    than ``SLOW_RESPONSE_MS`` logs a WARNING (helps diagnose F4, and makes D3 visible).
     """
 
     def __init__(
@@ -209,6 +226,8 @@ class TelemetryMiddleware:
     ) -> None:
         self.app = app
         self.telemetry = telemetry
+        # The service's own logger: this module's logger is kept out of telemetry.
+        self.log = logging.getLogger(telemetry.service)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["path"].startswith(UNTRACKED_PREFIXES):
@@ -223,11 +242,16 @@ class TelemetryMiddleware:
                 status = message["status"]
             await send(message)
 
+        method, path = scope["method"], scope["path"]
         try:
             await self.app(scope, receive, send_wrapper)
         except Exception:
             status = 500
-            logger.exception(f"unhandled error on {scope['method']} {scope['path']}")
+            self.log.exception(f"unhandled error on {method} {path}")
             raise
         finally:
-            self.telemetry.record((time.perf_counter() - started) * 1000, error=status >= 500)
+            latency_ms = (time.perf_counter() - started) * 1000
+            checkout = (method, path) == self.telemetry.checkout_route
+            self.telemetry.record(latency_ms, error=status >= 500, checkout=checkout)
+            if latency_ms > SLOW_RESPONSE_MS:
+                self.log.warning(f"slow response on {method} {path}: {latency_ms:.0f} ms")
