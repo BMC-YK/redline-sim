@@ -224,8 +224,12 @@ from app.responders.handoff import HandoffRouter
 from app.responders.multi_agent.investigator import Investigator
 
 investigator = Investigator(
-    llm_client, DatabaseStepRecorder(), ResponderTools(run_id, gate),
-    model=model, token_budget=20_000, remediator=remediator,
+    llm_client,
+    DatabaseStepRecorder(),
+    ResponderTools(run_id, gate),
+    model=model,
+    token_budget=20_000,
+    remediator=remediator,
 )
 router = HandoffRouter({"investigator": investigator})
 # Pass router to FirstResponder, or inspect the result directly:
@@ -241,8 +245,7 @@ caller errors and are rejected before model calls.
 RL-44 implements `InvestigationHandler` from `app.responders.handoff`:
 
 ```python
-async def handle_investigation(self, handoff: InvestigationHandoff) -> None:
-    ...
+async def handle_investigation(self, handoff: InvestigationHandoff) -> None: ...
 ```
 
 This method is separate from `handle(IncidentHandoff)`, which RL-44 may also
