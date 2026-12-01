@@ -1,5 +1,6 @@
 # control-plane
 
+<<<<<<< HEAD
 ## Responder tools
 
 Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service. Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500. `read_config(service)` returns the latest saved snapshot, or `None` when none has been recorded. It does not infer current settings from the scenario's private answer key.
@@ -42,6 +43,17 @@ uv run python -c 'import asyncio, sys; from app.main import app; from app.bus.ev
 ```
 
 Resume the worker after the command succeeds. If recovery fails or is interrupted, the reservation stays held. Check the cleanup logs and reread the owner before retrying, since taking over recovery changes it.
+=======
+## Shared LLM client
+
+Agents can depend on `app.llm.client.LLMClient`. Both methods are asynchronous and require a model and output-token limit. `generate_text` returns text, and `generate_structured` validates the completed response as the supplied Pydantic type. For structured output, use object models with `extra="forbid"` and required fields throughout, including nested objects. A required field can be nullable. Defaults and open-ended dictionaries are outside this supported subset. The provider validates any additional schema restrictions.
+
+Create `OpenAILLMClient` at runtime with `OPENAI_API_KEY` or an explicit key. Reuse it across calls and call `aclose()` at shutdown. An injected SDK client remains owned by its caller. The wrapper sends `store=False` to disable Responses storage for the request.
+
+Calls default to three attempts, a 15-second per-attempt timeout and a 30-second total deadline. Transient failures can retry within that budget. Refusals, incomplete or invalid output, and quota failures return a typed error. An ambiguous failure may still be billed. Costs are estimates for the final reported response at configured standard-tier rates, keyed by the returned model ID. Missing usage, cache detail, or rates leave the estimate unset. The wrapper logs metadata without recording prompts, replies, credentials, or raw provider errors.
+
+Tests can pass a `FakeLLMClient` as the same interface. Script plain text, JSON text for structured results, or an `LLMError` in call order. The fake records calls and fails if the script runs out.
+>>>>>>> origin/RL-40/llm-wrapper
 
 ## Curated scenarios
 
