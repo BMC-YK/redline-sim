@@ -159,6 +159,21 @@ def finish(run_id: int, owner: str) -> None:
         lease.phase = "idle"
 
 
+# Unconditionally clears the run lock, regardless of phase or owner. For the
+# operator-facing environment reset, not the normal run lifecycle: unlike
+# finish(), it does not require a matching owner or a verified baseline.
+def force_release() -> None:
+    with SessionLocal.begin() as db:
+        db.execute(insert(RunReservation).values(slot=1).on_conflict_do_nothing())
+        lease = reservation(db, lock=True)
+        assert lease is not None
+        lease.run_id = None
+        lease.owner = None
+        lease.deadline = None
+        lease.outcome = None
+        lease.phase = "idle"
+
+
 def take_for_recovery(run_id: int, expected_owner: str, new_owner: str) -> None:
     with SessionLocal.begin() as db:
         lock_target_writes(db, run_id)

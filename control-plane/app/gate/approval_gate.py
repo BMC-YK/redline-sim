@@ -130,6 +130,12 @@ class ApprovalGate:
         )
         item.reverted_at = self.clock.now()
 
+    # System-level reset: revert every knob on the target regardless of which
+    # run (if any) owns the environment. Unlike submit(), this is not scoped
+    # to a run, so it is not logged as an Action.
+    def reset_environment(self) -> None:
+        self.target.send("reset_environment", {})
+
     # ------------------------------------------------------------ submit
 
     def submit(
