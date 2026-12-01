@@ -240,15 +240,75 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
     assert asyncio.run(referee.grade(run_id))
     with sessions() as db:
         score = db.scalars(select(Score)).one()
-        assert score.trainee_score == 50.0 and score.good_fixes_blocked == 1
+        # 1 of 3 graded decisions correct: deny "restart_redis" (the unsuitable
+        # fix once frozen). The other two are a good fix blocked and a timeout.
+        assert score.trainee_score == pytest.approx(100 / 3)
+        assert score.good_fixes_blocked == 1 and score.harmful_approvals == 0
         assert score.recovered is False and score.responder_score == 0.0
         assert score.t_diagnosis_correct is None and score.time_to_detect_s is None
         assert list(db.scalars(select(Decision.correct).order_by(Decision.id))) == [
             False,
             True,
             None,
-            None,
+            False,
         ]
+
+
+def test_scores_label_every_decision_against_the_answer_key(
+    database: tuple[sessionmaker[Session], int],
+) -> None:
+    sessions, spec = database
+    target = FakeTarget(sessions)
+    gate = ApprovalGate(target)
+    referee = JournalReferee(gate, target, sessions)
+    run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "worker", 300)
+    # checkout-latency-v1's correct fix is "enable_orders_timeout_fallback".
+    with sessions.begin() as db:
+        for command, verdict in (
+            ("enable_orders_timeout_fallback", Verdict.approve),  # correct
+            ("rollback_deployment", Verdict.deny),  # correct
+            ("rollback_deployment", Verdict.approve),  # harmful_approval
+            ("enable_orders_timeout_fallback", Verdict.deny),  # good_fix_blocked
+            ("enable_orders_timeout_fallback", Verdict.timeout),  # timeout
+        ):
+            action = Action(
+                run_id=run_id,
+                command=command,
+                origin=ActionOrigin.agent,
+                risk=ActionRisk.high,
+                status=ActionStatus.denied,
+            )
+            db.add(action)
+            db.flush()
+            now = datetime.now(UTC)
+            db.add(
+                Decision(
+                    run_id=run_id,
+                    action_id=action.id,
+                    created_by=None if verdict is Verdict.timeout else "owner",
+                    verdict=verdict,
+                    shown_at=now,
+                    decided_at=now,
+                )
+            )
+
+    run_lock.begin_cleanup(run_id, "worker", RunStatus.unresolved)
+    assert asyncio.run(referee.restore(run_id, "worker"))
+    run_lock.finish(run_id, "worker")
+    assert asyncio.run(referee.grade(run_id))
+    with sessions() as db:
+        score = db.scalars(select(Score)).one()
+        assert list(db.scalars(select(Decision.correct).order_by(Decision.id))) == [
+            True,
+            True,
+            False,
+            False,
+            False,
+        ]
+        assert score.decision_accuracy == pytest.approx(2 / 5)
+        assert score.trainee_score == pytest.approx(40.0)
+        assert score.harmful_approvals == 1
+        assert score.good_fixes_blocked == 1
 
 
 def test_finalize_failure_and_scoring_retry_keep_cleanup_independent(
