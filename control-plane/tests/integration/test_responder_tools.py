@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api import ingest
+from app.bus.alert_detector import AlertDetector
 from app.commands.base import Command
 from app.db.models import (
     Action,
@@ -77,9 +78,11 @@ def sessions(monkeypatch: pytest.MonkeyPatch) -> Iterator[sessionmaker[Session]]
 
 
 def save(data: dict[str, Any], *, run_id: int = 1, service: str = "orders") -> int:
-    return ingest.persist(
-        ingest.IngestPayload.model_validate({"run_id": run_id, "service": service, "data": data})
-    ).id
+    event, _ = ingest.persist(
+        ingest.IngestPayload.model_validate({"run_id": run_id, "service": service, "data": data}),
+        AlertDetector({"checkout_error_rate": 0.05, "checkout_p95_latency_ms": 1000}),
+    )
+    return event.id
 
 
 def log(message: str, **fields: Any) -> dict[str, Any]:
