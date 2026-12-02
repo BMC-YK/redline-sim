@@ -2,14 +2,16 @@
 name = "control-plane"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["fastapi", 
-                "uvicorn[standard]",
-                "sqlalchemy>=2.1.8",
-                "alembic>=1.20.1",
-                "psycopg[binary]>=3.3.8",
-                "pyyaml>=6.0",
-                "httpx2>=2.16.0",
-                ]
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "sqlalchemy>=2.1.8",
+    "alembic>=1.20.1",
+    "psycopg[binary]>=3.3.8",
+    "openai>=3.60.0",
+    "pyyaml>=6.0",
+    "httpx2>=2.16.0",
+]
 
 [tool.ruff]
 line-length = 100
