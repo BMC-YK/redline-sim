@@ -198,6 +198,38 @@ def test_missing_usage_stops_without_executing_tools() -> None:
     assert result.stop_reason == "usage_unavailable" and result.tool_calls == 0
 
 
+def test_growing_transcript_overshoots_budget_on_return_and_stops() -> None:
+    executed: list[str] = []
+    tool = AgentTool.from_sync("search", "Search", Arguments, lambda query: executed.append(query))
+    client = FakeLLMClient(
+        [
+            reply(("search", '{"query":"first"}'), tokens=10),  # 12 total; 38 remain.
+            reply(("search", '{"query":"must not execute"}'), tokens=45),  # 59 total.
+            reply(message="must not be requested"),
+        ]
+    )
+    journal = Journal()
+    result = asyncio.run(
+        AgentLoop(client, journal, clock=FakeClock()).run(
+            config(tool, token_budget=50, max_output_tokens=100)
+        )
+    )
+    assert result.stop_reason == "token_budget" and result.tokens_used == 59
+    assert len(client.calls) == 2 and len(client.replies) == 1
+    assert [call.max_output_tokens for call in client.calls] == [50, 38]
+    assert len(client.calls[1].prompt) > len(client.calls[0].prompt)
+    assert executed == ["first"] and result.tool_calls == 1
+    assert journal.steps[-2].phase == "model_returned"
+    returned = json.loads(journal.steps[-2].snapshot)
+    assert returned["tokens_used"] == 59
+    assert returned["metadata"]["input_tokens"] == 45
+    assert returned["metadata"]["output_tokens"] == 2
+    assert returned["conversation"][-1]["tool_calls"][0]["arguments"] == (
+        '{"query":"must not execute"}'
+    )
+    assert json.loads(journal.steps[-1].snapshot)["stop_reason"] == "token_budget"
+
+
 @pytest.mark.parametrize(
     "response",
     [

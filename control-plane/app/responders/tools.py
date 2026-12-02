@@ -10,6 +10,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.bus.events import LogLevel, MetricName, Service, TelemetryEvent
 from app.commands.base import Command
+from app.commands.remediations import REMEDIATION_COMMANDS
 from app.db.models import ActionOrigin, Telemetry, TelemetryKind
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate
@@ -103,6 +104,8 @@ class ResponderTools:
         reasoning: str | None = None,
         cited_event_ids: Sequence[int] = (),
     ) -> dict[str, Any]:
+        if type(command) not in REMEDIATION_COMMANDS:
+            raise ValueError("Responders may only propose remediation commands")
         with self.sessions.begin() as db:
             if cited_event_ids:
                 found = set(

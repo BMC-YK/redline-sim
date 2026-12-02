@@ -57,6 +57,15 @@ class AgentTool:
 
 @dataclass(frozen=True)
 class AgentConfig:
+    """Invocation settings with a stop-after-call token threshold.
+
+    token_budget counts cumulative reported input + output tokens. Each request's
+    max_output_tokens is capped by the positive remaining budget, but the growing
+    transcript's input usage can push that call over the threshold. Its response
+    is recorded and the loop stops before executing tools or calling the model again.
+    This does not guarantee a hard billing cap; input usage is known only on return.
+    """
+
     run_id: int
     agent: str
     system_prompt: str
@@ -203,14 +212,15 @@ class AgentLoop:
                 await record("model_requested")
                 if reason := limit():
                     return reason
+                remaining_tokens = config.token_budget - tokens
+                if remaining_tokens <= 0:
+                    return "token_budget"
                 try:
                     response = await self.client.generate_structured(
                         json.dumps({"tools": definitions, "conversation": conversation}),
                         AgentReply,
                         model=config.model,
-                        max_output_tokens=min(
-                            config.max_output_tokens, config.token_budget - tokens
-                        ),
+                        max_output_tokens=min(config.max_output_tokens, remaining_tokens),
                         instructions=config.system_prompt + "\n" + _PROTOCOL,
                     )
                 except LLMError as error:
@@ -222,6 +232,10 @@ class AgentLoop:
                 message = reply.message
                 conversation.append({"role": "assistant", **reply.model_dump()})
                 await record("model_returned", response.metadata)
+                # Input usage is only available on return. Preserve the full step
+                # and stop even when this call overshot the remaining allowance.
+                if tokens >= config.token_budget:
+                    return "token_budget"
                 if reason := limit():
                     return reason
                 if not known_usage:

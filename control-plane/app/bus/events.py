@@ -1,7 +1,8 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StringConstraints, with_config
+from typing_extensions import TypedDict
 
 Service = Literal["storefront", "orders", "inventory"]
 MetricName = Literal[
@@ -26,9 +27,17 @@ class Deployment(EventModel):
     version: Annotated[str, StringConstraints(min_length=1, max_length=200)]
 
 
+@with_config(ConfigDict(extra="forbid", strict=True))
+class ConfigValues(TypedDict, total=False):
+    pool_size: Annotated[int, Field(ge=1)]
+    timeout_ms: Annotated[int, Field(ge=0)]
+    fallback_enabled: bool
+    fallback: bool
+
+
 class ConfigSnapshot(EventModel):
     kind: Literal["config"]
-    values: dict[str, JsonValue]
+    values: ConfigValues
 
 
 class Log(EventModel):

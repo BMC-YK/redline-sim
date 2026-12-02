@@ -50,3 +50,13 @@ class RestartRedis(Command):
 
     name = "restart_redis"
     risk = ActionRisk.high
+
+
+# Concrete class identity prevents an unrelated command from spoofing a remedy name.
+REMEDIATION_COMMANDS = (
+    RevertOrdersDbConfig,
+    EnableOrdersTimeoutFallback,
+    RollbackDeployment,
+    DisableLeakAndRestart,
+    RestartRedis,
+)

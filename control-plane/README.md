@@ -11,10 +11,11 @@ Deploys and full config snapshots are ordinary log entries with optional structu
 {"run_id":1,"service":"orders","data":{"kind":"log","level":"info","message":"Config snapshot","context":{"kind":"config","values":{"pool_size":1}}}}
 ```
 
-`propose_action(command, reasoning=..., cited_event_ids=...)` submits a `Command` to the configured Approval Gate as an agent action and commits the resulting action. Citations must belong to the same run. The gate determines whether to execute or wait for approval; the tool returns the action ID, command, risk, and status. Call these synchronous tools in a worker thread from async responders.
+Config snapshots allow only `pool_size` (positive integer), `timeout_ms` (nonnegative integer), `fallback_enabled` and `fallback` (booleans). Fields may be omitted; unknown fields and nested arbitrary configuration are rejected, so credentials and connection strings cannot be included as config fields. Ingest rejects NUL characters recursively in all payload keys and string values before database writes.
+
+`propose_action(command, reasoning=..., cited_event_ids=...)` accepts only the concrete remediation classes listed in `app.commands.remediations.REMEDIATION_COMMANDS`, submits them to the Approval Gate as agent actions, and commits the resulting action. Fault/decoy injections and unrelated commands are rejected before opening a transaction. Citations must belong to the same run. The gate determines whether to execute or wait for approval; the tool returns the action ID, command, risk, and status. Call these synchronous tools in a worker thread from async responders.
 
 Run `tests/integration/test_responder_tools.py` with `RUNNER_TEST_DATABASE_URL` set to a disposable PostgreSQL database.
-
 
 ## Single-agent baseline
 
@@ -117,12 +118,19 @@ failures stop cleanly. `AgentResult` contains `stop_reason`, `message`,
 are `completed`, `tool_limit`, `timeout`, `token_budget`, `usage_unavailable`, and
 `llm_error`. External cancellation is journaled and propagated.
 
-The token budget counts reported input plus output tokens (cached input is already
-included). Each response is checked before any returned tool is dispatched, and
-the next output allowance is capped to the remaining budget. Provider input usage
-is only known after a call: the final response can exceed the remaining allowance,
-and ambiguous retries may incur unreported usage. This is a reported-usage stop
-cap, not a prepaid billing guarantee. Missing usage stops further work.
+`token_budget` is a **stop-after-call threshold** for cumulative reported input
+plus output tokens (cached input is already included). Before a call, remaining
+budget must be positive, and `max_output_tokens` is capped to
+`min(config.max_output_tokens, token_budget - tokens_used)`. The growing transcript's
+input tokens are only reported when the call returns and can push that single
+call over the remaining budget. The loop records the response and full usage,
+then stops with `stop_reason="token_budget"` when usage reaches or exceeds the
+threshold, without executing returned tools or issuing another model call. It
+never sends a non-positive output allowance. For example, 12 tokens used with a
+budget of 50 leaves an output allowance of at most 38; a later response reporting
+45 input and 2 output tokens brings cumulative usage to 59 and stops the loop.
+This is not a hard billing cap: ambiguous retries may also incur unreported usage.
+Missing usage stops further work.
 Limits are per invocation; a team orchestrator must allocate any shared run budget
 across its role invocations rather than repeatedly restarting exhausted loops.
 
