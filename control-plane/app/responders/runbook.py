@@ -1,5 +1,7 @@
 """Deterministic rules that match exact error logs from simulated services."""
 
+from typing import Any
+
 from app.bus.events import Event, Log, TelemetryEvent
 from app.commands.base import Command
 from app.commands.remediations import (
@@ -9,12 +11,11 @@ from app.commands.remediations import (
     RevertOrdersDbConfig,
     RollbackDeployment,
 )
-from app.db.models import Action
 from app.responders.tools import ResponderTools
 
 
 class RunbookResponder:
-    def respond(self, event: Event, tools: ResponderTools) -> Action | None:
+    def respond(self, event: Event, tools: ResponderTools) -> dict[str, Any] | None:
         if not isinstance(event, TelemetryEvent) or event.run_id != tools.run_id:
             return None
         if not isinstance(event.data, Log) or event.data.level != "error":
@@ -40,4 +41,9 @@ class RunbookResponder:
         else:
             return None
 
-        return tools.propose_fix(command, reasoning, cited_event_ids=[event.id])
+        return tools.propose_action(
+            command,
+            reasoning=reasoning,
+            cited_event_ids=[event.id],
+            deduplicate=True,
+        )

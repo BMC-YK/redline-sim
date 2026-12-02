@@ -1,0 +1,274 @@
+"""Supervise a drill until cleanup confirms it is safe to release the target."""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol
+from uuid import uuid4
+
+from starlette.concurrency import run_in_threadpool
+
+from app.bus.event_bus import EventBus
+from app.commands.base import Command
+from app.db.models import ActionOrigin, ActionStatus, Responder, RunMutation, RunStatus
+from app.db.session import SessionLocal
+from app.gate.approval_gate import ApprovalGate, lock_target_writes
+from app.referee.journal import can_dispatch, mark_dispatched, operation_id
+from app.runner import run_lock
+
+log = logging.getLogger(__name__)
+
+
+class RunnerUnavailable(Exception):
+    pass
+
+
+class Traffic(Protocol):
+    async def start(self, run_id: int) -> None: ...
+    async def stop(self, run_id: int) -> None: ...
+
+
+class Referee(Protocol):
+    async def recovered(self, run_id: int) -> bool: ...
+    async def quiesce(self, run_id: int) -> bool: ...
+    async def restore(self, run_id: int, owner: str) -> bool:
+        """Persist verified baseline evidence before returning success."""
+        ...
+
+    async def grade(self, run_id: int) -> bool: ...
+
+
+@dataclass(frozen=True)
+class RunnerServices:
+    gate: ApprovalGate
+    traffic: Traffic
+    responders: Mapping[Responder, Callable[[int], Awaitable[None]]]
+    referee: Referee
+
+
+class ScenarioRunner:
+    def __init__(
+        self,
+        bus: EventBus,
+        services: RunnerServices | None = None,
+        timeout: float = 300,
+        cleanup_timeout: float = 30,
+        poll_interval: float = 0.25,
+    ) -> None:
+        self.bus = bus
+        self.services = services
+        if services is not None:
+            services.gate.require_reservation = True
+        self.timeout = timeout
+        self.cleanup_timeout = cleanup_timeout
+        self.poll_interval = poll_interval
+        self.owner = uuid4().hex
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._starts: set[asyncio.Task[int]] = set()
+        self._children: dict[int, set[asyncio.Task[Any]]] = {}
+        self._closing = False
+
+    async def start(self, spec_id: int, user_id: str, responder: Responder, seed: int) -> int:
+        services = self.services
+        if self._closing:
+            raise RunnerUnavailable("Runner is shutting down")
+        if services is None or responder not in services.responders:
+            raise RunnerUnavailable("Runner integrations are not configured")
+        task = asyncio.create_task(self._start_owned(spec_id, user_id, responder, seed, services))
+        self._starts.add(task)
+        task.add_done_callback(self._start_done)
+        return await asyncio.shield(task)
+
+    def _start_done(self, task: asyncio.Task[int]) -> None:
+        self._starts.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    async def _start_owned(
+        self, spec_id: int, user_id: str, responder: Responder, seed: int, services: RunnerServices
+    ) -> int:
+        run_id, command_count, deadline = await run_in_threadpool(
+            run_lock.claim, spec_id, user_id, responder, seed, self.owner, self.timeout
+        )
+        remaining = max(0, (deadline - datetime.now(UTC)).total_seconds())
+        task = asyncio.create_task(
+            self._supervise(run_id, command_count, responder, services, remaining)
+        )
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return run_id
+
+    def _track_child(self, run_id: int, task: asyncio.Task[Any]) -> None:
+        self._children.setdefault(run_id, set()).add(task)
+
+        def done(completed: asyncio.Task[Any]) -> None:
+            children = self._children[run_id]
+            children.discard(completed)
+            if not children:
+                self._children.pop(run_id)
+            if not completed.cancelled():
+                completed.exception()
+
+        task.add_done_callback(done)
+
+    async def _work(
+        self, run_id: int, command_count: int, responder: Responder, services: RunnerServices
+    ) -> RunStatus:
+        if self._closing or await run_in_threadpool(run_lock.stopping, run_id, self.owner):
+            return RunStatus.stopped
+        with self.bus.subscribe(run_id) as events:
+            await services.traffic.start(run_id)
+            for sequence in range(command_count):
+                if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
+                    return RunStatus.stopped
+                if not await run_in_threadpool(self._inject, run_id, sequence, services.gate):
+                    return RunStatus.stopped
+            if await run_in_threadpool(run_lock.stopping, run_id, self.owner, running=True):
+                return RunStatus.stopped
+            while (event := await events.get()) is not None:
+                if event.type == "alert":
+                    if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
+                        return RunStatus.stopped
+                    await services.responders[responder](run_id)
+                    return (
+                        RunStatus.recovered
+                        if await services.referee.recovered(run_id)
+                        else RunStatus.unresolved
+                    )
+            return RunStatus.unresolved
+
+    async def _supervise(
+        self,
+        run_id: int,
+        command_count: int,
+        responder: Responder,
+        services: RunnerServices,
+        remaining: float,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + remaining
+        work = asyncio.create_task(self._work(run_id, command_count, responder, services))
+        self._track_child(run_id, work)
+        outcome = RunStatus.unresolved
+        try:
+            try:
+                while True:
+                    if self._closing or await run_in_threadpool(
+                        run_lock.stopping, run_id, self.owner
+                    ):
+                        outcome = RunStatus.stopped
+                        break
+                    time_left = deadline - loop.time()
+                    if time_left <= 0:
+                        outcome = RunStatus.timed_out
+                        break
+                    done, _ = await asyncio.wait({work}, timeout=min(time_left, self.poll_interval))
+                    if done:
+                        if not work.cancelled():
+                            outcome = work.result()
+                        break
+            except Exception:
+                log.exception("Run %s failed during execution", run_id)
+
+            await run_in_threadpool(run_lock.begin_cleanup, run_id, self.owner, outcome)
+            if not work.done():
+                work.cancel()
+            if not await self._bounded_cleanup(run_id, work, services):
+                await run_in_threadpool(run_lock.require_recovery, run_id, self.owner)
+                return
+            await run_in_threadpool(run_lock.finish, run_id, self.owner)
+            await self._grade(run_id, services)
+        except Exception:
+            # The durable reservation is retained when cleanup or finalization is uncertain.
+            log.exception("Run %s requires environment recovery", run_id)
+            await run_in_threadpool(run_lock.require_recovery, run_id, self.owner)
+        finally:
+            if not work.done():
+                work.cancel()
+
+    async def _bounded_cleanup(
+        self, run_id: int, work: asyncio.Task[RunStatus] | None, services: RunnerServices
+    ) -> bool:
+        async def cleanup() -> bool:
+            if work is not None:
+                await asyncio.gather(work, return_exceptions=True)
+            await run_in_threadpool(self._cancel_pending, run_id, services.gate)
+            await services.traffic.stop(run_id)
+            return await services.referee.quiesce(run_id) and await services.referee.restore(
+                run_id, self.owner
+            )
+
+        task = asyncio.create_task(cleanup())
+        self._track_child(run_id, task)
+        try:
+            done, _ = await asyncio.wait({task}, timeout=self.cleanup_timeout)
+            return task.result() if done and not task.cancelled() else False
+        finally:
+            if not task.done():
+                task.cancel()
+
+    async def recover(self, run_id: int, previous_owner: str) -> bool:
+        """Operator-only hook. The previous worker must be shut down first."""
+        services = self.services
+        if services is None:
+            raise RuntimeError("Runner integrations are not configured")
+        if any(not task.done() for task in self._children.get(run_id, ())):
+            return False
+        await run_in_threadpool(run_lock.take_for_recovery, run_id, previous_owner, self.owner)
+        try:
+            if await self._bounded_cleanup(run_id, None, services):
+                await run_in_threadpool(run_lock.finish, run_id, self.owner)
+                await self._grade(run_id, services)
+                return True
+        except Exception:
+            log.exception("Recovery for run %s failed", run_id)
+        await run_in_threadpool(run_lock.require_recovery, run_id, self.owner)
+        return False
+
+    async def _grade(self, run_id: int, services: RunnerServices) -> None:
+        try:
+            await services.referee.grade(run_id)
+        except Exception:
+            log.exception("Grading for run %s remains pending", run_id)
+
+    def _inject(self, run_id: int, sequence: int, gate: ApprovalGate) -> bool:
+        with SessionLocal.begin() as db:
+            intent = mark_dispatched(db, run_id, self.owner, sequence)
+        if intent is None:
+            return False
+
+        with SessionLocal.begin() as db:
+            lock_target_writes(db, run_id)
+            # Stop or recovery can win between the journal commit and admission.
+            if not can_dispatch(db, run_id, self.owner):
+                return False
+            name, settings = intent
+            command = Command.from_saved(
+                name, {**settings, "operation_id": operation_id(run_id, sequence, "apply")}
+            )
+            action = gate.submit(db, run_id, command, ActionOrigin.system)
+            if action.status is ActionStatus.executed:
+                item = db.get(RunMutation, (run_id, sequence))
+                assert item is not None
+                item.applied_at = datetime.now(UTC)
+        if action.status is not ActionStatus.executed:
+            raise RuntimeError("Scenario command did not execute")
+        return True
+
+    @staticmethod
+    def _cancel_pending(run_id: int, gate: ApprovalGate) -> None:
+        with SessionLocal.begin() as db:
+            lock_target_writes(db, run_id)
+            gate.cancel_pending(db, run_id)
+
+    async def shutdown(self) -> None:
+        # Give supervisors time to verify baseline before the process exits.
+        self._closing = True
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.cleanup_timeout
+        if self._starts:
+            await asyncio.wait(tuple(self._starts), timeout=self.cleanup_timeout)
+        if self._tasks:
+            await asyncio.wait(tuple(self._tasks), timeout=max(0, deadline - loop.time()))

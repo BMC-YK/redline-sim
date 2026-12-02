@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.commands.base import Command, UnknownCommandError
@@ -34,8 +34,12 @@ from app.db.models import (
     Decision,
     Run,
     RunMode,
+    RunMutation,
+    RunReservation,
+    RunStatus,
     Verdict,
 )
+from app.referee.journal import operation_id
 from app.target.client import TargetClient, TargetError
 
 log = logging.getLogger(__name__)
@@ -66,6 +70,14 @@ class RunNotFoundError(GateError):
     pass
 
 
+class RunNotAcceptingActionsError(GateError):
+    pass
+
+
+def lock_target_writes(db: Session, run_id: int) -> None:
+    db.execute(text("SELECT pg_advisory_xact_lock(202627, :run_id)"), {"run_id": run_id})
+
+
 HUMAN_VERDICTS = (Verdict.approve, Verdict.deny)
 
 
@@ -74,6 +86,49 @@ class ApprovalGate:
     target: TargetClient
     clock: Clock = field(default_factory=SystemClock)
     timeout: timedelta = timedelta(seconds=APPROVAL_TIMEOUT_SECONDS)
+    require_reservation: bool = False
+
+    def _check_admission(self, db: Session, run: Run) -> None:
+        if self.require_reservation:
+            lock_target_writes(db, run.id)
+            lease = db.get(RunReservation, 1, populate_existing=True)
+            if (
+                lease is None
+                or lease.run_id != run.id
+                or lease.outcome is not None
+                or lease.deadline is None
+                or self.clock.now() >= lease.deadline
+                or lease.phase not in {"starting", "running"}
+            ):
+                raise RunNotAcceptingActionsError("Run is no longer accepting actions")
+        if run.status is not RunStatus.running:
+            raise RunNotAcceptingActionsError("Run is no longer accepting actions")
+
+    def require_cleanup_access(self, db: Session, run_id: int, owner: str) -> None:
+        lease = db.get(RunReservation, 1, populate_existing=True)
+        if (
+            lease is None
+            or lease.run_id != run_id
+            or lease.owner != owner
+            or lease.phase != "cleaning"
+            or lease.outcome is None
+        ):
+            raise RunNotAcceptingActionsError("Run does not own the cleanup reservation")
+
+    def revert_scenario_mutation(self, db: Session, run_id: int, owner: str, sequence: int) -> None:
+        lock_target_writes(db, run_id)
+        self.require_cleanup_access(db, run_id, owner)
+        item = db.get(RunMutation, (run_id, sequence), with_for_update=True)
+        if item is None or item.dispatched_at is None or item.reverted_at is not None:
+            return
+        self.target.send(
+            "revert_injection",
+            {
+                "operation_id": operation_id(run_id, sequence, "revert"),
+                "injection_id": operation_id(run_id, sequence, "apply"),
+            },
+        )
+        item.reverted_at = self.clock.now()
 
     # ------------------------------------------------------------ submit
 
@@ -90,6 +145,7 @@ class ApprovalGate:
         run = db.get(Run, run_id)
         if run is None:
             raise RunNotFoundError(run_id)
+        self._check_admission(db, run)
 
         now = self.clock.now()
         action = Action(
@@ -130,8 +186,12 @@ class ApprovalGate:
         if verdict not in HUMAN_VERDICTS:
             raise ValueError(f"a human can only approve or deny, not {verdict.value}")
 
-        # Lock the row so two simultaneous decisions cannot both succeed.
-        action = db.get(Action, action_id, with_for_update=True)
+        run = db.scalar(select(Run).join(Action).where(Action.id == action_id))
+        if run is None or run.created_by != user_id:
+            raise ActionNotFoundError(action_id)
+        self._check_admission(db, run)
+        # Gate admission precedes action locks to match cleanup's lock order.
+        action = db.get(Action, action_id, with_for_update=True, populate_existing=True)
         if action is None:
             raise ActionNotFoundError(action_id)
 

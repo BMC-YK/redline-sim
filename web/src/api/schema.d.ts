@@ -21,6 +21,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scenarios": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Scenarios */
+        get: operations["list_scenarios_scenarios_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start */
+        post: operations["start_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Active Run */
+        get: operations["get_active_run_runs_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run */
+        get: operations["get_run_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{run_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Run */
+        post: operations["stop_run_runs__run_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ingest": {
         parameters: {
             query?: never;
@@ -95,6 +180,11 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /**
+         * Difficulty
+         * @enum {string}
+         */
+        Difficulty: "easy" | "medium" | "hard";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -108,6 +198,57 @@ export interface components {
              */
             status: "ok";
         };
+        /**
+         * Responder
+         * @enum {string}
+         */
+        Responder: "single" | "multi" | "runbook";
+        /** RunId */
+        RunId: {
+            /** Id */
+            id: number;
+        };
+        /** RunState */
+        RunState: {
+            /** Id */
+            id: number;
+            status: components["schemas"]["RunStatus"];
+            /** Phase */
+            phase: string;
+            /** Deadline */
+            deadline: string | null;
+        };
+        /**
+         * RunStatus
+         * @enum {string}
+         */
+        RunStatus: "running" | "recovered" | "unresolved" | "stopped" | "timed_out";
+        /** ScenarioSummary */
+        ScenarioSummary: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+            difficulty: components["schemas"]["Difficulty"];
+        };
+        /** StartRun */
+        StartRun: {
+            /** Spec Id */
+            spec_id: number;
+            responder: components["schemas"]["Responder"];
+            /** Seed */
+            seed: number;
+            /**
+             * Mode
+             * @constant
+             */
+            mode: "training";
+            /**
+             * Approval Policy
+             * @constant
+             */
+            approval_policy: "manual";
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -120,6 +261,25 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** ConfigSnapshot */
+        ConfigSnapshot: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "config";
+            values: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigValues"];
+        };
+        /** Deployment */
+        Deployment: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "deploy";
+            /** Version */
+            version: string;
         };
         /** Log */
         Log: {
@@ -135,6 +295,8 @@ export interface components {
             level: "debug" | "info" | "warning" | "error";
             /** Message */
             message: string;
+            /** Context */
+            context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
         };
         /** Metric */
         Metric: {
@@ -147,7 +309,7 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "checkout_error_rate" | "checkout_p95_latency_ms";
+            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
             /** Value */
             value: number;
         };
@@ -195,6 +357,150 @@ export interface operations {
             };
         };
     };
+    list_scenarios_scenarios_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScenarioSummary"][];
+                };
+            };
+        };
+    };
+    start_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartRun"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunId"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_active_run_runs_active_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunId"] | null;
+                };
+            };
+        };
+    };
+    get_run_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_run_runs__run_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunState"];
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ingest_ingest_post: {
         parameters: {
             query?: never;
@@ -215,6 +521,36 @@ export interface operations {
                     /** Data */
                     data: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Metric"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Log"];
                     $defs: {
+                        /** ConfigSnapshot */
+                        ConfigSnapshot: {
+                            /**
+                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+                             * @enum {string}
+                             */
+                            kind: "config";
+                            values: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigValues"];
+                        };
+                        /** ConfigValues */
+                        ConfigValues: {
+                            /** Pool Size */
+                            pool_size?: number;
+                            /** Timeout Ms */
+                            timeout_ms?: number;
+                            /** Fallback Enabled */
+                            fallback_enabled?: boolean;
+                            /** Fallback */
+                            fallback?: boolean;
+                        };
+                        /** Deployment */
+                        Deployment: {
+                            /**
+                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+                             * @enum {string}
+                             */
+                            kind: "deploy";
+                            /** Version */
+                            version: string;
+                        };
                         /** Log */
                         Log: {
                             /**
@@ -229,6 +565,8 @@ export interface operations {
                             level: "debug" | "info" | "warning" | "error";
                             /** Message */
                             message: string;
+                            /** Context */
+                            context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
                         };
                         /** Metric */
                         Metric: {
@@ -241,7 +579,7 @@ export interface operations {
                              * Name
                              * @enum {string}
                              */
-                            name: "checkout_error_rate" | "checkout_p95_latency_ms";
+                            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
                             /** Value */
                             value: number;
                         };
