@@ -63,17 +63,34 @@ export async function listScenarios(signal: AbortSignal): Promise<Scenario[]> {
   return data.map(({ id, title, difficulty }) => ({ id, title, difficulty }));
 }
 
-export async function startRun(body: StartRun, signal: AbortSignal): Promise<number> {
+export async function startRun(body: StartRun, signal: AbortSignal, token?: string): Promise<number> {
   const response = await request("/runs", {
     method: "POST",
     redirect: "error",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify(body),
     signal,
   });
   const data: unknown = await response.json();
   if (typeof data !== "object" || data === null || !("id" in data) || !isId(data.id)) {
     throw new Error("Invalid run response");
+  }
+  return data.id;
+}
+
+export async function findActiveRun(token: string, signal: AbortSignal): Promise<number | null> {
+  const response = await request("/runs/active", {
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: "error",
+    signal,
+  });
+  const data: unknown = await response.json();
+  if (data === null) return null;
+  if (typeof data !== "object" || !("id" in data) || !isId(data.id)) {
+    throw new Error("Invalid active run response");
   }
   return data.id;
 }

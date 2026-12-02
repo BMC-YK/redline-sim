@@ -9,7 +9,12 @@ from sqlalchemy.orm import Session
 from app.api.auth import current_user_id
 from app.db.models import Verdict
 from app.db.session import get_db
-from app.gate.approval_gate import ActionNotFoundError, ActionNotPendingError, ApprovalGate
+from app.gate.approval_gate import (
+    ActionNotFoundError,
+    ActionNotPendingError,
+    ApprovalGate,
+    RunNotAcceptingActionsError,
+)
 
 router = APIRouter(prefix="/actions", tags=["actions"])
 
@@ -45,6 +50,8 @@ def decide(
         action = gate.decide(db, action_id, Verdict(body.verdict), user_id, body.reason)
     except ActionNotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "action not found") from None
+    except RunNotAcceptingActionsError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except ActionNotPendingError as exc:
         db.commit()  # keep a timeout denial the gate may have just recorded
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None

@@ -108,18 +108,31 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@v2
+      # The control plane reaches the target VM's services on its internal IP.
+      - name: Find the target VM's internal IP
+        id: target
+        env:
+          VM: ${{ vars.TARGET_VM_NAME }}
+        run: |
+          ip="$(gcloud compute instances describe "$VM" --zone "$ZONE" --format 'value(networkInterfaces[0].networkIP)')"
+          test -n "$ip"
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
       # --allow-unauthenticated: the API checks Firebase sign-in itself.
       # --timeout 3600: keeps the live-console SSE stream open for up to an hour.
+      # Runner supervision continues in the background after POST /runs returns.
       # Direct VPC egress: private traffic (to the target VM) goes through the VPC.
-      - run: |
+      - env:
+          TARGET: http://${{ steps.target.outputs.ip }}
+        run: |
           gcloud run deploy control-plane \
             --image "$CONTROL_PLANE_IMAGE" --region "$REGION" --port 8000 \
             --service-account "$RUNTIME_SA" \
             --add-cloudsql-instances "$SQL_CONNECTION" \
-            --set-secrets DATABASE_URL=database-url:latest,OPENAI_API_KEY=openai-api-key:latest,TELEMETRY_SERVICE_TOKEN=target-service-token:latest \
-            --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com" \
+            --set-secrets DATABASE_URL=database-url:latest,OPENAI_API_KEY=openai-api-key:latest,TELEMETRY_SERVICE_TOKEN=target-service-token:latest,TARGET_ADMIN_TOKEN=target-admin-token:latest \
+            --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com;TARGET_STOREFRONT_URL=${TARGET}:8001;TARGET_ORDERS_URL=${TARGET}:8002;TARGET_INVENTORY_URL=${TARGET}:8003;TARGET_LOADGEN_URL=${TARGET}:8090" \
             --network default --subnet default --vpc-egress private-ranges-only \
             --timeout 3600 --max-instances 1 \
+            --no-cpu-throttling --min-instances 1 \
             --allow-unauthenticated
       - id: url
         run: |
