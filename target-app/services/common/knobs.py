@@ -243,20 +243,26 @@ class Knobs:
         spec = self._fix_spec(name)
         if not spec.reversible:
             raise KnobError(409, "not_reversible")
+        # Undo keys live apart from apply keys: an undo sent with the key that applied the fix
+        # must still undo it.
+        undo_key = None if key is None else f"undo:{key}"
         async with self._lock:
-            if key is not None and key in self.applied_keys:
+            if undo_key is not None and undo_key in self.applied_keys:
                 return {"action": name, "status": "undone"}
-            self._remove_fix(name)
-            self._remember(key)
+            self._remove_fix(name, roll_forward=True)
+            self._remember(undo_key)
             await self._changed()
         return {"action": name, "status": "undone"}
 
     async def clear_fixes(self) -> None:
+        """End of run: drop every fix. A rollback is dropped without rolling forward, so the
+        service never goes back onto the bad version; the injection's revert finishes the
+        cleanup."""
         async with self._lock:
             if not self.active_fixes:
                 return
             for name in list(self.active_fixes):
-                self._remove_fix(name)
+                self._remove_fix(name, roll_forward=False)
             await self._changed()
 
     def _fix_spec(self, name: str) -> FixSpec:
@@ -265,13 +271,13 @@ class Knobs:
             raise KnobError(404, "unknown_action")
         return spec
 
-    def _remove_fix(self, name: str) -> None:
+    def _remove_fix(self, name: str, *, roll_forward: bool) -> None:
         fix = self.active_fixes.pop(name, None)
         if fix is None:
             return
         rolled_from = fix["data"].get("rolled_from")
-        if name == ROLLBACK and rolled_from is not None:
-            self._deploy(rolled_from)  # roll forward again
+        if name == ROLLBACK and rolled_from is not None and roll_forward:
+            self._deploy(rolled_from)  # an explicit undo rolls forward again
         logger.info(f"admin: fix {name} cleared on {self.service}")
 
     def _remember(self, key: str | None) -> None:

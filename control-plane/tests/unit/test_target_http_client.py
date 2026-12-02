@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Any
 
 import httpx2 as httpx
@@ -8,6 +9,7 @@ from app.commands.base import Command
 from app.commands.remediations import EnableOrdersTimeoutFallback, RestartRedis
 from app.db.models import ActionRisk
 from app.decoys.registry import DecoyRegistry
+from app.referee.journal import operation_id, parse_operation_id
 from app.scenarios.factory import InjectDecoy, InjectFault
 from app.target.client import TargetConfig, TargetError
 from app.target.fake import FakeTargetClient
@@ -146,8 +148,42 @@ def test_revert_retries_a_restarting_service_then_gives_up(
 
     client.revert_window_s = 0
     target.refuse_first = {"orders": 99}
-    with pytest.raises(TargetError, match="orders unreachable"):
+    with pytest.raises(TargetError, match="on storefront within 0s"):
         client.send("revert_injection", {"injection_id": "rl28:1:1:apply"})
+
+
+def test_a_revert_shares_one_deadline_across_all_services() -> None:
+    """A dead service can't stretch the revert past the window: requests and retries share
+    one deadline, so the Runner's 30 s cleanup isn't overrun."""
+    now = [0.0]
+    timeouts: list[tuple[str, float]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        timeout = request.extensions["timeout"]["connect"]
+        timeouts.append((request.url.host, timeout))
+        if request.url.host == "sf":
+            now[0] += 6.0  # storefront answers, but slowly
+            return httpx.Response(200, json={"status": "reverted"})
+        now[0] += timeout  # orders hangs until the request times out
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    client = HttpTargetClient(
+        CONFIG,
+        registry=DecoyRegistry(),
+        transport=httpx.MockTransport(handle),
+        revert_window_s=10,
+        sleep=sleep,
+        clock=lambda: now[0],
+    )
+    with pytest.raises(TargetError, match="on orders within 10s"):
+        client.send("revert_injection", {"injection_id": "rl28:2:0:apply"})
+    assert now[0] <= 10.0  # the whole revert, all services included
+    assert timeouts[0] == ("sf", 10.0)
+    assert all(timeout <= 4.0 for host, timeout in timeouts if host == "orders")
+    assert "inv" not in [host for host, _ in timeouts]
 
 
 def test_fixes_carry_the_gate_key_and_undo_goes_to_the_undo_endpoint(
@@ -219,3 +255,19 @@ def test_decoy_registry_is_idempotent_and_tombstones_early_reverts() -> None:
     assert registry.message_for(5) == "first"
     assert registry.revert("rl28:5:1:apply") is True
     assert registry.message_for(5) is None
+
+
+def test_operation_ids_round_trip_through_the_journal_parser() -> None:
+    for run_id, sequence, op in [(1, 0, "apply"), (42, 3, "revert"), (2147483647, 1, "apply")]:
+        assert parse_operation_id(operation_id(run_id, sequence, op)) == (run_id, sequence, op)
+    assert parse_operation_id("not-an-operation-id") is None
+
+
+def test_d4_with_an_unparsable_id_warns_instead_of_failing_silently(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    registry = DecoyRegistry()
+    with caplog.at_level(logging.WARNING):
+        registry.apply("some-other-format", "misleading")
+    assert "keep their normal titles" in caplog.text
+    assert registry.revert("some-other-format") is True  # still revertible

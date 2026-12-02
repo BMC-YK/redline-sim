@@ -121,7 +121,7 @@ Every request needs `X-Admin-Token: <ADMIN_TOKEN>`. A missing or wrong token get
 
 The run context is stored per service, in the file named by `RUN_CONTEXT_PATH` on the `knob-state` volume, so it survives a crash or restart. Set it on all three services at the start of a run, and clear it at the end.
 
-Before the run id changes (`PUT` with a different id, or `DELETE`), the service first sends its pending telemetry window under the old id, so the end of one run is never reported under the next run or dropped. The call can therefore take up to a few seconds. `DELETE` also clears every fix on that service: fixes are run-scoped.
+Before the run id changes (`PUT` with a different id, or `DELETE`), the service first sends its pending telemetry window under the old id, so the end of one run is never reported under the next run or dropped. The call can therefore take up to a few seconds. `DELETE` also clears every fix on that service: fixes are run-scoped. A `rollback_deployment` cleared this way is dropped without rolling forward, so the service never goes back onto the bad version; the injection's revert finishes the cleanup.
 
 ### Faults, fixes and decoys (all services)
 
@@ -149,7 +149,7 @@ Each service serves the same paths and handles only the kinds and fixes it owns.
 - **202** `{"action", "status": "restarting"}`: `disable_leak_and_restart`. The service exits after responding, and Docker restarts it.
 - **404** `{"error": "unknown_action"}`: not served here. **409** `{"error": "nothing_to_roll_back"}`.
 
-**`POST /admin/actions/{name}/undo`**: **200** `{"action", "status": "undone"}`; **409** `{"error": "not_reversible"}` for `disable_leak_and_restart` and `restart_redis`.
+**`POST /admin/actions/{name}/undo`**: **200** `{"action", "status": "undone"}`; **409** `{"error": "not_reversible"}` for `disable_leak_and_restart` and `restart_redis`. An `Idempotency-Key` is optional, and undo keys are tracked apart from apply keys, so an undo sent with the key that applied the fix still undoes it. Undoing `rollback_deployment` rolls forward again.
 
 **`GET /admin/state`**: `{"service", "run_id", "injections": [{"injection_id", "kind", "settings", "applied_at"}], "fixes": [{"name", "applied_at"}], "config_version", "deployments": [{"version", "deployed_at"}]}`. The baseline `config_version` is `v1.0.0`; `deployments` holds the most recent 20.
 

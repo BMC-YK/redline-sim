@@ -8,17 +8,27 @@ is enough: alerts are raised in this process, and a crash ends the run anyway.
 
 from __future__ import annotations
 
+import logging
 import threading
+
+from app.referee.journal import parse_operation_id
+
+log = logging.getLogger(__name__)
 
 KEEP_TOMBSTONES = 500
 
 
 def run_id_of(operation_id: str) -> int | None:
-    """The run id inside a journal operation id, ``rl28:<run_id>:<sequence>:<op>``."""
-    parts = operation_id.split(":")
-    if len(parts) == 4 and parts[1].isdigit():
-        return int(parts[1])
-    return None
+    """The run id inside a journal operation id (parsed by the journal that makes them)."""
+    parsed = parse_operation_id(operation_id)
+    if parsed is None:
+        log.warning(
+            "D4 operation id %r is not a journal operation id; its run's alerts keep their "
+            "normal titles",
+            operation_id,
+        )
+        return None
+    return parsed[0]
 
 
 class DecoyRegistry:

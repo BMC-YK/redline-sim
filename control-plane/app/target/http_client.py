@@ -3,7 +3,7 @@
     inject_fault / inject_decoy  -> POST /admin/injections on the kind's service
                                     (d4_misleading_alert -> the in-process DecoyRegistry)
     revert_injection             -> DELETE /admin/injections/{id} on all three services,
-                                    retrying connection errors for up to 30 s
+                                    retrying connection errors within one shared 10 s deadline
     reset_environment            -> POST /admin/reset on all three services
     <fix name>                   -> POST /admin/actions/{name}  (Idempotency-Key header)
     <fix name>/undo              -> POST /admin/actions/{name}/undo
@@ -33,7 +33,9 @@ FIX_SERVICES = {
     "restart_redis": "storefront",
 }
 ROLLBACK = "rollback_deployment"  # routed by its `service` setting, default storefront
-REVERT_WINDOW_S = 30.0
+# One deadline for a whole revert. With Traffic.stop's 15 s drain, this keeps the Runner's
+# cleanup inside its 30 s budget, and it still covers one inventory restart (F3).
+REVERT_WINDOW_S = 10.0
 RETRY_BACKOFF_S = 1.0
 
 
@@ -47,10 +49,13 @@ class HttpTargetClient:
         timeout_s: float = 10.0,
         revert_window_s: float = REVERT_WINDOW_S,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.registry = registry
         self.revert_window_s = revert_window_s
         self._sleep = sleep
+        self._clock = clock
+        self._timeout_s = timeout_s
         self._urls = {
             "storefront": config.storefront_url,
             "orders": config.orders_url,
@@ -123,22 +128,31 @@ class HttpTargetClient:
     def revert_everywhere(self, injection_id: str) -> None:
         """DELETE on every service; each treats an unknown id as success (and tombstones it).
 
-        Connection errors are retried for up to ``revert_window_s``, so a service that is
-        restarting (F3) still gets the revert.
+        Connection errors are retried, so a service that is restarting (F3) still gets the
+        revert. All three services share one deadline, ``revert_window_s`` from the start of
+        the call, and no request may run past it: the Runner budgets 30 s for its whole
+        cleanup, which also includes stopping traffic.
         """
+        deadline = self._clock() + self.revert_window_s
         for service in SERVICES:
-            deadline = time.monotonic() + self.revert_window_s
             while True:
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    raise TargetError(
+                        f"could not revert {injection_id} on {service} within "
+                        f"{self.revert_window_s:.0f}s"
+                    )
                 try:
-                    self._request(service, "DELETE", f"/admin/injections/{injection_id}", None)
+                    self._request(
+                        service,
+                        "DELETE",
+                        f"/admin/injections/{injection_id}",
+                        None,
+                        timeout_s=min(self._timeout_s, remaining),
+                    )
                     break
                 except _Unreachable:
-                    if time.monotonic() >= deadline:
-                        raise TargetError(
-                            f"{service} unreachable for {self.revert_window_s:.0f}s while "
-                            f"reverting {injection_id}"
-                        ) from None
-                    self._sleep(RETRY_BACKOFF_S)
+                    self._sleep(min(RETRY_BACKOFF_S, max(0.0, deadline - self._clock())))
 
     # ---------------------------------------------------------------- HTTP
 
@@ -149,12 +163,15 @@ class HttpTargetClient:
         path: str,
         body: dict[str, Any] | None,
         headers: dict[str, str] | None = None,
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         url = self._urls.get(service)
         if url is None:
             raise TargetError(f"unknown target service {service!r}")
         try:
-            response = self._http.request(method, url + path, json=body, headers=headers)
+            response = self._http.request(
+                method, url + path, json=body, headers=headers, timeout=timeout_s or self._timeout_s
+            )
         except httpx.TransportError as exc:
             raise _Unreachable(f"{service} {method} {path}: {type(exc).__name__}: {exc}") from exc
         if not response.is_success:

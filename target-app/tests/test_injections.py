@@ -163,3 +163,45 @@ async def test_knob_state_survives_a_restart(tmp_path: Path) -> None:
     )
     assert reloaded.active("f1_db_failure") == {"pool_size": 1}
     assert reloaded.tombstones == ["op-gone"]
+
+
+async def test_undo_with_the_key_that_applied_the_fix_still_undoes_it(
+    orders: httpx.AsyncClient,
+) -> None:
+    await action(orders, "enable_orders_timeout_fallback", key="action-20")
+    headers = {**ADMIN_HEADERS, "Idempotency-Key": "action-20"}  # same key as the apply
+    undo = await orders.post(
+        "/admin/actions/enable_orders_timeout_fallback/undo", json={}, headers=headers
+    )
+    assert undo.json()["status"] == "undone"
+    assert (await state(orders))["fixes"] == []
+    # A repeated undo with that key is acknowledged without doing anything again.
+    await action(orders, "enable_orders_timeout_fallback", key="action-21")
+    again = await orders.post(
+        "/admin/actions/enable_orders_timeout_fallback/undo", json={}, headers=headers
+    )
+    assert again.json()["status"] == "undone"
+    assert [f["name"] for f in (await state(orders))["fixes"]] == ["enable_orders_timeout_fallback"]
+
+
+async def test_run_end_drops_a_rollback_without_redeploying_the_bad_version(
+    storefront: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    await inject(storefront, "op-f2", "f2_bad_deploy", {"config_version": "broken"})
+    await action(storefront, "rollback_deployment", key="action-22")
+    assert (await state(storefront))["config_version"] == BASELINE_VERSION
+
+    await storefront.put("/admin/run-context", json={"run_id": 5}, headers=ADMIN_HEADERS)
+    caplog.clear()  # only what run end logs
+    with caplog.at_level(logging.INFO):
+        await storefront.delete("/admin/run-context", headers=ADMIN_HEADERS)
+    after = await state(storefront)
+    assert (after["fixes"], after["config_version"]) == ([], BASELINE_VERSION)
+    assert "deploy: storefront version broken" not in caplog.text
+    assert (
+        await storefront.post("/checkout", json={"items": [{"sku": "SKU-1001", "qty": 1}]})
+    ).status_code == 201
+
+    # The injection's revert then finds nothing left to undo, and the version stays at baseline.
+    await storefront.delete("/admin/injections/op-f2", headers=ADMIN_HEADERS)
+    assert (await state(storefront))["config_version"] == BASELINE_VERSION
