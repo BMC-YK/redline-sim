@@ -1,5 +1,22 @@
 # control-plane
 
+## Responder tools
+
+Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service. Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500. `read_config(service)` returns the latest saved snapshot, or `None` when none has been recorded. It does not infer current settings from the scenario's private answer key.
+
+Deploys and full config snapshots are ordinary log entries with optional structured context. Target telemetry senders can post these through `/ingest`:
+
+```json
+{"run_id":1,"service":"orders","data":{"kind":"log","level":"info","message":"Deployment completed","context":{"kind":"deploy","version":"v2"}}}
+{"run_id":1,"service":"orders","data":{"kind":"log","level":"info","message":"Config snapshot","context":{"kind":"config","values":{"pool_size":1}}}}
+```
+
+Config snapshots allow only `pool_size` (positive integer), `timeout_ms` (nonnegative integer), `fallback_enabled` and `fallback` (booleans). Fields may be omitted; unknown fields and nested arbitrary configuration are rejected, so credentials and connection strings cannot be included as config fields. Ingest rejects NUL characters recursively in all payload keys and string values before database writes.
+
+`propose_action(command, reasoning=..., cited_event_ids=...)` accepts only the concrete remediation classes listed in `app.commands.remediations.REMEDIATION_COMMANDS`, submits them to the Approval Gate as agent actions, and commits the resulting action. Fault/decoy injections and unrelated commands are rejected before opening a transaction. Citations must belong to the same run. The gate determines whether to execute or wait for approval; the tool returns the action ID, command, risk, and status. Call these synchronous tools in a worker thread from async responders.
+
+Run `tests/integration/test_responder_tools.py` with `RUNNER_TEST_DATABASE_URL` set to a disposable PostgreSQL database.
+
 ## Single-agent baseline
 
 `SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. The default budget allows ten tool calls. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
