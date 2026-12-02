@@ -1,10 +1,12 @@
 import asyncio
+import json
 from datetime import UTC, datetime
 
 import pytest
 from starlette.types import Message
 
 from app.api import events_sse
+from app.api.ingest import IngestPayload
 from app.bus.alert_detector import AlertDetector
 from app.bus.event_bus import EventBus
 from app.bus.events import Metric, TelemetryEvent
@@ -30,6 +32,24 @@ def test_detector_alerts_on_threshold_crossings() -> None:
     assert detector.observe(sample(0.09, run_id=2), None) is not None
     assert detector.observe(sample(0.05), 0.09) is None
     assert detector.observe(sample(0.09), 0.05) is not None
+
+
+@pytest.mark.parametrize(
+    ("name", "value"), [("request_count", 15), ("error_count", 3), ("memory_mb", 87.5)]
+)
+def test_count_and_memory_metrics_are_accepted_and_never_alert(name: str, value: float) -> None:
+    data = {"kind": "metric", "name": name, "value": value}
+    payload = IngestPayload.model_validate_json(
+        json.dumps({"run_id": 1, "service": "orders", "data": data})
+    )
+    event = TelemetryEvent(
+        **payload.model_dump(exclude={"data"}),
+        data=payload.data,
+        id=7,
+        recorded_at=datetime.now(UTC),
+    )
+    detector = AlertDetector({"checkout_error_rate": 0.05, "checkout_p95_latency_ms": 1000})
+    assert detector.observe(event, None) is None
 
 
 def test_bus_disconnects_slow_subscriber_and_isolates_runs() -> None:
