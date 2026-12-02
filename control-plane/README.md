@@ -15,6 +15,23 @@ Deploys and full config snapshots are ordinary log entries with optional structu
 
 Run `tests/integration/test_responder_tools.py` with `RUNNER_TEST_DATABASE_URL` set to a disposable PostgreSQL database.
 
+
+## Single-agent baseline
+
+`SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. The default budget allows ten tool calls. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
+
+The Runner must supply a run-scoped tool adapter. The multi-agent responder should use the same tool contract and limits so the benchmark can compare both strategies under the same conditions.
+
+## Shared LLM client
+
+Agents can depend on `app.llm.client.LLMClient`. Both methods are asynchronous and require a model and output-token limit. `generate_text` returns text, and `generate_structured` validates the completed response as the supplied Pydantic type. For structured output, use object models with `extra="forbid"` and required fields throughout, including nested objects. A required field can be nullable. Defaults and open-ended dictionaries are outside this supported subset. The provider validates any additional schema restrictions.
+
+Create `OpenAILLMClient` at runtime with `OPENAI_API_KEY` or an explicit key. Reuse it across calls and call `aclose()` at shutdown. An injected SDK client remains owned by its caller. The wrapper sends `store=False` to disable Responses storage for the request.
+
+Calls default to three attempts, a 15-second per-attempt timeout and a 30-second total deadline. Transient failures can retry within that budget. Refusals, incomplete or invalid output, and quota failures return a typed error. An ambiguous failure may still be billed. Costs are estimates for the final reported response at configured standard-tier rates, keyed by the returned model ID. Missing usage, cache detail, or rates leave the estimate unset. The wrapper logs metadata without recording prompts, replies, credentials, or raw provider errors.
+
+Tests can pass a `FakeLLMClient` as the same interface. Script plain text, JSON text for structured results, or an `LLMError` in call order. The fake records calls and fails if the script runs out.
+
 ## Referee
 
 Configure `JournalReferee` with the same Approval Gate as the Runner and a target health probe. A run snapshots its private answer key and journals its fault and decoy commands before dispatch. The target adapter must accept a stable `operation_id` when applying an injection and support repeatable `revert_injection` calls with an `operation_id` and `injection_id`. Reverting an injection that was never applied must be safe. The target admin transport and probe are integration dependencies.
@@ -42,15 +59,6 @@ uv run python -c 'import asyncio, sys; from app.main import app; from app.bus.ev
 ```
 
 Resume the worker after the command succeeds. If recovery fails or is interrupted, the reservation stays held. Check the cleanup logs and reread the owner before retrying, since taking over recovery changes it.
-## Shared LLM client
-
-Agents can depend on `app.llm.client.LLMClient`. Both methods are asynchronous and require a model and output-token limit. `generate_text` returns text, and `generate_structured` validates the completed response as the supplied Pydantic type. For structured output, use object models with `extra="forbid"` and required fields throughout, including nested objects. A required field can be nullable. Defaults and open-ended dictionaries are outside this supported subset. The provider validates any additional schema restrictions.
-
-Create `OpenAILLMClient` at runtime with `OPENAI_API_KEY` or an explicit key. Reuse it across calls and call `aclose()` at shutdown. An injected SDK client remains owned by its caller. The wrapper sends `store=False` to disable Responses storage for the request.
-
-Calls default to three attempts, a 15-second per-attempt timeout and a 30-second total deadline. Transient failures can retry within that budget. Refusals, incomplete or invalid output, and quota failures return a typed error. An ambiguous failure may still be billed. Costs are estimates for the final reported response at configured standard-tier rates, keyed by the returned model ID. Missing usage, cache detail, or rates leave the estimate unset. The wrapper logs metadata without recording prompts, replies, credentials, or raw provider errors.
-
-Tests can pass a `FakeLLMClient` as the same interface. Script plain text, JSON text for structured results, or an `LLMError` in call order. The fake records calls and fails if the script runs out.
 
 ## Agent loop (RL-41)
 

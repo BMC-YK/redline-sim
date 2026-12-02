@@ -4,7 +4,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, JsonValue, StringConstraints
 
 Service = Literal["storefront", "orders", "inventory"]
-MetricName = Literal["checkout_error_rate", "checkout_p95_latency_ms"]
+MetricName = Literal[
+    "checkout_error_rate", "checkout_p95_latency_ms", "request_count", "error_count", "memory_mb"
+]
 LogLevel = Literal["debug", "info", "warning", "error"]
 LogMessage = Annotated[str, StringConstraints(min_length=1, max_length=1000, pattern=r"^[^\x00]+$")]
 
@@ -57,6 +59,8 @@ class AlertEvent(EventModel):
     value: float
     threshold: float
     recorded_at: datetime
+    # The alert's title. D4 (misleading alert) replaces it with a plausible wrong source.
+    message: str | None = None
 
 
 type Event = TelemetryEvent | AlertEvent
