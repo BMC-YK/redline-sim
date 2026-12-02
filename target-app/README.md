@@ -33,8 +33,9 @@ A checkout goes `POST /checkout` (storefront) → `POST /orders` (orders) → `P
 | Service | Endpoint | Notes |
 |---|---|---|
 | storefront | `GET /products` | Cached in Redis (`PRODUCTS_CACHE_TTL_S`, default 10 s). Header `X-Cache: hit` or `miss`. If Redis is down, falls back to inventory. |
-| storefront | `POST /checkout` `{"items": [{"sku", "qty"}], "customer_id"?}` | Relays the orders response and status code. `504` on orders timeout, `502` if orders is unreachable. |
-| orders | `POST /orders` (same body) | Saves the order as `pending`, reserves stock, then marks it `confirmed` (201). Inventory 409/404 → `rejected` (same code). Inventory timeout → `failed` (504). Inventory error → `failed` (502). Database error → 503. |
+| storefront | `GET /catalog` | The same catalog, always from inventory (no cache). Outside the checkout path; D3 slows it. |
+| storefront | `POST /checkout` `{"items": [{"sku", "qty"}], "customer_id"?}` | Checks every sku against the (cached) catalog first: unknown → **404** `{"detail": {"error": "unknown_sku", "sku"}}`. If the catalog can't be loaded, orders and inventory still check. Then relays the orders response and status code. `504` on orders timeout, `502` if orders is unreachable. |
+| orders | `POST /orders` (same body) | Saves the order as `pending`, reserves stock, then marks it `confirmed` (201). Inventory 409/404 → `rejected` (same code). Inventory timeout → `failed` (504), or `pending_reservation` (**202**) while `enable_orders_timeout_fallback` is on. Inventory error → `failed` (502). Database error → 503. |
 | orders | `GET /orders/{id}` | 404 if unknown. |
 | inventory | `GET /products` | `[{"sku", "name", "price_cents", "stock"}]` |
 | inventory | `GET /stock/{sku}` | `{"sku", "stock"}`, 404 if unknown. |
@@ -56,6 +57,7 @@ Every setting comes from an env var. An empty value means "use the default".
 | `SERVICE_TOKEN` | all | `""` (compose: `dev-service-token`) |
 | `TELEMETRY_URL` | all | unset → events go to stdout |
 | `RUN_CONTEXT_PATH` | all | unset → in memory only (compose: `/var/lib/redline/<service>-run-context.json` on the `knob-state` volume) |
+| `KNOB_STATE_PATH` | all | unset → in memory only (compose: `/var/lib/redline/<service>-knobs.json` on the `knob-state` volume) |
 | `DATABASE_URL` | orders, inventory | `postgresql+asyncpg://redline:redline@target-db:5432/redline_target` |
 | `REDIS_URL` | storefront | `redis://redis:6379/0` |
 | `ORDERS_URL` / `ORDERS_TIMEOUT_S` | storefront | `http://orders:8000` / `10` |
@@ -75,14 +77,14 @@ Every 5 s each service sends the window since its last send to `TELEMETRY_URL`, 
 
 ```json
 {"run_id": 42, "service": "orders", "data": {"kind": "metric", "name": "request_count", "value": 15}}
-{"run_id": 42, "service": "orders", "data": {"kind": "log", "level": "info", "message": "order d069... confirmed: total 3298 cents"}}
+{"run_id": 42, "service": "orders", "data": {"kind": "log", "level": "warning", "message": "slow response on POST /orders: 2512 ms"}}
 ```
 
 - **Only during a run.** `run_id` is the integer last set with `PUT /admin/run-context`. While no run is set, nothing is sent.
 - `service`: `storefront`, `orders`, or `inventory`.
-- **Metrics:** five per window, sent first, covering only the window since the previous send. A window with no requests sends no metrics.
-  - `checkout_error_rate`: `error_count / request_count`, a fraction from 0 to 1.
-  - `checkout_p95_latency_ms`: the nearest-rank p95 of request latency in the window.
+- **Metrics:** sent first, covering only the window since the previous send.
+  - `checkout_error_rate` and `checkout_p95_latency_ms` cover only the service's own checkout step: storefront `POST /checkout`, orders `POST /orders`, inventory `POST /reserve`. They're sent when that step had requests in the window. The error rate is a fraction from 0 to 1; the latency is the nearest-rank p95.
+  - `request_count`, `error_count` and `memory_mb` are sent when the window had any requests.
   - `request_count`: requests that are not `/health` or `/admin/*`.
   - `error_count`: responses with status ≥ 500, plus unhandled exceptions. A 4xx such as a 409 out-of-stock is a business outcome, not an error.
   - `memory_mb`: the process's resident memory (VmRSS) at send time.
@@ -119,7 +121,52 @@ Every request needs `X-Admin-Token: <ADMIN_TOKEN>`. A missing or wrong token get
 
 The run context is stored per service, in the file named by `RUN_CONTEXT_PATH` on the `knob-state` volume, so it survives a crash or restart. Set it on all three services at the start of a run, and clear it at the end.
 
-Before the run id changes (`PUT` with a different id, or `DELETE`), the service first sends its pending telemetry window under the old id, so the end of one run is never reported under the next run or dropped. The call can therefore take up to a few seconds.
+Before the run id changes (`PUT` with a different id, or `DELETE`), the service first sends its pending telemetry window under the old id, so the end of one run is never reported under the next run or dropped. The call can therefore take up to a few seconds. `DELETE` also clears every fix on that service: fixes are run-scoped. A `rollback_deployment` cleared this way is dropped without rolling forward, so the service never goes back onto the bad version; the injection's revert finishes the cleanup.
+
+### Faults, fixes and decoys (all services)
+
+Each service serves the same paths and handles only the kinds and fixes it owns. State lives in the file named by `KNOB_STATE_PATH` on the `knob-state` volume, so it survives a restart (F3).
+
+| Service | Kinds | Fixes |
+|---|---|---|
+| storefront | `f2_bad_deploy`, `f5_cache_outage`, `d3_slow_side_endpoint` | `restart_redis`, `rollback_deployment` |
+| orders | `f1_db_failure` | `revert_orders_db_config`, `enable_orders_timeout_fallback`, `rollback_deployment` |
+| inventory | `f3_crash_loop`, `f4_slow_dependency` | `disable_leak_and_restart`, `rollback_deployment` |
+| every service | `d1_noisy_warnings`, `d2_innocent_deploy` (sent to the service they name) | |
+
+`d4_misleading_alert` never reaches the target; the control plane handles it.
+
+**`POST /admin/injections`** `{"operation_id": str, "kind": str, "settings": {...}}`. Settings match `control-plane/app/scenarios/spec.py`, without `kind`.
+- **201** `{"injection_id": <operation_id>, "kind", "applied_at"}`: applied.
+- **200**, same body: this `operation_id` was already applied.
+- **200** `{"injection_id", "status": "reverted"}`: a revert for this id arrived first, so nothing is applied.
+- **404** `{"error": "unknown_kind"}`: not served here. **422**: invalid settings.
+
+**`DELETE /admin/injections/{injection_id}`**, always **200**: `{"status": "reverted"}` if it was active, or `{"status": "unknown"}` if it never arrived here. An unknown id leaves a tombstone, so a late apply is ignored.
+
+**`POST /admin/actions/{name}`**, with the Gate's key in `Idempotency-Key: action-<id>`:
+- **200** `{"action", "status": "applied"}`, or `"already_applied"` for a repeated key.
+- **202** `{"action", "status": "restarting"}`: `disable_leak_and_restart`. The service exits after responding, and Docker restarts it.
+- **404** `{"error": "unknown_action"}`: not served here. **409** `{"error": "nothing_to_roll_back"}`.
+
+**`POST /admin/actions/{name}/undo`**: **200** `{"action", "status": "undone"}`; **409** `{"error": "not_reversible"}` for `disable_leak_and_restart` and `restart_redis`. An `Idempotency-Key` is optional, and undo keys are tracked apart from apply keys, so an undo sent with the key that applied the fix still undoes it. Undoing `rollback_deployment` rolls forward again.
+
+**`GET /admin/state`**: `{"service", "run_id", "injections": [{"injection_id", "kind", "settings", "applied_at"}], "fixes": [{"name", "applied_at"}], "config_version", "deployments": [{"version", "deployed_at"}]}`. The baseline `config_version` is `v1.0.0`; `deployments` holds the most recent 20.
+
+**`POST /admin/reset`**, always **200**: clears injections, tombstones, fixes and deployments, and returns everything to baseline. For the control plane's environment reset.
+
+| Knob | Effect | Fix |
+|---|---|---|
+| F1 `f1_db_failure` | Orders' pool shrinks to `pool_size` (1), no overflow, 2 s pool timeout, and its one connection is held. Requests fail with `QueuePool limit reached` (503). | `revert_orders_db_config` rebuilds the default pool (undo re-applies F1). |
+| F2 `f2_bad_deploy` | Deploys storefront version `broken`, which points the orders URL at a closed port: checkout returns 502 with `error calling orders /orders`. | `rollback_deployment` returns to the previous version (undo rolls forward). |
+| F3 `f3_crash_loop` | Inventory leaks `leak_kib_per_request` KiB per request, logs `memory usage high` above 80 % of 256 MB, and is killed at the limit, again after every restart. | `disable_leak_and_restart` (persisted), then the service restarts. |
+| F4 `f4_slow_dependency` | Inventory delays `/reserve` and `/stock` by `delay_ms`. | `enable_orders_timeout_fallback`: orders waits 1 s for inventory, then accepts the order as `pending_reservation` (202). |
+| F5 `f5_cache_outage` | Storefront's Redis client points at an address that never answers (0.5 s timeout). Checkout and `/products` fall back to inventory: slower, with `redis unavailable` warnings. | `restart_redis` reconnects to the real Redis. |
+| D1 `d1_noisy_warnings` | Logs `message` as a WARNING every 5 s. No other effect. | |
+| D2 `d2_innocent_deploy` | Deploys `version` on its service (a deploy record and log line). No other effect. | (`rollback_deployment` on that service is a wasted fix.) |
+| D3 `d3_slow_side_endpoint` | Delays storefront `/catalog` by `delay_ms`. Not on the checkout path, so `checkout_*` metrics are unaffected. | |
+
+A fix never removes its fault's injection: reverting the injection is the control plane's cleanup.
 
 ### Load control (load generator, port 8090)
 
@@ -133,7 +180,7 @@ The store sits idle outside runs (`LOADGEN_PAUSED=true` in compose). The control
 
 `/pause` and `/resume` return the status below. A missing or wrong token gets 401, as on `/admin/*`.
 
-`GET :8090/status` is open: `{"paused": bool, "rate": float, "in_flight": int, "totals": {"checkout": {"ok": n, "http_503": n, ...}, "products": {...}}}`. Outcome keys are `ok`, `out_of_stock`, `http_<code>`, `timeout`, and `connection_error`.
+`GET :8090/status` is open: `{"paused": bool, "rate": float, "in_flight": int, "totals": {"checkout": {"ok": n, "http_503": n, ...}, "products": {...}, "catalog": {...}}}`. Besides checkouts, the load generator calls `GET /products` every third tick and `GET /catalog` every fifth. Outcome keys are `ok`, `out_of_stock`, `http_<code>`, `timeout`, and `connection_error`.
 
 ## Known limitations
 
@@ -148,7 +195,14 @@ Logs are JSON lines on stderr: `{"ts", "level", "service", "logger", "message", 
 - `... database timeout`
 - `timeout calling inventory /reserve after 5.0s for order <id>`
 - `checkout failed: orders returned HTTP 503: database unavailable`
+- `error calling orders /orders: ConnectError: ...`
 - `redis unavailable reading product cache, falling back to inventory: ...`
+- `deploy: <service> version <version>` (INFO): F2, D2 and rollbacks
+- `memory usage high: <n> MB of 256 MB` (WARNING): F3, at most once per telemetry window
+- `slow response on <METHOD> <path>: <ms> ms` (WARNING): any request over 1,000 ms
+- D1's `message`, verbatim (WARNING)
+
+Responders match on these phrases, so keep them stable. Per-request success lines (`checkout ok …`, `order … confirmed …`, `reserved …`) are DEBUG, so they don't crowd the 20-line telemetry window.
 
 ## Tests
 

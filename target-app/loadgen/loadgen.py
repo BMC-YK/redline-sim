@@ -1,7 +1,8 @@
 """Load generator (T-3): steady fake shopper traffic against the storefront.
 
 Run with ``python -m loadgen.loadgen``. Every ``1/LOADGEN_RATE`` s it starts one
-checkout (plus a ``GET /products`` every third tick) without waiting for earlier
+checkout (plus a ``GET /products`` every third tick and a ``GET /catalog`` every fifth)
+without waiting for earlier
 requests, so a slow store does not lower the request rate. Outcomes are counted
 and reported every 5 s; errors and timeouts are logged, never fatal.
 
@@ -37,6 +38,7 @@ CONTROL_PORT = 8090
 REPORT_INTERVAL_S = 5.0
 MAX_IN_FLIGHT = 50
 BROWSE_EVERY = 3  # one GET /products per three checkouts
+CATALOG_EVERY = 5  # one GET /catalog per five checkouts (off the checkout path; D3 slows it)
 # Inventory's in-stock catalog; never SKU-1099 (seeded sold out).
 SKUS = [f"SKU-{n}" for n in range(1001, 1011)]
 
@@ -90,7 +92,7 @@ class LoadGenerator:
     def status(self) -> dict[str, Any]:
         totals = {
             kind: {k.split(":")[1]: v for k, v in self.totals.items() if k.startswith(f"{kind}:")}
-            for kind in ("checkout", "products")
+            for kind in ("checkout", "products", "catalog")
         }
         return {
             "paused": self.paused,
@@ -147,6 +149,8 @@ class LoadGenerator:
                     self._spawn(self._request("checkout", "POST", "/checkout", {"items": basket}))
                     if tick % BROWSE_EVERY == 0:
                         self._spawn(self._request("products", "GET", "/products"))
+                    if tick % CATALOG_EVERY == 0:
+                        self._spawn(self._request("catalog", "GET", "/catalog"))
                 tick += 1
                 if time.monotonic() >= next_report:
                     self.report()

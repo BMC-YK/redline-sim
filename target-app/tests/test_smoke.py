@@ -5,7 +5,7 @@ Skipped unless ``REDLINE_SMOKE=1``. URLs default to the compose file's published
     docker compose -f target-app/docker-compose.vm.yml up --build -d
     REDLINE_SMOKE=1 python -m pytest -m smoke target-app/tests
 
-Phase 1 covers the healthy store; fault/fix scenarios are added with the knobs (phase 2).
+This file covers the healthy store; test_smoke_faults.py covers the faults.
 """
 
 from __future__ import annotations

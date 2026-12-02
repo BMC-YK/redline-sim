@@ -59,6 +59,7 @@ services:
     environment:
       <<: *target-env
       RUN_CONTEXT_PATH: /var/lib/redline/inventory-run-context.json
+      KNOB_STATE_PATH: /var/lib/redline/inventory-knobs.json
     volumes:
       - knob-state:/var/lib/redline
     ports:
@@ -80,6 +81,7 @@ services:
     environment:
       <<: *target-env
       RUN_CONTEXT_PATH: /var/lib/redline/orders-run-context.json
+      KNOB_STATE_PATH: /var/lib/redline/orders-knobs.json
       INVENTORY_TIMEOUT_S: ${ORDERS_INVENTORY_TIMEOUT_S:-5}
     volumes:
       - knob-state:/var/lib/redline
@@ -100,6 +102,7 @@ services:
     environment:
       <<: *target-env
       RUN_CONTEXT_PATH: /var/lib/redline/storefront-run-context.json
+      KNOB_STATE_PATH: /var/lib/redline/storefront-knobs.json
       PRODUCTS_CACHE_TTL_S: ${PRODUCTS_CACHE_TTL_S:-10}
     volumes:
       - knob-state:/var/lib/redline

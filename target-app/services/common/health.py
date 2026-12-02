@@ -31,19 +31,19 @@ def postgres_check(engine: Callable[[], AsyncEngine]) -> Check:
     return check
 
 
-def redis_check(client: Redis) -> Check:
+def redis_check(client: Callable[[], Redis]) -> Check:
     async def check() -> None:
         async with asyncio.timeout(CHECK_TIMEOUT_S):
-            await client.ping()
+            await client().ping()
 
     return check
 
 
-def downstream_check(client: httpx.AsyncClient) -> Check:
+def downstream_check(client: Callable[[], httpx.AsyncClient]) -> Check:
     """Up if its /health answers 200; its own dependencies are reported by that service."""
 
     async def check() -> None:
-        (await client.get("/health", timeout=DOWNSTREAM_TIMEOUT_S)).raise_for_status()
+        (await client().get("/health", timeout=DOWNSTREAM_TIMEOUT_S)).raise_for_status()
 
     return check
 

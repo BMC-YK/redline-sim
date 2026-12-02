@@ -3,18 +3,26 @@
 Endpoints:
     GET  /products   catalog, cached in Redis for ``PRODUCTS_CACHE_TTL_S``; on a miss (or if Redis
                      is down) it is fetched from inventory. ``X-Cache: hit|miss`` says which.
-    POST /checkout   forwards to orders ``POST /orders`` and relays the result
+    GET  /catalog    the same catalog, uncached and outside the checkout path (D3 slows it)
+    POST /checkout   checks the items against the cached catalog, then forwards to orders
+                     ``POST /orders`` and relays the result
     GET  /health     Redis + orders + inventory health
+
+Knobs: F2 deploys config version ``broken``, which points the orders URL at a closed port
+(fix: ``rollback_deployment``); F5 points the Redis client at an address that never
+answers (fix: ``restart_redis``); D3 delays ``/catalog``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from fastapi import FastAPI, Response
@@ -24,6 +32,7 @@ from redis.asyncio import Redis
 
 from services.common.config import env_float, env_str
 from services.common.health import build_health, downstream_check, redis_check
+from services.common.knobs import BROKEN_VERSION, FixSpec
 from services.common.runtime import CommonConfig, ServiceRuntime
 
 SERVICE = "storefront"
@@ -31,6 +40,14 @@ logger = logging.getLogger(SERVICE)
 
 PRODUCTS_CACHE_KEY = "storefront:products"
 REDIS_TIMEOUT_S = 0.5
+UNREACHABLE_REDIS_URL = "redis://192.0.2.1:6379/0"  # TEST-NET-1: never answers (F5)
+CLOSED_PORT = 9  # where the broken config sends orders traffic (F2)
+RESTART_REDIS = "restart_redis"
+
+
+def with_closed_port(url: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(netloc=f"{parts.hostname}:{CLOSED_PORT}"))
 
 
 @dataclass(frozen=True)
@@ -70,32 +87,59 @@ def create_app(
     config: StorefrontConfig | None = None,
     *,
     redis_client: Redis | None = None,
+    unreachable_redis: Redis | None = None,
     orders_transport: httpx.AsyncBaseTransport | None = None,
+    broken_orders_transport: httpx.AsyncBaseTransport | None = None,
     inventory_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     cfg = config or StorefrontConfig.from_env()
-    runtime = ServiceRuntime(SERVICE, cfg.common)
+    runtime = ServiceRuntime(
+        SERVICE,
+        cfg.common,
+        checkout_route=("POST", "/checkout"),
+        kinds=("f2_bad_deploy", "f5_cache_outage", "d3_slow_side_endpoint"),
+        fixes={RESTART_REDIS: FixSpec(reversible=False)},
+    )
+    knobs = runtime.knobs
     redis = redis_client or Redis.from_url(
         cfg.redis_url, socket_timeout=REDIS_TIMEOUT_S, socket_connect_timeout=REDIS_TIMEOUT_S
     )
+    dead_redis = unreachable_redis or Redis.from_url(
+        UNREACHABLE_REDIS_URL,
+        socket_timeout=REDIS_TIMEOUT_S,
+        socket_connect_timeout=REDIS_TIMEOUT_S,
+    )
     orders = httpx.AsyncClient(
         base_url=cfg.orders_url, timeout=cfg.orders_timeout_s, transport=orders_transport
+    )
+    broken_orders = httpx.AsyncClient(
+        base_url=with_closed_port(cfg.orders_url),
+        timeout=cfg.orders_timeout_s,
+        transport=broken_orders_transport,
     )
     inventory = httpx.AsyncClient(
         base_url=cfg.inventory_url, timeout=cfg.inventory_timeout_s, transport=inventory_transport
     )
 
+    def current_redis() -> Redis:
+        outage = knobs.active("f5_cache_outage") is not None and not knobs.fixed(RESTART_REDIS)
+        return dead_redis if outage else redis
+
+    def current_orders() -> httpx.AsyncClient:
+        return broken_orders if knobs.config_version == BROKEN_VERSION else orders
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        await runtime.telemetry.start()
+        await runtime.start()
         logger.info(
             f"storefront ready; orders at {cfg.orders_url}, inventory at {cfg.inventory_url}"
         )
         yield
-        await runtime.telemetry.stop()
-        await orders.aclose()
-        await inventory.aclose()
+        await runtime.stop()
+        for client in (orders, broken_orders, inventory):
+            await client.aclose()
         await redis.aclose()
+        await dead_redis.aclose()
 
     app = FastAPI(title="storefront", lifespan=lifespan)
     app.state.runtime = runtime
@@ -103,7 +147,7 @@ def create_app(
 
     async def cached_products() -> Any:
         try:
-            raw = await redis.get(PRODUCTS_CACHE_KEY)
+            raw = await current_redis().get(PRODUCTS_CACHE_KEY)
         except Exception as exc:
             logger.warning(
                 f"redis unavailable reading product cache, falling back to inventory: {exc}"
@@ -111,44 +155,67 @@ def create_app(
             return None
         return json.loads(raw) if raw is not None else None
 
-    @app.get("/products")
-    async def list_products(response: Response) -> Any:
-        cached = await cached_products()
-        if cached is not None:
-            response.headers["X-Cache"] = "hit"
-            return cached
+    async def inventory_products() -> Any:
+        """The catalog from inventory, or an error response."""
         try:
             upstream = await inventory.get("/products")
         except httpx.TimeoutException:
             logger.error(f"timeout calling inventory /products after {cfg.inventory_timeout_s}s")
-            return JSONResponse(
-                {"detail": "timeout calling inventory"},
-                status_code=504,
-                headers={"X-Cache": "miss"},
-            )
+            return JSONResponse({"detail": "timeout calling inventory"}, status_code=504)
         except httpx.HTTPError as exc:
             logger.error(f"error calling inventory /products: {type(exc).__name__}: {exc}")
-            return JSONResponse(
-                {"detail": "inventory unreachable"}, status_code=502, headers={"X-Cache": "miss"}
-            )
+            return JSONResponse({"detail": "inventory unreachable"}, status_code=502)
         if upstream.status_code != 200:
             logger.error(f"inventory /products returned HTTP {upstream.status_code}")
             detail = {"detail": f"inventory returned HTTP {upstream.status_code}"}
-            return JSONResponse(detail, status_code=502, headers={"X-Cache": "miss"})
-        products = upstream.json()
-        try:
-            await redis.set(
-                PRODUCTS_CACHE_KEY, json.dumps(products), px=int(cfg.products_cache_ttl_s * 1000)
-            )
-        except Exception as exc:
-            logger.warning(f"redis unavailable writing product cache: {exc}")
-        response.headers["X-Cache"] = "miss"
+            return JSONResponse(detail, status_code=502)
+        return upstream.json()
+
+    async def load_products() -> tuple[Any, str]:
+        """(the catalog or an error response, "hit" or "miss")."""
+        cached = await cached_products()
+        if cached is not None:
+            return cached, "hit"
+        products = await inventory_products()
+        if not isinstance(products, JSONResponse):
+            try:
+                await current_redis().set(
+                    PRODUCTS_CACHE_KEY,
+                    json.dumps(products),
+                    px=int(cfg.products_cache_ttl_s * 1000),
+                )
+            except Exception as exc:
+                logger.warning(f"redis unavailable writing product cache: {exc}")
+        return products, "miss"
+
+    @app.get("/products")
+    async def list_products(response: Response) -> Any:
+        products, cache = await load_products()
+        if isinstance(products, JSONResponse):
+            products.headers["X-Cache"] = cache
+            return products
+        response.headers["X-Cache"] = cache
         return products
+
+    @app.get("/catalog")
+    async def catalog() -> Any:
+        slow = knobs.active("d3_slow_side_endpoint")
+        if slow is not None:
+            await asyncio.sleep(slow["delay_ms"] / 1000)
+        return await inventory_products()
 
     @app.post("/checkout")
     async def checkout(body: CheckoutRequest) -> JSONResponse:
+        products, _ = await load_products()
+        if not isinstance(products, JSONResponse):  # if it failed, orders and inventory check
+            known = {product["sku"] for product in products}
+            for item in body.items:
+                if item.sku not in known:
+                    logger.info(f"checkout rejected: unknown sku {item.sku}")
+                    unknown = {"error": "unknown_sku", "sku": item.sku}
+                    return JSONResponse({"detail": unknown}, status_code=404)
         try:
-            upstream = await orders.post("/orders", json=body.model_dump())
+            upstream = await current_orders().post("/orders", json=body.model_dump())
         except httpx.TimeoutException:
             logger.error(f"timeout calling orders /orders after {cfg.orders_timeout_s}s")
             return JSONResponse({"detail": "timeout calling orders"}, status_code=504)
@@ -166,7 +233,7 @@ def create_app(
         elif upstream.status_code >= 400:
             logger.info(f"checkout rejected: HTTP {upstream.status_code}: {detail}")
         else:
-            logger.info(
+            logger.debug(
                 f"checkout ok: order {payload.get('order_id')} "
                 f"total {payload.get('total_cents')} cents"
             )
@@ -175,9 +242,9 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, object]:
         checks = {
-            "redis": redis_check(redis),
-            "orders": downstream_check(orders),
-            "inventory": downstream_check(inventory),
+            "redis": redis_check(current_redis),
+            "orders": downstream_check(current_orders),
+            "inventory": downstream_check(lambda: inventory),
         }
         return await build_health(SERVICE, checks)
 

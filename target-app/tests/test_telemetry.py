@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -26,7 +27,8 @@ METRIC_NAMES = [
 
 def make_telemetry(tmp_path: Path, url: str | None = None) -> Telemetry:
     config = TelemetryConfig(url=url, service_token="svc-token", interval_s=3600)
-    return Telemetry("orders", config, RunContext(JsonStateFile(tmp_path / "rc.json")))
+    run_context = RunContext(JsonStateFile(tmp_path / "rc.json"))
+    return Telemetry("orders", config, run_context, checkout_route=("GET", "/boom"))
 
 
 def metrics(events: list[dict[str, Any]]) -> dict[str, float]:
@@ -56,7 +58,9 @@ async def test_events_carry_the_run_id_from_a_running_service(
     assert {(e["run_id"], e["service"]) for e in events} == {(7, "orders")}
     assert [e["data"]["name"] for e in events[:5]] == METRIC_NAMES  # metrics come first
     assert metrics(events)["request_count"] == 1
-    assert any("confirmed" in log["message"] for log in logs(events))
+    sent = [log["message"] for log in logs(events)]
+    assert any("run context set to 7" in message for message in sent)
+    assert not any("confirmed" in message for message in sent)  # per-order lines are DEBUG
 
     assert (await orders.delete("/admin/run-context", headers=ADMIN_HEADERS)).json() == {
         "run_id": None
@@ -66,8 +70,10 @@ async def test_events_carry_the_run_id_from_a_running_service(
 
 
 @pytest.mark.asyncio
-async def test_middleware_counts_5xx_as_errors_and_skips_health(tmp_path: Path) -> None:
-    telemetry = make_telemetry(tmp_path)
+async def test_middleware_counts_5xx_as_errors_and_skips_health(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    telemetry = make_telemetry(tmp_path)  # its checkout route is GET /boom
     app = FastAPI()
     app.add_middleware(TelemetryMiddleware, telemetry=telemetry)
 
@@ -83,16 +89,21 @@ async def test_middleware_counts_5xx_as_errors_and_skips_health(tmp_path: Path) 
     async def health() -> None:
         return None
 
+    @app.get("/slow")
+    async def slow() -> None:
+        await asyncio.sleep(1.05)
+
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
-        for path in ("/conflict", "/boom", "/health"):
-            await client.get(path)
+        with caplog.at_level(logging.WARNING):
+            for path in ("/conflict", "/boom", "/health", "/slow"):
+                await client.get(path)
     values = metrics(telemetry.build_events())
-    assert (values["request_count"], values["error_count"], values["checkout_error_rate"]) == (
-        2,
-        1,
-        0.5,
-    )
+    assert (values["request_count"], values["error_count"]) == (3, 1)
+    # checkout_* cover the checkout route only: /boom, its one request, failed
+    assert values["checkout_error_rate"] == 1.0
+    assert "slow response on GET /slow:" in caplog.text
+    assert "unhandled error on GET /boom" in [r.getMessage() for r in caplog.records]
 
 
 def test_window_without_requests_sends_logs_but_no_metrics(tmp_path: Path) -> None:
@@ -123,7 +134,7 @@ async def test_stdout_fallback_when_no_url(
 ) -> None:
     telemetry = make_telemetry(tmp_path)
     telemetry.run_context.set(7)
-    telemetry.record(12.5, error=False)
+    telemetry.record(12.5, error=False, checkout=True)
     await telemetry.send_once()
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [e["data"]["name"] for e in events] == METRIC_NAMES
@@ -134,7 +145,7 @@ async def test_stdout_fallback_when_no_url(
 async def test_posts_one_event_each_with_bearer_token(tmp_path: Path) -> None:
     telemetry = make_telemetry(tmp_path, url=INGEST_URL)
     telemetry.run_context.set(7)
-    telemetry.record(12.5, error=False)
+    telemetry.record(12.5, error=False, checkout=True)
     add_log(telemetry, logging.WARNING, "hello")
     with respx.mock() as mock:
         route = mock.post(INGEST_URL).mock(return_value=httpx.Response(204))
@@ -153,7 +164,7 @@ async def test_posts_one_event_each_with_bearer_token(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_sends_nothing_while_no_run_is_set(tmp_path: Path) -> None:
     telemetry = make_telemetry(tmp_path, url=INGEST_URL)
-    telemetry.record(12.5, error=False)
+    telemetry.record(12.5, error=False, checkout=True)
     with respx.mock(assert_all_called=False) as mock:
         route = mock.post(INGEST_URL).mock(return_value=httpx.Response(204))
         await telemetry.send_once()
@@ -167,7 +178,7 @@ async def test_rejected_metric_is_skipped_without_a_warning(
 ) -> None:
     telemetry = make_telemetry(tmp_path, url=INGEST_URL)
     telemetry.run_context.set(7)
-    telemetry.record(12.5, error=False)
+    telemetry.record(12.5, error=False, checkout=True)
     add_log(telemetry, logging.INFO, "hello")
 
     def ingest(request: httpx.Request) -> httpx.Response:
@@ -189,7 +200,7 @@ async def test_failure_warns_once_drops_the_window_and_stays_out_of_telemetry(
     telemetry = make_telemetry(tmp_path, url=INGEST_URL)
     await telemetry.start()  # attaches the log buffer to the root logger
     telemetry.run_context.set(7)
-    telemetry.record(12.5, error=False)
+    telemetry.record(12.5, error=False, checkout=True)
     with respx.mock() as mock, caplog.at_level(logging.WARNING):
         route = mock.post(INGEST_URL).mock(side_effect=httpx.ConnectError("Connection refused"))
         await telemetry.send_once()  # must not raise

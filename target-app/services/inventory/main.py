@@ -5,12 +5,18 @@ Endpoints:
     GET  /stock/{sku}    stock for one product (404 if unknown)
     POST /reserve        atomically decrement stock for every line, or nothing (409 / 404)
     GET  /health         Postgres health
+
+Knobs: F3 (crash loop) leaks memory on every request until the 256 MB limit kills the
+container; F4 (slow dependency) delays ``/reserve`` and ``/stock``. Fix:
+``disable_leak_and_restart`` (persisted, then the service exits so Docker restarts it).
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
@@ -23,10 +29,16 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from services.common.db import DbConfig, make_engine
 from services.common.errors import install_db_error_handler
 from services.common.health import build_health, postgres_check
-from services.common.runtime import CommonConfig, ServiceRuntime
+from services.common.knobs import FixSpec
+from services.common.runtime import CommonConfig, ServiceRuntime, exit_process
+from services.common.telemetry import memory_mb
 
 SERVICE = "inventory"
 logger = logging.getLogger(SERVICE)
+
+MEMORY_LIMIT_MB = 256  # mem_limit in docker-compose.vm.yml
+MEMORY_WARN_FRACTION = 0.8
+DISABLE_LEAK = "disable_leak_and_restart"
 
 
 class Base(DeclarativeBase):
@@ -107,9 +119,21 @@ class ReserveResponse(BaseModel):
     total_cents: int
 
 
-def create_app(config: InventoryConfig | None = None) -> FastAPI:
+def create_app(
+    config: InventoryConfig | None = None, *, restart: Callable[[], None] = exit_process
+) -> FastAPI:
     cfg = config or InventoryConfig.from_env()
-    runtime = ServiceRuntime(SERVICE, cfg.common)
+    runtime = ServiceRuntime(
+        SERVICE,
+        cfg.common,
+        checkout_route=("POST", "/reserve"),
+        kinds=("f3_crash_loop", "f4_slow_dependency"),
+        fixes={DISABLE_LEAK: FixSpec(reversible=False, restarts=True)},
+        restart=restart,
+    )
+    knobs = runtime.knobs
+    leaked: list[bytes] = []
+    last_memory_warning = [float("-inf")]  # monotonic time; the first warning is never held back
     engine = make_engine(cfg.db)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -129,10 +153,10 @@ def create_app(config: InventoryConfig | None = None) -> FastAPI:
                     f"seeded {len(SEED_PRODUCTS)} products with stock {cfg.seed_stock}, "
                     f"plus sold-out {sku}"
                 )
-        await runtime.telemetry.start()
+        await runtime.start()
         logger.info("inventory ready")
         yield
-        await runtime.telemetry.stop()
+        await runtime.stop()
         await engine.dispose()
 
     app = FastAPI(title="inventory", lifespan=lifespan)
@@ -140,8 +164,30 @@ def create_app(config: InventoryConfig | None = None) -> FastAPI:
     runtime.install(app)
     install_db_error_handler(app, SERVICE)
 
+    async def knob_effects(slow: bool) -> None:
+        """F3 leaks on every shopper request; F4 delays /reserve and /stock."""
+        leak = knobs.active("f3_crash_loop")
+        if leak is not None and not knobs.fixed(DISABLE_LEAK):
+            leaked.append(b"" * (leak["leak_kib_per_request"] * 1024))
+            used = memory_mb()
+            now = time.monotonic()
+            if (
+                used > MEMORY_LIMIT_MB * MEMORY_WARN_FRACTION
+                and now - last_memory_warning[0] >= cfg.common.telemetry.interval_s
+            ):
+                last_memory_warning[0] = now
+                logger.warning(f"memory usage high: {used:.0f} MB of {MEMORY_LIMIT_MB} MB")
+        elif leaked:
+            leaked.clear()
+        delay = knobs.active("f4_slow_dependency")
+        if slow and delay is not None:
+            await asyncio.sleep(delay["delay_ms"] / 1000)
+
+    app.state.leaked = leaked
+
     @app.get("/products")
     async def list_products() -> list[ProductOut]:
+        await knob_effects(slow=False)
         async with sessions() as session:
             rows = (await session.scalars(select(Product).order_by(Product.sku))).all()
         return [
@@ -151,6 +197,7 @@ def create_app(config: InventoryConfig | None = None) -> FastAPI:
 
     @app.get("/stock/{sku}")
     async def get_stock(sku: str) -> StockOut:
+        await knob_effects(slow=True)
         async with sessions() as session:
             stock = await session.scalar(select(Product.stock).where(Product.sku == sku))
         if stock is None:
@@ -159,6 +206,7 @@ def create_app(config: InventoryConfig | None = None) -> FastAPI:
 
     @app.post("/reserve")
     async def reserve(body: ReserveRequest) -> ReserveResponse:
+        await knob_effects(slow=True)
         wanted: dict[str, int] = {}
         for item in body.items:
             wanted[item.sku] = wanted.get(item.sku, 0) + item.qty
@@ -203,7 +251,7 @@ def create_app(config: InventoryConfig | None = None) -> FastAPI:
                     ReservedLine(sku=sku, name=row.name, qty=qty, unit_price_cents=row.price_cents)
                 )
 
-        logger.info(
+        logger.debug(
             f"reserved {sum(wanted.values())} units across {len(lines)} skus "
             f"for order {body.order_id}"
         )
