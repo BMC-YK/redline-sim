@@ -2,7 +2,7 @@ import asyncio
 import math
 import os
 from secrets import compare_digest
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -22,6 +22,23 @@ MAX_BODY_BYTES = 16_384
 
 
 class IngestPayload(TelemetryIn):
+    @model_validator(mode="before")
+    @classmethod
+    def reject_nul(cls, value: Any) -> Any:
+        def check(item: Any) -> None:
+            if isinstance(item, str) and "\x00" in item:
+                raise ValueError("Telemetry must not contain NUL characters")
+            if isinstance(item, dict):
+                for key, child in item.items():
+                    check(key)
+                    check(child)
+            elif isinstance(item, (list, tuple)):
+                for child in item:
+                    check(child)
+
+        check(value)
+        return value
+
     @model_validator(mode="after")
     def validate_metric_units(self) -> Self:
         if isinstance(self.data, Metric):

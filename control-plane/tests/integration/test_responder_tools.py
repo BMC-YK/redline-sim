@@ -13,11 +13,11 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api import ingest
 from app.bus.alert_detector import AlertDetector
-from app.commands.base import Command
+from app.commands.remediations import EnableOrdersTimeoutFallback as LowRiskFix
+from app.commands.remediations import RevertOrdersDbConfig as RiskyFix
 from app.db.models import (
     Action,
     ActionOrigin,
-    ActionRisk,
     ActionStatus,
     ApprovalPolicy,
     Base,
@@ -166,16 +166,6 @@ def test_invalid_read_arguments_are_rejected(sessions: sessionmaker[Session]) ->
         tools.read_metrics("unknown")  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         tools.search_logs(level="critical")  # type: ignore[arg-type]
-
-
-class RiskyFix(Command):
-    name = "responder_tools_test_risky_fix"
-    risk = ActionRisk.high
-
-
-class LowRiskFix(Command):
-    name = "responder_tools_test_low_risk_fix"
-    risk = ActionRisk.low
 
 
 def test_proposals_wait_for_gate_approval_and_keep_evidence(

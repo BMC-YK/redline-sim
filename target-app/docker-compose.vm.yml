@@ -1,0 +1,139 @@
+# Redline target app, runnable on its own (laptop or the GCE VM):
+#
+#   docker compose -f target-app/docker-compose.vm.yml up --build
+#
+# Storefront: http://localhost:8001   Orders: :8002   Inventory: :8003   Loadgen control: :8090
+# The load generator starts paused; POST :8090/resume with X-Admin-Token to send traffic.
+# Every variable below has a working default; override from the shell or an .env file
+# next to this compose file (e.g. TELEMETRY_URL=http://host.docker.internal:8000/ingest).
+name: redline-target
+
+x-target-env: &target-env
+  ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin-token}
+  SERVICE_TOKEN: ${SERVICE_TOKEN:-dev-service-token}
+  # The control plane's <url>/ingest; on the VM, deploy.env sets it. Empty = telemetry events go to stdout.
+  TELEMETRY_URL: ${TELEMETRY_URL:-}
+  DATABASE_URL: postgresql+asyncpg://redline:${TARGET_DB_PASSWORD:-redline}@target-db:5432/redline_target
+  REDIS_URL: redis://redis:6379/0
+  ORDERS_URL: http://orders:8000
+  INVENTORY_URL: http://inventory:8000
+
+x-service-healthcheck: &service-healthcheck
+  test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+  interval: 5s
+  timeout: 5s
+  retries: 5
+  start_period: 20s
+
+services:
+  target-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: redline
+      POSTGRES_PASSWORD: ${TARGET_DB_PASSWORD:-redline}
+      POSTGRES_DB: redline_target
+    volumes:
+      - target-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U redline -d redline_target"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  inventory:
+    # The only service with `build:`; the others reuse the image, so it is built once.
+    build:
+      context: .
+    image: redline-target:local
+    command: ["uvicorn", "services.inventory.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      <<: *target-env
+      RUN_CONTEXT_PATH: /var/lib/redline/inventory-run-context.json
+      KNOB_STATE_PATH: /var/lib/redline/inventory-knobs.json
+    volumes:
+      - knob-state:/var/lib/redline
+    ports:
+      - "8003:8000"
+    # F3 (crash loop) leaks memory until this limit is hit; Docker then kills the container and
+    # `restart: always` brings it back.
+    mem_limit: 256m
+    memswap_limit: 256m
+    restart: always
+    healthcheck: *service-healthcheck
+    depends_on:
+      target-db:
+        condition: service_healthy
+
+  orders:
+    image: redline-target:local
+    pull_policy: never
+    command: ["uvicorn", "services.orders.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      <<: *target-env
+      RUN_CONTEXT_PATH: /var/lib/redline/orders-run-context.json
+      KNOB_STATE_PATH: /var/lib/redline/orders-knobs.json
+      INVENTORY_TIMEOUT_S: ${ORDERS_INVENTORY_TIMEOUT_S:-5}
+    volumes:
+      - knob-state:/var/lib/redline
+    ports:
+      - "8002:8000"
+    restart: unless-stopped
+    healthcheck: *service-healthcheck
+    depends_on:
+      target-db:
+        condition: service_healthy
+      inventory:
+        condition: service_healthy
+
+  storefront:
+    image: redline-target:local
+    pull_policy: never
+    command: ["uvicorn", "services.storefront.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      <<: *target-env
+      RUN_CONTEXT_PATH: /var/lib/redline/storefront-run-context.json
+      KNOB_STATE_PATH: /var/lib/redline/storefront-knobs.json
+      PRODUCTS_CACHE_TTL_S: ${PRODUCTS_CACHE_TTL_S:-10}
+    volumes:
+      - knob-state:/var/lib/redline
+    ports:
+      - "8001:8000"
+    restart: unless-stopped
+    healthcheck: *service-healthcheck
+    depends_on:
+      redis:
+        condition: service_healthy
+      orders:
+        condition: service_healthy
+
+  loadgen:
+    image: redline-target:local
+    pull_policy: never
+    command: ["python", "-m", "loadgen.loadgen"]
+    environment:
+      STOREFRONT_URL: http://storefront:8000
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin-token}
+      LOADGEN_RATE: ${LOADGEN_RATE:-3}
+      # Idle outside runs: the control plane's Runner resumes load at run start and pauses it at the end.
+      LOADGEN_PAUSED: ${LOADGEN_PAUSED:-true}
+    ports:
+      - "8090:8090"
+    restart: unless-stopped
+    depends_on:
+      storefront:
+        condition: service_healthy
+
+volumes:
+  target-db-data:
+  # Survives container restarts (F3 crash loop): run context now, fault-knob state in phase 2.
+  knob-state:
