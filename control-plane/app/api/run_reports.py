@@ -110,13 +110,7 @@ class RunReport(BaseModel):
     trainee_decisions: list[TraineeDecisionReport]
 
 
-@router.get("/{run_id}/report")
-def get_run_report(
-    run_id: int,
-    response: Response,
-    user_id: Annotated[str, Depends(current_user_id)],
-    db: Annotated[Session, Depends(get_db)],
-) -> RunReport:
+def require_finished_run(db: Session, run_id: int, user_id: str) -> Run:
     if not 0 < run_id <= 2147483647:
         raise HTTPException(404, "Run not found")
     run = db.scalar(select(Run).where(Run.id == run_id, Run.created_by == user_id))
@@ -124,6 +118,18 @@ def get_run_report(
         raise HTTPException(404, "Run not found")
     if run.status is RunStatus.running or run.ended_at is None:
         raise HTTPException(409, "Report is available after the run ends")
+    return run
+
+
+@router.get("/{run_id}/report")
+def get_run_report(
+    run_id: int,
+    response: Response,
+    user_id: Annotated[str, Depends(current_user_id)],
+    db: Annotated[Session, Depends(get_db)],
+) -> RunReport:
+    run = require_finished_run(db, run_id, user_id)
+    assert run.ended_at is not None
 
     referee = db.get(RefereeRecord, run_id)
     grading_pending = referee is not None and referee.scored_at is None
