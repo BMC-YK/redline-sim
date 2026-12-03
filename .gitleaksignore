@@ -1,2 +1,4 @@
 # Historical false positive: curated scenario slug in RL-25 YAML.
 7fdad9d5131904cf293aac6824498f8b4b9b82b4:control-plane/app/scenarios/specs/f3_crash_loop.yaml:generic-api-key:1
+# Historical false positive: dev-only default admin token (dev-admin-token) in the target-app README example.
+bbe0ad7139730178c56935d8f0fdc803dd583e23:target-app/README.md:curl-auth-header:20
