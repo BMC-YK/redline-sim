@@ -7,4 +7,5 @@ from app.scenarios.spec import CrashLoop
 class CrashLoopInjector(FaultInjector):
     kind = "f3_crash_loop"
     service = "inventory"
+    fix = ("inventory", "disable_leak_and_restart")
     settings_model = CrashLoop

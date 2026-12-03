@@ -192,6 +192,7 @@ class Run(Base):
         Enum(RunStatus, name="run_status"), default=RunStatus.running
     )
     seed: Mapped[int]
+    tool_calls_cap: Mapped[int | None]
     started_at: Mapped[datetime] = mapped_column(server_default=func.now())
     ended_at: Mapped[datetime | None]
 
@@ -351,6 +352,8 @@ class RefereeRecord(Base):
     cutoff: Mapped[datetime | None]
     recovered_before_restore: Mapped[bool | None]
     baseline_verified_at: Mapped[datetime | None]
+    # The last post-run health check (app.referee.health_probe.HealthReport), pass or fail.
+    health: Mapped[dict[str, Any] | None]
     scored_at: Mapped[datetime | None]
 
 

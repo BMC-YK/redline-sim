@@ -81,6 +81,10 @@ class SingleAgentResponder:
         self.max_output_tokens = max_output_tokens
         self.limits = limits
 
+    @property
+    def max_tool_calls(self) -> int:
+        return self.limits.max_tool_calls
+
     async def respond(self, incident: str, tools: ResponderTools) -> ResponderResult:
         instructions = PROMPT.read_text(encoding="utf-8")
         history: list[dict[str, Any]] = []

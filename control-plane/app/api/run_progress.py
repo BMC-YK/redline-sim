@@ -96,5 +96,6 @@ def progress(
         if lease is not None and lease.deadline is not None
         else None,
         tool_calls_used=calls,
+        tool_calls_cap=run.tool_calls_cap,
         cost_usd=float(cost) if cost is not None else None,
     )

@@ -54,10 +54,12 @@ deadline show “cap unavailable”. No default five-minute cap is guessed.
 Tool usage uses the scored count or recorded tool steps, excluding loop journal
 bookkeeping. Cost uses scored USD or the sum of recorded step costs and is labelled
 as a recorded estimate: absent pricing and unreported retries may be excluded.
-No steps/score means usage is unavailable, not zero. `main` does not persist
-configured tool-call or USD caps, so `tool_calls_cap` and `cost_cap_usd` are null.
-The UI supports these fields when supplied, but never substitutes a default
-15-call limit, invents a dollar allowance, or labels USD as OpenAI account credits.
+No steps/score means usage is unavailable, not zero. Tool-call caps are saved when
+the run starts: the default single-agent/runbook limit is 10; the multi-agent
+team allows 26 across its triage and three investigation/remediation cycles.
+Configured responder overrides are reflected in the saved cap; an explicitly
+unlimited responder returns null. USD cost remains a recorded estimate with no
+configured cap (`cost_cap_usd` is null), not OpenAI account credits.
 
 Bars clamp only their fill to 0–100%; usage labels retain overshoot. Warning starts
 at 75%, critical at 90%, and capped at 100%. A zero cap is treated as already

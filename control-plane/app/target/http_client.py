@@ -13,6 +13,7 @@ Every failure raises TargetError. The contract is in target-app/README.md.
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -37,6 +38,9 @@ ROLLBACK = "rollback_deployment"  # routed by its `service` setting, default sto
 # cleanup inside its 30 s budget, and it still covers one inventory restart (F3).
 REVERT_WINDOW_S = 10.0
 RETRY_BACKOFF_S = 1.0
+# A write whose answer never came may still be applied a moment later. The target's handlers
+# are quick, so once the client has given up, a late apply lands within this long.
+LATE_WRITE_GRACE_S = 3.0
 
 
 class HttpTargetClient:
@@ -56,6 +60,9 @@ class HttpTargetClient:
         self._sleep = sleep
         self._clock = clock
         self._timeout_s = timeout_s
+        self._writes = threading.Lock()  # the Gate calls in from a thread pool
+        self._writes_in_flight = 0
+        self._settles_at = float("-inf")
         self._urls = {
             "storefront": config.storefront_url,
             "orders": config.orders_url,
@@ -154,6 +161,12 @@ class HttpTargetClient:
                 except _Unreachable:
                     self._sleep(min(RETRY_BACKOFF_S, max(0.0, deadline - self._clock())))
 
+    def writes_settled(self) -> bool:
+        """True when no write is in flight and none whose outcome is unknown can still land
+        (the Referee's quiesce, through TargetHealthProbe.quiescent)."""
+        with self._writes:
+            return self._writes_in_flight == 0 and self._clock() >= self._settles_at
+
     # ---------------------------------------------------------------- HTTP
 
     def _request(
@@ -168,12 +181,21 @@ class HttpTargetClient:
         url = self._urls.get(service)
         if url is None:
             raise TargetError(f"unknown target service {service!r}")
+        with self._writes:
+            self._writes_in_flight += 1
         try:
             response = self._http.request(
                 method, url + path, json=body, headers=headers, timeout=timeout_s or self._timeout_s
             )
         except httpx.TransportError as exc:
+            if not isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+                # Sent, but no answer: the target may still apply it.
+                with self._writes:
+                    self._settles_at = max(self._settles_at, self._clock() + LATE_WRITE_GRACE_S)
             raise _Unreachable(f"{service} {method} {path}: {type(exc).__name__}: {exc}") from exc
+        finally:
+            with self._writes:
+                self._writes_in_flight -= 1
         if not response.is_success:
             raise TargetError(
                 f"{service} {method} {path} returned HTTP {response.status_code}: "
