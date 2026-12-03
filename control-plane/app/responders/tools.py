@@ -12,7 +12,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from app.bus.events import LogLevel, MetricName, Service, TelemetryEvent
 from app.commands.base import Command
 from app.commands.remediations import REMEDIATION_COMMANDS
-from app.db.models import ActionOrigin, Telemetry, TelemetryKind
+from app.db.models import Action, ActionOrigin, Telemetry, TelemetryKind
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate
 
@@ -142,6 +142,20 @@ class ResponderTools:
                 "status": action.status.value,
             }
         return result
+
+    def proposal_outcome(self, action_id: int) -> dict[str, Any]:
+        """Where one of this run's proposals stands: its status and, once a human or the
+        timeout decided it, the verdict and the trainee's reason (FR-30)."""
+        with self.sessions() as db:
+            action = db.get(Action, action_id)
+            if action is None or action.run_id != self.run_id:
+                raise ValueError("Unknown action for this run")
+            decision = action.decision
+            return {
+                "status": action.status.value,
+                "verdict": decision.verdict.value if decision else None,
+                "reason": decision.reason if decision else None,
+            }
 
 
 class AsyncResponderTools:
