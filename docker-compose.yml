@@ -1,3 +1,8 @@
+x-target-control: &target-control
+  ADMIN_TOKEN: ${TARGET_ADMIN_TOKEN:-}
+  SERVICE_TOKEN: ${TELEMETRY_SERVICE_TOKEN:-}
+  TELEMETRY_URL: http://control-plane:8000/ingest
+
 services:
   postgres:
     image: postgres:16
@@ -48,6 +53,13 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       TELEMETRY_SERVICE_TOKEN: ${TELEMETRY_SERVICE_TOKEN:-}
+      TARGET_ADMIN_TOKEN: ${TARGET_ADMIN_TOKEN:-}
+      TARGET_STOREFRONT_URL: http://storefront:8000
+      TARGET_ORDERS_URL: http://orders:8000
+      TARGET_INVENTORY_URL: http://inventory:8000
+      TARGET_LOADGEN_URL: http://loadgen:8090
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_RESPONDER_MODEL: ${OPENAI_RESPONDER_MODEL:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,10 +70,10 @@ services:
     ports:
       - "8001:8000"
     environment:
+      <<: *target-control
       ORDERS_URL: http://orders:8000
       INVENTORY_URL: http://inventory:8000
       REDIS_URL: redis://redis:6379
-      CONTROL_PLANE_URL: http://control-plane:8000
     depends_on:
       redis:
         condition: service_healthy
@@ -75,8 +87,8 @@ services:
     image: redline-target
     command: ["uvicorn", "services.orders.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      <<: *target-control
       REDIS_URL: redis://redis:6379
-      CONTROL_PLANE_URL: http://control-plane:8000
       DATABASE_URL: postgresql+asyncpg://redline:redline@target-db:5432/redline_target
     depends_on:
       redis:
@@ -89,8 +101,8 @@ services:
     image: redline-target
     command: ["uvicorn", "services.inventory.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
+      <<: *target-control
       REDIS_URL: redis://redis:6379
-      CONTROL_PLANE_URL: http://control-plane:8000
       DATABASE_URL: postgresql+asyncpg://redline:redline@target-db:5432/redline_target
     depends_on:
       redis:
@@ -104,6 +116,8 @@ services:
     command: ["python", "-m", "loadgen.loadgen"]
     environment:
       STOREFRONT_URL: http://storefront:8000
+      ADMIN_TOKEN: ${TARGET_ADMIN_TOKEN:-}
+      LOADGEN_PAUSED: "true"
     depends_on:
       storefront:
         condition: service_started

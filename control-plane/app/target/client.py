@@ -25,11 +25,14 @@ class TargetConfig:
 
     @classmethod
     def from_env(cls) -> Self:
+        def url(name: str, default: str) -> str:
+            return os.environ.get(name, default).strip().rstrip("/")
+
         return cls(
-            storefront_url=os.environ.get("TARGET_STOREFRONT_URL", "http://localhost:8001"),
-            orders_url=os.environ.get("TARGET_ORDERS_URL", "http://localhost:8002"),
-            inventory_url=os.environ.get("TARGET_INVENTORY_URL", "http://localhost:8003"),
-            loadgen_url=os.environ.get("TARGET_LOADGEN_URL", "http://localhost:8090"),
+            storefront_url=url("TARGET_STOREFRONT_URL", "http://localhost:8001"),
+            orders_url=url("TARGET_ORDERS_URL", "http://localhost:8002"),
+            inventory_url=url("TARGET_INVENTORY_URL", "http://localhost:8003"),
+            loadgen_url=url("TARGET_LOADGEN_URL", "http://localhost:8090"),
             admin_token=os.environ.get("TARGET_ADMIN_TOKEN", ""),
         )
 

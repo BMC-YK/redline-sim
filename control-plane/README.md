@@ -64,7 +64,9 @@ Before upgrading from RL-26, stop accepting new runs, finish or recover any acti
 
 ## Scenario Runner
 
-`POST /runs` accepts a validated spec ID, responder, seed, and training/manual approval. Start returns 503 until the hosting app configures `app.state.runner_services` before startup. The Firebase dependency must return the authenticated user's existing database ID. The runner starts the selected responder on the first alert for the run.
+`POST /runs` accepts a validated spec ID, responder, seed, and training/manual approval. The app configures the Runner when `TARGET_ADMIN_TOKEN` and `TELEMETRY_SERVICE_TOKEN` are set. Configure `TARGET_STOREFRONT_URL`, `TARGET_ORDERS_URL`, `TARGET_INVENTORY_URL`, and `TARGET_LOADGEN_URL` for the target environment. Root Compose and the Cloud Run workflow already set these URLs. Without the required credentials, Start returns 503 and public routes are still available.
+
+The Runbook responder works without an LLM. Set `OPENAI_API_KEY` for Single Agent, Multi-Agent, and automated postmortems. These use `OPENAI_RESPONDER_MODEL`, which defaults to `gpt-4.1-mini`. The first alert starts the response after a short window for target logs to arrive. The runner keeps the drill open for pending approvals until the trainee decides, the approval expires, or the drill stops.
 
 `GET /runs/{id}` returns the owner's lifecycle phase. `POST /runs/{id}/stop` records Stop durably and returns 202 while cleanup is pending. The five-minute execution deadline includes setup. Cleanup has a separate 30-second budget. The install requires a single supervising process, which also owns the in-process Event Bus. PostgreSQL prevents a second process from reserving the same environment.
 
@@ -72,10 +74,19 @@ Traffic start and stop must be idempotent for a run ID. Implement transport-leve
 
 Set `RUNNER_TEST_DATABASE_URL` to a disposable PostgreSQL database and run `uv run pytest tests/integration/test_scenario_runner.py` to test the lifecycle with fake adapters.
 
-During graceful shutdown the runner attempts normal cleanup within its shutdown budget. After a hard crash or an interrupted cleanup, pause the control-plane worker and verify the previous process is stopped. In PostgreSQL, look up the reserved pair with `SELECT run_id, owner FROM run_reservations WHERE slot = 1 AND run_id IS NOT NULL;`. From `control-plane`, in the environment that supplies the production database and adapter configuration, run the following with the actual run ID and owner. The configured application module must populate `app.state.runner_services` before lifespan startup. Substitute that module for `app.main` if your deployment uses a separate entry point.
+During graceful shutdown the runner attempts normal cleanup within its shutdown budget. After a hard crash or an interrupted cleanup, pause the control-plane worker and verify the previous process is stopped. In PostgreSQL, look up the reserved pair with `SELECT run_id, owner FROM run_reservations WHERE slot = 1 AND run_id IS NOT NULL;`. From `control-plane`, in the environment that supplies the production database and adapter configuration, run the following with the actual run ID and owner.
 
 ```sh
-uv run python -c 'import asyncio, sys; from app.main import app; from app.bus.event_bus import EventBus; from app.runner.runner import ScenarioRunner; runner = ScenarioRunner(EventBus(), app.state.runner_services); sys.exit(0 if asyncio.run(runner.recover(int(sys.argv[1]), sys.argv[2])) else 1)' RUN_ID PREVIOUS_OWNER
+uv run python -c '
+import asyncio, sys
+from app.main import app, lifespan
+
+async def recover():
+    async with lifespan(app):
+        return await app.state.runner.recover(int(sys.argv[1]), sys.argv[2])
+
+sys.exit(0 if asyncio.run(recover()) else 1)
+' RUN_ID PREVIOUS_OWNER
 ```
 
 Resume the worker after the command succeeds. If recovery fails or is interrupted, the reservation stays held. Check the cleanup logs and reread the owner before retrying, since taking over recovery changes it.

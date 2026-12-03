@@ -15,10 +15,9 @@ from app.api import benchmarks as benchmarks_module
 from app.api.auth import current_user_id
 from app.benchmark import benchmark_runner as benchmark_runner_module
 from app.bus.events import AlertEvent
-from app.commands.base import Command
+from app.commands.remediations import RevertOrdersDbConfig
 from app.db.models import (
     ActionOrigin,
-    ActionRisk,
     ApprovalPolicy,
     Base,
     Responder,
@@ -62,11 +61,6 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[sessionmaker[Ses
         with admin.begin() as connection:
             connection.execute(DropSchema(schema, cascade=True, if_exists=True))
         admin.dispose()
-
-
-class RevertOrdersDbConfig(Command):
-    name = "revert_orders_db_config"
-    risk = ActionRisk.high
 
 
 class AlwaysHealthy:

@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.commands.base import Command, UnknownCommandError
@@ -325,7 +326,10 @@ async def auto_deny_loop(
     """Background task: every `interval` seconds, deny overdue pending actions.
     Start it with asyncio.create_task() in the app's lifespan."""
     while True:
-        await asyncio.to_thread(_expire_once, gate, session_factory)
+        try:
+            await asyncio.to_thread(_expire_once, gate, session_factory)
+        except SQLAlchemyError:
+            log.warning("Could not expire pending approvals. Retrying on the next interval.")
         await asyncio.sleep(interval)
 
 

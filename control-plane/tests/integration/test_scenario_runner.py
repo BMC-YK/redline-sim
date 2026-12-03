@@ -11,14 +11,25 @@ from uuid import uuid4
 import pytest
 from fastapi import Response
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api.auth import current_user_id
 from app.api.run_progress import progress
 from app.bus.events import AlertEvent
-from app.db.models import ApprovalPolicy, Base, RefereeRecord, Responder, RunMode, User
+from app.commands.remediations import RevertOrdersDbConfig
+from app.db.models import (
+    Action,
+    ActionOrigin,
+    ActionStatus,
+    ApprovalPolicy,
+    Base,
+    RefereeRecord,
+    Responder,
+    RunMode,
+    User,
+)
 from app.gate.approval_gate import ApprovalGate
 from app.main import app
 from app.runner import run_lock, runner
@@ -171,6 +182,37 @@ def test_stop_restores_and_releases(
             assert client.post("/runs", json=body).status_code == 201
     finally:
         app.dependency_overrides.pop(current_user_id, None)
+
+
+def test_returned_responder_leaves_pending_approval_open(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, spec_id = database
+    adapters = Adapters()
+    gate = ApprovalGate(adapters.target)
+
+    async def propose(run_id: int) -> None:
+        with sessions.begin() as db:
+            gate.submit(db, run_id, RevertOrdersDbConfig(), ActionOrigin.agent)
+        adapters.respond_started.set()
+
+    services = runner.RunnerServices(gate, adapters, {Responder.single: propose}, adapters)
+    monkeypatch.setattr(app.state, "runner_services", services, raising=False)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    with TestClient(app) as client:
+        response = client.post("/runs", json=start_body(spec_id))
+        assert response.status_code == 201
+        run_id = response.json()["id"]
+        assert adapters.respond_started.wait(3)
+        assert client.get("/runs/active").json() == {"id": run_id}
+        with sessions.begin() as db:
+            action = db.scalars(
+                select(Action).where(Action.run_id == run_id, Action.origin == ActionOrigin.agent)
+            ).one()
+            assert action.status is ActionStatus.pending
+            action.status = ActionStatus.denied
+        wait_phase(client, run_id, "unresolved")
+        assert client.get("/runs/active").json() is None
 
 
 def test_shutdown_rejects_new_starts(monkeypatch: pytest.MonkeyPatch) -> None:

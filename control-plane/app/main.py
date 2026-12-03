@@ -1,5 +1,7 @@
+import asyncio
+import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI
@@ -22,22 +24,55 @@ from app.api.ingest import TelemetryRuntime
 from app.benchmark.benchmark_runner import BenchmarkRunner
 from app.config import CORS_ORIGINS
 from app.runner.runner import ScenarioRunner
+from app.runner.runtime import production_services
+
+log = logging.getLogger(__name__)
+
+
+async def _close_after_runner(runner: ScenarioRunner, stack: AsyncExitStack) -> None:
+    while tasks := runner.active_tasks():
+        await asyncio.wait(tasks)
+    try:
+        await stack.aclose()
+    except Exception:
+        log.exception("Could not close Runner services")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     runtime = TelemetryRuntime()
     app.state.telemetry = runtime
-    services = getattr(app.state, "runner_services", None)
-    runner = ScenarioRunner(runtime.bus, services)
-    app.state.runner = runner
-    app.state.benchmark_runner = BenchmarkRunner(runner)
-    if services is not None:
-        app.state.gate = services.gate
     try:
-        yield
+        async with AsyncExitStack() as stack:
+            injected = getattr(app.state, "runner_services", None)
+            services = (
+                injected
+                if injected is not None
+                else await stack.enter_async_context(production_services())
+            )
+            previous_gate = getattr(app.state, "gate", None)
+            runner = ScenarioRunner(runtime.bus, services)
+            app.state.runner = runner
+            app.state.benchmark_runner = BenchmarkRunner(runner)
+            if services is not None:
+                app.state.runner_services = services
+                app.state.gate = services.gate
+            try:
+                yield
+            finally:
+                await runner.shutdown()
+                if services is not None and injected is None:
+                    del app.state.runner_services
+                    if runner.active_tasks():
+                        app.state.runner_cleanup = asyncio.create_task(
+                            _close_after_runner(runner, stack.pop_all())
+                        )
+                if services is not None:
+                    if previous_gate is None:
+                        del app.state.gate
+                    else:
+                        app.state.gate = previous_gate
     finally:
-        await runner.shutdown()
         runtime.bus.close()
 
 

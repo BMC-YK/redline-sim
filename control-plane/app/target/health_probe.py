@@ -66,6 +66,9 @@ class TargetHealthProbe:
     def quiescent(self, run_id: int) -> bool:
         return self._until(lambda _deadline: self._writes_settled())
 
+    def close(self) -> None:
+        self._http.close()
+
     def baseline(self, run_id: int | None) -> HealthReport:
         """Check every service until all pass or the window ends; return the last check."""
         reports: list[HealthReport] = []
