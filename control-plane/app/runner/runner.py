@@ -70,6 +70,7 @@ class RunnerServices:
         if cap is not None and cap < 0:
             raise ValueError("Tool-call cap must be nonnegative")
         return cap
+
     # Writes the run's postmortem after grading (the Scribe's ``write``). Optional.
     postmortem: Callable[[int], Awaitable[object]] | None = None
 
