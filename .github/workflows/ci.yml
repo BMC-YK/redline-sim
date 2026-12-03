@@ -114,6 +114,9 @@ jobs:
       - name: Scenario runner integration tests
         run: RUNNER_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_scenario_runner.py tests/integration/test_referee.py
 
+      - name: Responder tool integration tests
+        run: RUNNER_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_responder_tools.py
+
 
       # Proves downgrade() works and leaves nothing behind (e.g. enum types).
       - name: Downgrade to base and upgrade again

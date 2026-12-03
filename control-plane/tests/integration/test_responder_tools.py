@@ -1,0 +1,221 @@
+import os
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from app.api import ingest
+from app.bus.alert_detector import AlertDetector
+from app.commands.remediations import EnableOrdersTimeoutFallback as LowRiskFix
+from app.commands.remediations import RevertOrdersDbConfig as RiskyFix
+from app.db.models import (
+    Action,
+    ActionOrigin,
+    ActionStatus,
+    ApprovalPolicy,
+    Base,
+    Decision,
+    Responder,
+    Run,
+    RunMode,
+    RunStatus,
+    Telemetry,
+    User,
+    Verdict,
+)
+from app.gate.approval_gate import ApprovalGate, RunNotAcceptingActionsError
+from app.main import app
+from app.responders.tools import ResponderTools
+from app.scenarios.curated import import_curated
+from app.target.client import TargetError
+from app.target.fake import FakeTargetClient
+
+
+@pytest.fixture
+def sessions(monkeypatch: pytest.MonkeyPatch) -> Iterator[sessionmaker[Session]]:
+    url = os.environ.get("RUNNER_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set RUNNER_TEST_DATABASE_URL for PostgreSQL responder tool tests.")
+    schema = f"tools_{uuid4().hex}"
+    admin = create_engine(url)
+    engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+    try:
+        with admin.begin() as connection:
+            connection.execute(CreateSchema(schema))
+        Base.metadata.create_all(engine)
+        factory = sessionmaker(engine, expire_on_commit=False)
+        with factory() as db:
+            spec = import_curated(db)["orders-db-pool-v1"]
+        with factory.begin() as db:
+            db.add(User(id="owner", email="owner@example.invalid"))
+            db.flush()
+            for run_id in (1, 2):
+                db.add(
+                    Run(
+                        id=run_id,
+                        spec_id=spec,
+                        created_by="owner",
+                        responder=Responder.single,
+                        mode=RunMode.training,
+                        approval_policy=ApprovalPolicy.manual,
+                        seed=0,
+                    )
+                )
+        monkeypatch.setattr(ingest, "SessionLocal", factory)
+        yield factory
+    finally:
+        engine.dispose()
+        with admin.begin() as connection:
+            connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+        admin.dispose()
+
+
+def save(data: dict[str, Any], *, run_id: int = 1, service: str = "orders") -> int:
+    event, _ = ingest.persist(
+        ingest.IngestPayload.model_validate({"run_id": run_id, "service": service, "data": data}),
+        AlertDetector({"checkout_error_rate": 0.05, "checkout_p95_latency_ms": 1000}),
+    )
+    return event.id
+
+
+def log(message: str, **fields: Any) -> dict[str, Any]:
+    return {"kind": "log", "level": "info", "message": message, **fields}
+
+
+def test_structured_logs_round_trip_through_ingest(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = uuid4().hex
+    monkeypatch.setenv("TELEMETRY_SERVICE_TOKEN", token)
+    headers = {"Authorization": f"Bearer {token}"}
+    tools = ResponderTools(1, ApprovalGate(FakeTargetClient()), sessions)
+    with TestClient(app) as client:
+        for context in (
+            {"kind": "deploy", "version": "v2"},
+            {"kind": "config", "values": {"pool_size": 1, "fallback": False}},
+        ):
+            body = {"run_id": 1, "service": "orders", "data": log("Update", context=context)}
+            assert client.post("/ingest", headers=headers, json=body).status_code == 204
+        invalid = {"run_id": 1, "service": "orders", "data": log("Bad", context={"kind": "deploy"})}
+        assert client.post("/ingest", headers=headers, json=invalid).status_code == 422
+    assert tools.list_deploys()[0]["data"]["context"]["version"] == "v2"
+    config = tools.read_config("orders")
+    assert config is not None
+    assert config["data"]["context"]["values"] == {"pool_size": 1, "fallback": False}
+
+
+def test_reads_use_saved_evidence_and_isolate_runs(sessions: sessionmaker[Session]) -> None:
+    target = FakeTargetClient()
+    tools = ResponderTools(1, ApprovalGate(target), sessions)
+    match = save(log("POOL at 100%_capacity", level="warning"))
+    save(log("pool at 100XXcapacity", level="warning"))
+    save(log("POOL at 100%_capacity", level="warning"), run_id=2)
+    save(log("POOL at 100%_capacity"), service="inventory")
+    metric = {"kind": "metric", "name": "checkout_error_rate", "value": 0.2}
+    metric_id = save(metric)
+    save(metric, run_id=2)
+    save({**metric, "name": "checkout_p95_latency_ms", "value": 1500})
+    deploy = save(log("Deployed", context={"kind": "deploy", "version": "v2"}))
+    save(log("Deployed", context={"kind": "deploy", "version": "other"}), run_id=2)
+    save(log("Deployed v3"))
+    save(log("Config", context={"kind": "config", "values": {"pool_size": 10}}))
+    config = save(log("Config", context={"kind": "config", "values": {"pool_size": 1}}))
+    save(log("Config", context={"kind": "config", "values": {"pool_size": 99}}), run_id=2)
+    save(log("Config", context={"kind": "config", "values": {}}), service="storefront")
+
+    # Equal timestamps still have a stable newest-first order.
+    with sessions.begin() as db:
+        for row in db.scalars(select(Telemetry)):
+            row.recorded_at = datetime(2026, 1, 1, tzinfo=UTC)
+
+    logs = tools.search_logs("pool at 100%_", service="orders", level="warning")
+    assert [row["id"] for row in logs] == [match]
+    assert datetime.fromisoformat(logs[0]["recorded_at"]) == datetime(2026, 1, 1, tzinfo=UTC)
+    assert logs[0]["data"]["message"] == "POOL at 100%_capacity"
+    assert [row["id"] for row in tools.read_metrics("checkout_error_rate")] == [metric_id]
+    assert [row["id"] for row in tools.list_deploys()] == [deploy]
+    assert tools.list_deploys(service="inventory") == []
+    latest = tools.read_config("orders")
+    assert latest is not None and latest["id"] == config
+    assert latest["data"]["context"]["values"] == {"pool_size": 1}
+    assert tools.read_config("inventory") is None
+    assert len(tools.search_logs(limit=2)) == 2
+    assert len(tools.read_metrics(limit=1)) == 1
+    assert tools.search_logs("missing") == []
+    assert all(row["run_id"] == 1 for row in tools.search_logs())
+    assert target.received == []
+    with sessions() as db:
+        assert db.scalars(select(Action)).first() is None
+
+
+def test_invalid_read_arguments_are_rejected(sessions: sessionmaker[Session]) -> None:
+    tools = ResponderTools(1, ApprovalGate(FakeTargetClient()), sessions)
+    for limit in (0, 501, True):
+        with pytest.raises(ValidationError):
+            tools.search_logs(limit=limit)
+    with pytest.raises(ValidationError):
+        tools.search_logs(service="database")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        tools.read_metrics("unknown")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        tools.search_logs(level="critical")  # type: ignore[arg-type]
+
+
+def test_proposals_wait_for_gate_approval_and_keep_evidence(
+    sessions: sessionmaker[Session],
+) -> None:
+    target = FakeTargetClient()
+    gate = ApprovalGate(target)
+    tools = ResponderTools(1, gate, sessions)
+    evidence = save(log("Database pool exhausted"))
+    other = save(log("Other run"), run_id=2)
+    for invalid in (other, 999999):
+        with pytest.raises(ValueError, match="Citations"):
+            tools.propose_action(RiskyFix(), cited_event_ids=[evidence, invalid])
+    with sessions() as db:
+        assert db.scalars(select(Action)).first() is None
+
+    result = tools.propose_action(
+        RiskyFix(service="orders"), reasoning="The pool is exhausted", cited_event_ids=[evidence]
+    )
+    assert result["status"] == "pending" and target.received == []
+    with sessions() as db:
+        action = db.get(Action, result["id"])
+        assert action is not None and action.origin is ActionOrigin.agent
+        assert action.reasoning == "The pool is exhausted"
+        assert action.cited_event_ids == [evidence]
+        assert db.scalars(select(Decision)).first() is None
+    with sessions.begin() as db:
+        gate.decide(db, result["id"], Verdict.approve, "owner")
+    assert target.received == [(RiskyFix.name, {"service": "orders"})]
+
+
+def test_gate_controls_execution_failure_and_run_admission(sessions: sessionmaker[Session]) -> None:
+    target = FakeTargetClient()
+    gate = ApprovalGate(target)
+    tools = ResponderTools(1, gate, sessions)
+    assert tools.propose_action(LowRiskFix())["status"] == "executed"
+    target.fail_with = TargetError("Target unavailable")
+    failed = tools.propose_action(LowRiskFix())
+    assert failed["status"] == "failed"
+    with sessions() as db:
+        action = db.get(Action, failed["id"])
+        assert action is not None and action.status is ActionStatus.failed
+    gate.require_reservation = True
+    with pytest.raises(RunNotAcceptingActionsError):
+        tools.propose_action(RiskyFix())
+    gate.require_reservation = False
+    with sessions.begin() as db:
+        run = db.get(Run, 1)
+        assert run is not None
+        run.status = RunStatus.stopped
+    with pytest.raises(RunNotAcceptingActionsError):
+        tools.propose_action(RiskyFix())
+    assert target.commands == [LowRiskFix.name]
