@@ -9,6 +9,7 @@ safe to repeat: the target applies an id at most once and ignores unknown ids.
 from __future__ import annotations
 
 from abc import ABC
+from collections.abc import Mapping
 from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel
@@ -43,5 +44,18 @@ class Injector(ABC):
         admin.revert_everywhere(injection_id)
 
 
+TargetStates = Mapping[str, Mapping[str, Any]]  # each service's GET /admin/state, by name
+
+
 class FaultInjector(Injector):
     """A fault's injector; each fault lives on one fixed service."""
+
+    service: ClassVar[str]
+    fix: ClassVar[tuple[str, str]]  # (service, fix name) that neutralizes it on the target
+
+    def in_effect(self, states: TargetStates) -> bool:
+        """Is this fault still hurting the target? Mirrors how the target services read their
+        knobs: the fault is active and its fix is not applied."""
+        active = any(i["kind"] == self.kind for i in states[self.service].get("injections", []))
+        service, fix = self.fix
+        return active and fix not in {f["name"] for f in states[service].get("fixes", [])}

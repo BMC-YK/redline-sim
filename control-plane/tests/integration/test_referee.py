@@ -33,6 +33,7 @@ from app.db.models import (
 )
 from app.gate.approval_gate import ApprovalGate, RunNotAcceptingActionsError
 from app.referee import referee as referee_module
+from app.referee.health_probe import HealthReport
 from app.referee.journal import can_dispatch, mark_dispatched, operation_id
 from app.referee.referee import JournalReferee
 from app.runner import run_lock, runner
@@ -65,6 +66,10 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[sessionmaker[Ses
         with admin.begin() as connection:
             connection.execute(DropSchema(schema, cascade=True, if_exists=True))
         admin.dispose()
+
+
+def report(healthy: bool) -> HealthReport:
+    return {"checked_at": "2026-12-03T00:00:00+00:00", "healthy": healthy, "services": {}}
 
 
 class FakeTarget:
@@ -102,8 +107,8 @@ class FakeTarget:
     def quiescent(self, run_id: int) -> bool:
         return True
 
-    def baseline(self, run_id: int) -> bool:
-        return not self.applied
+    def baseline(self, run_id: int | None) -> HealthReport:
+        return report(not self.applied)
 
 
 def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
@@ -114,8 +119,8 @@ def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
     class TargetWithFailedProbe(FakeTarget):
         baseline_ready = False
 
-        def baseline(self, run_id: int) -> bool:
-            return self.baseline_ready and super().baseline(run_id)
+        def baseline(self, run_id: int | None) -> HealthReport:
+            return report(self.baseline_ready and super().baseline(run_id)["healthy"])
 
     class StoppedTraffic:
         async def start(self, run_id: int) -> None:
@@ -144,6 +149,9 @@ def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
     assert target.reverted == reverts
     state = run_lock.state(run_id, "owner", recovery.owner)
     assert state is not None and state["phase"] == "recovery_required"
+    with sessions() as db:  # a failed check is recorded too, for the debrief
+        record = db.get(RefereeRecord, run_id)
+        assert record and record.health == report(False) and record.baseline_verified_at is None
     with pytest.raises(run_lock.EnvironmentBusy):
         run_lock.claim(spec, "owner", Responder.single, 0, "next-worker", 300)
 
@@ -152,6 +160,9 @@ def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
     assert target.reverted == reverts
     state = run_lock.state(run_id, "owner", recovery.owner)
     assert state is not None and state["status"] is RunStatus.stopped
+    with sessions() as db:
+        record = db.get(RefereeRecord, run_id)
+        assert record and record.health == report(True) and record.baseline_verified_at
     next_run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "next-worker", 300)
     assert next_run_id != run_id
 
