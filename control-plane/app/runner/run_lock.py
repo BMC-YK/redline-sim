@@ -162,6 +162,19 @@ def require_recovery(run_id: int, owner: str) -> None:
             lease.phase = "recovery_required"
 
 
+def record_diagnosis(run_id: int, owner: str, diagnosis: str) -> None:
+    diagnosis = diagnosis.strip()
+    if not diagnosis:
+        return
+    with SessionLocal.begin() as db:
+        lease = owned(db, run_id, owner)
+        if lease.phase != "running" or lease.outcome is not None:
+            return
+        run = db.get(Run, run_id)
+        if run is not None and run.status is RunStatus.running:
+            run.responder_diagnosis = diagnosis
+
+
 def finish(run_id: int, owner: str) -> None:
     with SessionLocal.begin() as db:
         lease = owned(db, run_id, owner)

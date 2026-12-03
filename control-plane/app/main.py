@@ -6,7 +6,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from app.api import actions, benchmarks, environment, events_sse, ingest, runs, scenarios
+from app.api import (
+    actions,
+    benchmarks,
+    environment,
+    events_sse,
+    ingest,
+    run_reports,
+    runs,
+    scenarios,
+)
 from app.api.ingest import TelemetryRuntime
 from app.benchmark.benchmark_runner import BenchmarkRunner
 from app.config import CORS_ORIGINS
@@ -42,6 +51,7 @@ app.include_router(benchmarks.router)
 app.include_router(environment.router)
 app.include_router(scenarios.router)
 app.include_router(runs.router)
+app.include_router(run_reports.router)
 app.include_router(ingest.router)
 app.include_router(events_sse.router)
 
