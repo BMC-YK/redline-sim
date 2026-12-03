@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import uuid4
@@ -12,10 +12,19 @@ from starlette.concurrency import run_in_threadpool
 
 from app.bus.event_bus import EventBus
 from app.commands.base import Command
-from app.db.models import ActionOrigin, ActionStatus, Responder, RunMutation, RunStatus
+from app.db.models import (
+    ActionOrigin,
+    ActionStatus,
+    ApprovalPolicy,
+    Responder,
+    RunMode,
+    RunMutation,
+    RunStatus,
+)
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate, lock_target_writes
 from app.referee.journal import can_dispatch, mark_dispatched, operation_id
+from app.responders.budgets import ToolCallBudget, default_tool_calls_cap
 from app.responders.contracts import ResponderResult
 from app.runner import run_lock
 
@@ -52,6 +61,18 @@ class RunnerServices:
     traffic: Traffic
     responders: Mapping[Responder, Callable[[int], Awaitable[ResponderResult | None]]]
     referee: Referee
+    # Supply the actual strategy instance for configured/custom responders.
+    responder_budgets: Mapping[Responder, ToolCallBudget] = field(default_factory=dict)
+
+    def tool_calls_cap(self, responder: Responder) -> int | None:
+        budget = self.responder_budgets.get(responder)
+        cap = budget.max_tool_calls if budget is not None else default_tool_calls_cap(responder)
+        if cap is not None and cap < 0:
+            raise ValueError("Tool-call cap must be nonnegative")
+        return cap
+
+    # Writes the run's postmortem after grading (the Scribe's ``write``). Optional.
+    postmortem: Callable[[int], Awaitable[object]] | None = None
 
 
 class ScenarioRunner:
@@ -76,13 +97,27 @@ class ScenarioRunner:
         self._children: dict[int, set[asyncio.Task[Any]]] = {}
         self._closing = False
 
-    async def start(self, spec_id: int, user_id: str, responder: Responder, seed: int) -> int:
+    async def start(
+        self,
+        spec_id: int,
+        user_id: str,
+        responder: Responder,
+        seed: int,
+        *,
+        mode: RunMode = RunMode.training,
+        approval_policy: ApprovalPolicy = ApprovalPolicy.manual,
+        benchmark_id: int | None = None,
+    ) -> int:
         services = self.services
         if self._closing:
             raise RunnerUnavailable("Runner is shutting down")
         if services is None or responder not in services.responders:
             raise RunnerUnavailable("Runner integrations are not configured")
-        task = asyncio.create_task(self._start_owned(spec_id, user_id, responder, seed, services))
+        task = asyncio.create_task(
+            self._start_owned(
+                spec_id, user_id, responder, seed, services, mode, approval_policy, benchmark_id
+            )
+        )
         self._starts.add(task)
         task.add_done_callback(self._start_done)
         return await asyncio.shield(task)
@@ -93,10 +128,28 @@ class ScenarioRunner:
             task.exception()
 
     async def _start_owned(
-        self, spec_id: int, user_id: str, responder: Responder, seed: int, services: RunnerServices
+        self,
+        spec_id: int,
+        user_id: str,
+        responder: Responder,
+        seed: int,
+        services: RunnerServices,
+        mode: RunMode,
+        approval_policy: ApprovalPolicy,
+        benchmark_id: int | None,
     ) -> int:
         run_id, command_count, deadline = await run_in_threadpool(
-            run_lock.claim, spec_id, user_id, responder, seed, self.owner, self.timeout
+            run_lock.claim,
+            spec_id,
+            user_id,
+            responder,
+            seed,
+            self.owner,
+            self.timeout,
+            mode=mode,
+            approval_policy=approval_policy,
+            benchmark_id=benchmark_id,
+            tool_calls_cap=services.tool_calls_cap(responder),
         )
         remaining = max(0, (deadline - datetime.now(UTC)).total_seconds())
         task = asyncio.create_task(
@@ -242,6 +295,13 @@ class ScenarioRunner:
             await services.referee.grade(run_id)
         except Exception:
             log.exception("Grading for run %s remains pending", run_id)
+        if services.postmortem is None:
+            return
+        try:
+            await services.postmortem(run_id)
+        except Exception:
+            # A missing postmortem never affects the run's outcome or the environment lock.
+            log.exception("Postmortem for run %s was not written", run_id)
 
     def _inject(self, run_id: int, sequence: int, gate: ApprovalGate) -> bool:
         with SessionLocal.begin() as db:

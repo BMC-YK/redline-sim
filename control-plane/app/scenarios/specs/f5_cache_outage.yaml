@@ -1,0 +1,10 @@
+slug: cache-outage-v1
+title: Redis cache outage
+difficulty: hard
+learning_goal: Diagnose a cache outage without conflating it with a slow dependency.
+fault:
+  kind: f5_cache_outage
+alert_text: Checkout latency spiked across every service.
+answer_key:
+  true_cause: Redis is unreachable, so every request falls through to the database.
+  correct_fix: restart_redis

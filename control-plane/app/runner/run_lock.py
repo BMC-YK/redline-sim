@@ -1,6 +1,7 @@
 """Durable reservation and lifecycle state for the shared environment."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -20,6 +21,7 @@ from app.db.models import (
 from app.db.session import SessionLocal
 from app.gate.approval_gate import lock_target_writes
 from app.referee.journal import freeze_cutoff, initialize
+from app.responders.budgets import default_tool_calls_cap
 from app.scenarios.spec import ScenarioDefinition
 
 RESET_OWNER = "environment-reset"
@@ -31,6 +33,10 @@ class EnvironmentBusy(Exception):
 
 class ScenarioUnavailable(Exception):
     pass
+
+
+class RecoveryRequired(Exception):
+    """The run's cleanup failed and needs an operator to recover it."""
 
 
 def reservation(db: Session, *, lock: bool = False) -> RunReservation | None:
@@ -48,7 +54,17 @@ def active_run_id(user_id: str) -> int | None:
 
 
 def claim(
-    spec_id: int, user_id: str, responder: Responder, seed: int, owner: str, timeout: float
+    spec_id: int,
+    user_id: str,
+    responder: Responder,
+    seed: int,
+    owner: str,
+    timeout: float,
+    *,
+    mode: RunMode = RunMode.training,
+    approval_policy: ApprovalPolicy = ApprovalPolicy.manual,
+    benchmark_id: int | None = None,
+    tool_calls_cap: int | None | Literal["default"] = "default",
 ) -> tuple[int, int, datetime]:
     with SessionLocal.begin() as db:
         db.execute(insert(RunReservation).values(slot=1).on_conflict_do_nothing())
@@ -65,12 +81,16 @@ def claim(
         now = datetime.now(UTC)
         run = Run(
             spec_id=spec_id,
+            benchmark_id=benchmark_id,
             created_by=user_id,
             responder=responder,
             seed=seed,
-            mode=RunMode.training,
-            approval_policy=ApprovalPolicy.manual,
+            mode=mode,
+            approval_policy=approval_policy,
             started_at=now,
+            tool_calls_cap=default_tool_calls_cap(responder)
+            if tool_calls_cap == "default"
+            else tool_calls_cap,
         )
         db.add(run)
         db.flush()
@@ -231,6 +251,31 @@ def finish_reset(run_id: int | None) -> None:
                 .values(reverted_at=now)
             )
         release(lease)
+
+
+# None while the run is still active. Its final status once finished. Raises
+# RecoveryRequired if cleanup failed and needs an operator, so a caller
+# polling for completion (e.g. the benchmark runner) does not wait forever.
+def outcome(run_id: int) -> RunStatus | None:
+    with SessionLocal() as db:
+        run = db.get(Run, run_id)
+        assert run is not None
+        if run.status is not RunStatus.running:
+            return run.status
+        lease = reservation(db)
+        if lease is not None and lease.run_id == run_id and lease.phase == "recovery_required":
+            raise RecoveryRequired(run_id)
+        return None
+
+
+# Raises RecoveryRequired if the slot is held by a run whose cleanup failed.
+# A caller waiting out EnvironmentBusy (e.g. the benchmark runner) uses this
+# to give up instead of retrying against a slot only an operator can free.
+def raise_if_recovery_required() -> None:
+    with SessionLocal() as db:
+        lease = reservation(db)
+        if lease is not None and lease.run_id is not None and lease.phase == "recovery_required":
+            raise RecoveryRequired(lease.run_id)
 
 
 def take_for_recovery(run_id: int, expected_owner: str, new_owner: str) -> None:

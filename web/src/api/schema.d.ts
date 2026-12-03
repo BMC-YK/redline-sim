@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pending Actions */
+        get: operations["pending_actions_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/actions/runs/{run_id}/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Saved Event */
+        get: operations["saved_event_actions_runs__run_id__events__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/actions/{action_id}/decision": {
         parameters: {
             query?: never;
@@ -15,6 +49,24 @@ export interface paths {
         put?: never;
         /** Decide */
         post: operations["decide_actions__action_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/benchmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Benchmarks */
+        get: operations["list_benchmarks_benchmarks_get"];
+        put?: never;
+        /** Start Benchmark */
+        post: operations["start_benchmark_benchmarks_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -141,6 +193,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Progress */
+        get: operations["progress_runs__run_id__progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/report": {
         parameters: {
             query?: never;
@@ -233,6 +302,45 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** BenchmarkOut */
+        BenchmarkOut: {
+            /** Id */
+            id: number;
+            status: components["schemas"]["BenchmarkStatus"];
+            /** Spec Ids */
+            spec_ids: number[];
+            /** Responders */
+            responders: components["schemas"]["Responder"][];
+            /** Repeats */
+            repeats: number;
+            /** Runs */
+            runs: components["schemas"]["RunResult"][];
+        };
+        /**
+         * BenchmarkStatus
+         * @enum {string}
+         */
+        BenchmarkStatus: "pending" | "running" | "completed" | "failed";
+        /** ConfigSnapshot */
+        ConfigSnapshot: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "config";
+            values: components["schemas"]["ConfigValues"];
+        };
+        /** ConfigValues */
+        ConfigValues: {
+            /** Pool Size */
+            pool_size?: number;
+            /** Timeout Ms */
+            timeout_ms?: number;
+            /** Fallback Enabled */
+            fallback_enabled?: boolean;
+            /** Fallback */
+            fallback?: boolean;
+        };
         /** DecisionIn */
         DecisionIn: {
             /**
@@ -242,6 +350,16 @@ export interface components {
             verdict: "approve" | "deny";
             /** Reason */
             reason?: string | null;
+        };
+        /** Deployment */
+        Deployment: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "deploy";
+            /** Version */
+            version: string;
         };
         /**
          * Difficulty
@@ -285,6 +403,73 @@ export interface components {
             id: number;
             /** Title */
             title: string;
+        };
+        /** Log */
+        Log: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "log";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "debug" | "info" | "warning" | "error";
+            /** Message */
+            message: string;
+            /** Context */
+            context?: (components["schemas"]["Deployment"] | components["schemas"]["ConfigSnapshot"]) | null;
+        };
+        /** Metric */
+        Metric: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "metric";
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
+            /** Value */
+            value: number;
+        };
+        /** PendingActionOut */
+        PendingActionOut: {
+            /** Id */
+            id: number;
+            /** Run Id */
+            run_id: number;
+            /** Command */
+            command: string;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /** Risk */
+            risk: string;
+            /** Reasoning */
+            reasoning: string | null;
+            /** Cited Event Ids */
+            cited_event_ids: number[];
+            /**
+             * Status
+             * @default pending
+             * @constant
+             */
+            status: "pending";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Deadline
+             * Format: date-time
+             */
+            deadline: string;
         };
         /**
          * Responder
@@ -331,6 +516,38 @@ export interface components {
          * @enum {string}
          */
         RunMode: "training" | "benchmark";
+        /** RunProgress */
+        RunProgress: {
+            /** Run Id */
+            run_id: number;
+            status: components["schemas"]["RunStatus"];
+            /**
+             * Server Time
+             * Format: date-time
+             */
+            server_time: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Execution Ended At */
+            execution_ended_at: string | null;
+            /** Detection Seconds */
+            detection_seconds: number | null;
+            /** Mitigation Seconds */
+            mitigation_seconds: number | null;
+            /** Time Cap Seconds */
+            time_cap_seconds: number | null;
+            /** Tool Calls Used */
+            tool_calls_used: number | null;
+            /** Tool Calls Cap */
+            tool_calls_cap?: number | null;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Cost Cap Usd */
+            cost_cap_usd?: number | null;
+        };
         /** RunReport */
         RunReport: {
             /** Id */
@@ -342,10 +559,37 @@ export interface components {
              */
             ended_at: string;
             responder: components["schemas"]["Responder"];
+            mode: components["schemas"]["RunMode"];
             /** Diagnosis */
             diagnosis: string | null;
             answer_key: components["schemas"]["AnswerKey"] | null;
             metrics: components["schemas"]["ResponderMetrics"] | null;
+            /** Grading Pending */
+            grading_pending: boolean;
+            /** Trainee Decisions */
+            trainee_decisions: components["schemas"]["TraineeDecisionReport"][];
+        };
+        /** RunResult */
+        RunResult: {
+            /** Run Id */
+            run_id: number;
+            /** Spec Id */
+            spec_id: number;
+            responder: components["schemas"]["Responder"];
+            /** Seed */
+            seed: number;
+            /** Status */
+            status: string;
+            /** Recovered */
+            recovered: boolean | null;
+            /** Responder Score */
+            responder_score: number | null;
+            /** Time To Detect S */
+            time_to_detect_s: number | null;
+            /** Time To Mitigate S */
+            time_to_mitigate_s: number | null;
+            /** Cost Usd */
+            cost_usd: string | null;
         };
         /** RunState */
         RunState: {
@@ -370,6 +614,15 @@ export interface components {
             title: string;
             difficulty: components["schemas"]["Difficulty"];
         };
+        /** StartBenchmark */
+        StartBenchmark: {
+            /** Spec Ids */
+            spec_ids: number[];
+            /** Responders */
+            responders: components["schemas"]["Responder"][];
+            /** Repeats */
+            repeats: number;
+        };
         /** StartRun */
         StartRun: {
             /** Spec Id */
@@ -388,6 +641,45 @@ export interface components {
              */
             approval_policy: "manual";
         };
+        /** TelemetryEvent */
+        TelemetryEvent: {
+            /** Run Id */
+            run_id: number;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "storefront" | "orders" | "inventory";
+            /** Data */
+            data: components["schemas"]["Metric"] | components["schemas"]["Log"];
+            /**
+             * Type
+             * @default telemetry
+             * @constant
+             */
+            type: "telemetry";
+            /** Id */
+            id: number;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+        };
+        /** TraineeDecisionReport */
+        TraineeDecisionReport: {
+            /** Id */
+            id: number;
+            /** Command */
+            command: string;
+            verdict: components["schemas"]["Verdict"];
+            /** Correct */
+            correct: boolean | null;
+            /** Grade Reason */
+            grade_reason: string;
+            /** Trainee Reason */
+            trainee_reason: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -401,8 +693,13 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * Verdict
+         * @enum {string}
+         */
+        Verdict: "approve" | "deny" | "timeout" | "auto_approve";
         /** ConfigSnapshot */
-        ConfigSnapshot: {
+        "$defs-ConfigSnapshot": {
             /**
              * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -410,18 +707,8 @@ export interface components {
             kind: "config";
             values: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigValues"];
         };
-        /** Deployment */
-        Deployment: {
-            /**
-             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
-             * @enum {string}
-             */
-            kind: "deploy";
-            /** Version */
-            version: string;
-        };
         /** Log */
-        Log: {
+        "$defs-Log": {
             /**
              * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -437,21 +724,6 @@ export interface components {
             /** Context */
             context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
         };
-        /** Metric */
-        Metric: {
-            /**
-             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
-             * @enum {string}
-             */
-            kind: "metric";
-            /**
-             * Name
-             * @enum {string}
-             */
-            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
-            /** Value */
-            value: number;
-        };
     };
     responses: never;
     parameters: never;
@@ -461,6 +733,69 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    pending_actions_actions_get: {
+        parameters: {
+            query: {
+                run_id: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingActionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    saved_event_actions_runs__run_id__events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     decide_actions__action_id__decision_post: {
         parameters: {
             query?: never;
@@ -483,6 +818,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_benchmarks_benchmarks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchmarkOut"][];
+                };
+            };
+        };
+    };
+    start_benchmark_benchmarks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBenchmark"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchmarkOut"];
                 };
             };
             /** @description Validation Error */
@@ -713,6 +1101,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    progress_runs__run_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunProgress"];
                 };
             };
             /** @description Validation Error */
