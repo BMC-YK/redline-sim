@@ -18,6 +18,7 @@ from app.llm.client import (
     ModelRates,
     OpenAILLMClient,
     RetryPolicy,
+    parse_model_rates,
 )
 from app.llm.fake_client import FakeLLMClient
 
@@ -391,3 +392,23 @@ def test_real_and_fake_reject_coercible_structured_output() -> None:
                     await client.generate_structured("x", Count, model="test", max_output_tokens=32)
 
     asyncio.run(verify())
+
+
+def test_model_rates_come_from_json() -> None:
+    assert parse_model_rates("") == {}
+    rates = parse_model_rates('{"m": {"input": 1.25, "cached_input": 0.125, "output": 10}}')
+    assert rates == {"m": ModelRates(Decimal("1.25"), Decimal("0.125"), Decimal("10"))}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "[]",
+        "not json",
+        '{"m": {"input": 1}}',
+        '{"m": {"input": -1, "cached_input": 0, "output": 0}}',
+    ],
+)
+def test_bad_model_rates_are_rejected(raw: str) -> None:
+    with pytest.raises(ValueError):
+        parse_model_rates(raw)

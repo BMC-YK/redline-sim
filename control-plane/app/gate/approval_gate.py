@@ -325,8 +325,12 @@ async def auto_deny_loop(
     """Background task: every `interval` seconds, deny overdue pending actions.
     Start it with asyncio.create_task() in the app's lifespan."""
     while True:
-        await asyncio.to_thread(_expire_once, gate, session_factory)
         await asyncio.sleep(interval)
+        try:
+            await asyncio.to_thread(_expire_once, gate, session_factory)
+        except Exception:
+            # One failed sweep (e.g. the database blipped) must not end auto-deny for good.
+            log.exception("auto-deny sweep failed")
 
 
 def _expire_once(gate: ApprovalGate, session_factory: Callable[[], Session]) -> None:
