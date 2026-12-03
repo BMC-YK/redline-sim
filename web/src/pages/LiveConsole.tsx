@@ -3,6 +3,7 @@ import { useParams } from "react-router";
 import { FirebaseSession } from "../auth/firebase";
 import HealthTiles from "../components/HealthTiles";
 import RunControls from "../components/RunControls";
+import RunBudgets from "../components/RunBudgets";
 import { useRunEvents } from "../hooks/useRunEvents";
 import { usePendingActions } from "../hooks/usePendingActions";
 import EvidenceCard from "../components/EvidenceCard";
@@ -25,6 +26,7 @@ function EventFeed({ runId, token }: { runId: string; token: string }) {
   return (
     <>
       <RunControls runId={runId} token={token} />
+      <RunBudgets runId={runId} token={token} />
       <HealthTiles metrics={latestMetrics} stale={connection !== "live" || gap} />
       <section aria-label="Pending approvals">
         <p role="status">{notice}</p>

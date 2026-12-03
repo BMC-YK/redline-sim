@@ -453,3 +453,20 @@ To run the PostgreSQL telemetry tests, point `TELEMETRY_TEST_DATABASE_URL` at a 
 
 
 The FastAPI server that runs on Cloud Run and orchestrates every drill. It serves the REST API and the live SSE stream, receives telemetry from the target app, and hosts the in-process Event Bus. Inside it, the Runner starts and stops runs, the Approval Gate is the only code allowed to change the target, and the Referee holds the answer key, grades responders and trainees, and guarantees cleanup. It also contains the three responders (runbook bot, single agent, 3-agent team), the Red Director and its validator, the Scribe that writes postmortems, the benchmark runner, and the database models and migrations.
+
+
+### Progress tool-call budgets
+
+The owner-scoped `GET /runs/{run_id}/progress` reports the tool-call cap saved
+when the runner claims the run. Built-in defaults share the execution definitions:
+single-agent and runbook use `ResponderLimits` (10); the team uses one triage
+budget plus three investigation/remediation budgets (26 total).
+
+When configuring a strategy with custom limits, pass that same strategy instance
+in `RunnerServices.responder_budgets` under its `Responder` key. Its
+`max_tool_calls` property supplies the run-wide cap; custom unlimited strategies
+explicitly return `None`. This snapshots overrides before execution, so later
+configuration changes do not change completed runs. Existing callback-only wiring
+uses the built-in defaults. The migration backfills pre-snapshot runs with the
+built-in limits; historical custom overrides were not stored and cannot be recovered.
+USD usage and the unconfigured/null cost cap are unchanged.

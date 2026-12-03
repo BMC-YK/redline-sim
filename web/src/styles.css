@@ -149,6 +149,23 @@ button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
   .launcher-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
+.run-budgets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-block: 1rem; }
+.budget-panel { padding: 1.25rem; border: 1px solid #d9dee7; border-radius: 0.5rem; background: #fff; min-width: 0; }
+.budget-panel h2 { font-size: 1.25rem; margin: 0 0 0.75rem; }
+.budget-panel h3 { font-size: 1rem; margin: 0; }
+.budget-note, .budget-state { color: #46566c; font-size: 0.875rem; }
+.incident-timers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.timer-value { font-size: clamp(1.5rem, 4vw, 2.5rem); font-weight: 750; margin-block: 0.5rem; font-variant-numeric: tabular-nums; }
+.budget-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.35rem; font-variant-numeric: tabular-nums; }
+.budget-track { height: 0.6rem; background: #e4e8ee; border-radius: 0.25rem; overflow: hidden; }
+.budget-fill { height: 100%; background: #206548; }
+.budget-state { margin-top: 0.25rem; }
+.budget-item[data-level="warning"] .budget-fill { background: #956000; }
+.budget-item[data-level="warning"] .budget-state { color: #795000; }
+.budget-item[data-level="critical"] .budget-fill, .budget-item[data-level="capped"] .budget-fill { background: #a92236; }
+.budget-item[data-level="critical"] .budget-state, .budget-item[data-level="capped"] .budget-state { color: #a92236; font-weight: 650; }
+@media (max-width: 44rem) { .run-budgets { grid-template-columns: minmax(0, 1fr); } }
+
 .evidence-card {
   box-sizing: border-box;
   width: min(42rem, calc(100% - 2rem));

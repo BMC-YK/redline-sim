@@ -80,6 +80,10 @@ class RunbookResponder:
     def __init__(self, limits: ResponderLimits | None = None) -> None:
         self.limits = limits or ResponderLimits()
 
+    @property
+    def max_tool_calls(self) -> int:
+        return self.limits.max_tool_calls
+
     async def respond(self, incident: str, tools: ResponderTools) -> ResponderResult:
         calls = _Budget(self.limits.max_tool_calls)
         try:

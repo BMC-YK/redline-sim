@@ -192,6 +192,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Progress */
+        get: operations["progress_runs__run_id__progress_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/report": {
         parameters: {
             query?: never;
@@ -522,6 +539,38 @@ export interface components {
          * @enum {string}
          */
         RunMode: "training" | "benchmark";
+        /** RunProgress */
+        RunProgress: {
+            /** Run Id */
+            run_id: number;
+            status: components["schemas"]["RunStatus"];
+            /**
+             * Server Time
+             * Format: date-time
+             */
+            server_time: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Execution Ended At */
+            execution_ended_at: string | null;
+            /** Detection Seconds */
+            detection_seconds: number | null;
+            /** Mitigation Seconds */
+            mitigation_seconds: number | null;
+            /** Time Cap Seconds */
+            time_cap_seconds: number | null;
+            /** Tool Calls Used */
+            tool_calls_used: number | null;
+            /** Tool Calls Cap */
+            tool_calls_cap?: number | null;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Cost Cap Usd */
+            cost_cap_usd?: number | null;
+        };
         /** RunReport */
         RunReport: {
             /** Id */
@@ -1045,6 +1094,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    progress_runs__run_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunProgress"];
                 };
             };
             /** @description Validation Error */

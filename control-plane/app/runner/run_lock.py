@@ -1,6 +1,7 @@
 """Durable reservation and lifecycle state for the shared environment."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -20,6 +21,7 @@ from app.db.models import (
 from app.db.session import SessionLocal
 from app.gate.approval_gate import lock_target_writes
 from app.referee.journal import freeze_cutoff, initialize
+from app.responders.budgets import default_tool_calls_cap
 from app.scenarios.spec import ScenarioDefinition
 
 RESET_OWNER = "environment-reset"
@@ -62,6 +64,7 @@ def claim(
     mode: RunMode = RunMode.training,
     approval_policy: ApprovalPolicy = ApprovalPolicy.manual,
     benchmark_id: int | None = None,
+    tool_calls_cap: int | None | Literal["default"] = "default",
 ) -> tuple[int, int, datetime]:
     with SessionLocal.begin() as db:
         db.execute(insert(RunReservation).values(slot=1).on_conflict_do_nothing())
@@ -85,6 +88,9 @@ def claim(
             mode=mode,
             approval_policy=approval_policy,
             started_at=now,
+            tool_calls_cap=default_tool_calls_cap(responder)
+            if tool_calls_cap == "default"
+            else tool_calls_cap,
         )
         db.add(run)
         db.flush()
