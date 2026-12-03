@@ -40,7 +40,8 @@ are shown in creation order and retain their original deadlines.
 
 The card displays the command, exact settings, risk, reasoning, and clickable
 citations. Citations preview the matching telemetry or alert in the current
-100-event buffer; older references are explicitly marked unavailable. The
+100-event buffer; older references load from the owner-scoped saved-run endpoint
+and are cached in the card, with loading, not-found, and retry states. The
 Agent Timeline component is currently a placeholder, so no timeline contract is
 invented. The native modal dialog traps focus and restores it on close.
 

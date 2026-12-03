@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import type { components } from "../api/schema";
 import type { RunEvent } from "../api/sse";
 import type { PendingAction } from "../hooks/usePendingActions";
 
@@ -20,6 +21,9 @@ export default function EvidenceCard({ action, token, events, unavailable, onDis
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<number>();
+  const [savedEvents, setSavedEvents] = useState<Record<number, RunEvent | components["schemas"]["TelemetryEvent"]>>({});
+  const [evidenceStatus, setEvidenceStatus] = useState("");
+  const evidenceRequest = useRef<AbortController | null>(null);
   const [deadline] = useState(() => {
     const supplied = Date.parse(action.deadline);
     const created = Date.parse(action.created_at);
@@ -37,6 +41,7 @@ export default function EvidenceCard({ action, token, events, unavailable, onDis
     return () => {
       window.clearInterval(timer);
       request.current?.abort();
+      evidenceRequest.current?.abort();
       modal?.close();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
@@ -73,8 +78,45 @@ export default function EvidenceCard({ action, token, events, unavailable, onDis
     }
   }
 
-  const evidence = events.find((event) => event.type === "telemetry" && event.id === selected)
-    ?? events.find((event) => event.type === "alert" && event.telemetry_id === selected);
+  function liveEvidence(id: number) {
+    return events.find((event) => event.type === "telemetry" && event.id === id)
+      ?? events.find((event) => event.type === "alert" && event.telemetry_id === id);
+  }
+
+  async function selectEvidence(id: number) {
+    evidenceRequest.current?.abort();
+    setSelected(id);
+    setEvidenceStatus("");
+    const cached = liveEvidence(id) ?? savedEvents[id];
+    if (cached) {
+      setSavedEvents((previous) => ({ ...previous, [id]: cached }));
+      return;
+    }
+    const controller = new AbortController();
+    evidenceRequest.current = controller;
+    setEvidenceStatus("Loading saved event...");
+    try {
+      const { data, response } = await api.GET("/actions/runs/{run_id}/events/{event_id}", {
+        params: { path: { run_id: action.run_id, event_id: id } },
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        redirect: "error",
+      });
+      if (controller.signal.aborted) return;
+      if (response.ok && data) {
+        setSavedEvents((previous) => ({ ...previous, [id]: data }));
+        setEvidenceStatus("");
+      } else {
+        setEvidenceStatus(response.status === 404
+          ? "This event was not found in the saved run."
+          : "Could not load this event. Click the citation to retry.");
+      }
+    } catch {
+      if (!controller.signal.aborted) setEvidenceStatus("Could not load this event. Click the citation to retry.");
+    }
+  }
+
+  const evidence = selected === undefined ? undefined : liveEvidence(selected) ?? savedEvents[selected];
 
   return (
     <dialog ref={dialog} className="evidence-card" aria-labelledby="evidence-heading"
@@ -107,13 +149,13 @@ export default function EvidenceCard({ action, token, events, unavailable, onDis
         <h3 id="citations-heading">Cited Events</h3>
         <div className="evidence-citations">
           {[...new Set(action.cited_event_ids)].map((id) => <button type="button" key={id}
-            aria-pressed={selected === id} onClick={() => setSelected(id)}>Event #{id}</button>)}
+            aria-pressed={selected === id} onClick={() => void selectEvidence(id)}>Event #{id}</button>)}
         </div>
         {action.cited_event_ids.length === 0 && <p>No evidence was cited.</p>}
         {selected !== undefined && <div className="evidence-preview" aria-live="polite">
           <h4>Event #{selected}</h4>
           {evidence ? <pre>{JSON.stringify(evidence, null, 2)}</pre>
-            : <p>This event is not in the console’s latest 100 events. Its saved reference is #{selected}; details are unavailable here.</p>}
+            : <p role="status">{evidenceStatus}</p>}
         </div>}
       </section>
       <label className="evidence-reason">Optional reason

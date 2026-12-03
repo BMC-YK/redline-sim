@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.auth import current_user_id
-from app.db.models import Action, ActionStatus, Run, RunStatus, Verdict
+from app.bus.events import TelemetryEvent
+from app.db.models import Action, ActionStatus, Run, RunStatus, Telemetry, Verdict
 from app.db.session import get_db
 from app.gate.approval_gate import (
     ActionNotFoundError,
@@ -88,6 +89,31 @@ def pending_actions(
             .order_by(Action.created_at, Action.id)
         )
     ]
+
+
+@router.get("/runs/{run_id}/events/{event_id}", response_model=TelemetryEvent)
+def saved_event(
+    run_id: int,
+    event_id: int,
+    user_id: Annotated[str, Depends(current_user_id)],
+    db: Annotated[Session, Depends(get_db)],
+) -> TelemetryEvent:
+    row = db.scalar(
+        select(Telemetry)
+        .join(Run, Run.id == Telemetry.run_id)
+        .where(Telemetry.run_id == run_id, Telemetry.id == event_id, Run.created_by == user_id)
+    )
+    if row is None:
+        raise HTTPException(404, "event not found")
+    return TelemetryEvent.model_validate(
+        {
+            "id": row.id,
+            "run_id": row.run_id,
+            "service": row.service,
+            "recorded_at": row.recorded_at,
+            "data": {**row.data, "kind": row.kind.value},
+        }
+    )
 
 
 @router.post("/{action_id}/decision", response_model=ActionOut)
