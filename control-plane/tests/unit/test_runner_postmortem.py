@@ -28,6 +28,9 @@ class Referee:
             raise RuntimeError("grading failed")
         return True
 
+    async def verify_reset(self, run_id: int | None) -> bool:
+        return True
+
 
 class Traffic:
     async def start(self, run_id: int) -> None: ...

@@ -106,6 +106,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Run Report */
+        get: operations["get_run_report_runs__run_id__report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ingest": {
         parameters: {
             query?: never;
@@ -170,6 +187,17 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** AnswerKey */
+        AnswerKey: {
+            /** True Cause */
+            true_cause: string;
+            /** Correct Fix */
+            correct_fix: string;
+            /** Decoy Explanations */
+            decoy_explanations?: {
+                [key: string]: string;
+            };
+        };
         /** DecisionIn */
         DecisionIn: {
             /**
@@ -203,10 +231,57 @@ export interface components {
          * @enum {string}
          */
         Responder: "single" | "multi" | "runbook";
+        /** ResponderMetrics */
+        ResponderMetrics: {
+            /** Recovered */
+            recovered: boolean | null;
+            /** Time To Detect S */
+            time_to_detect_s: number | null;
+            /** Time To Mitigate S */
+            time_to_mitigate_s: number | null;
+            /** R Diagnosis Correct */
+            r_diagnosis_correct: boolean | null;
+            /** Decoys Followed */
+            decoys_followed: number | null;
+            /** Wasted Fixes */
+            wasted_fixes: number | null;
+            /** Tool Calls */
+            tool_calls: number | null;
+            /** Cost Usd */
+            cost_usd: string | null;
+            /** Responder Score */
+            responder_score: number | null;
+        };
         /** RunId */
         RunId: {
             /** Id */
             id: number;
+        };
+        /**
+         * RunMode
+         * @enum {string}
+         */
+        RunMode: "training" | "benchmark";
+        /** RunReport */
+        RunReport: {
+            /** Id */
+            id: number;
+            status: components["schemas"]["RunStatus"];
+            /**
+             * Ended At
+             * Format: date-time
+             */
+            ended_at: string;
+            responder: components["schemas"]["Responder"];
+            mode: components["schemas"]["RunMode"];
+            /** Diagnosis */
+            diagnosis: string | null;
+            answer_key: components["schemas"]["AnswerKey"] | null;
+            metrics: components["schemas"]["ResponderMetrics"] | null;
+            /** Grading Pending */
+            grading_pending: boolean;
+            /** Trainee Decisions */
+            trainee_decisions: components["schemas"]["TraineeDecisionReport"][];
         };
         /** RunState */
         RunState: {
@@ -249,6 +324,20 @@ export interface components {
              */
             approval_policy: "manual";
         };
+        /** TraineeDecisionReport */
+        TraineeDecisionReport: {
+            /** Id */
+            id: number;
+            /** Command */
+            command: string;
+            verdict: components["schemas"]["Verdict"];
+            /** Correct */
+            correct: boolean | null;
+            /** Grade Reason */
+            grade_reason: string;
+            /** Trainee Reason */
+            trainee_reason: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -261,6 +350,30 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * Verdict
+         * @enum {string}
+         */
+        Verdict: "approve" | "deny" | "timeout" | "auto_approve";
+        /** ConfigSnapshot */
+        ConfigSnapshot: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "config";
+            values: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigValues"];
+        };
+        /** Deployment */
+        Deployment: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "deploy";
+            /** Version */
+            version: string;
         };
         /** Log */
         Log: {
@@ -276,6 +389,8 @@ export interface components {
             level: "debug" | "info" | "warning" | "error";
             /** Message */
             message: string;
+            /** Context */
+            context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
         };
         /** Metric */
         Metric: {
@@ -480,6 +595,37 @@ export interface operations {
             };
         };
     };
+    get_run_report_runs__run_id__report_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ingest_ingest_post: {
         parameters: {
             query?: never;
@@ -500,6 +646,36 @@ export interface operations {
                     /** Data */
                     data: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Metric"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Log"];
                     $defs: {
+                        /** ConfigSnapshot */
+                        ConfigSnapshot: {
+                            /**
+                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+                             * @enum {string}
+                             */
+                            kind: "config";
+                            values: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigValues"];
+                        };
+                        /** ConfigValues */
+                        ConfigValues: {
+                            /** Pool Size */
+                            pool_size?: number;
+                            /** Timeout Ms */
+                            timeout_ms?: number;
+                            /** Fallback Enabled */
+                            fallback_enabled?: boolean;
+                            /** Fallback */
+                            fallback?: boolean;
+                        };
+                        /** Deployment */
+                        Deployment: {
+                            /**
+                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+                             * @enum {string}
+                             */
+                            kind: "deploy";
+                            /** Version */
+                            version: string;
+                        };
                         /** Log */
                         Log: {
                             /**
@@ -514,6 +690,8 @@ export interface operations {
                             level: "debug" | "info" | "warning" | "error";
                             /** Message */
                             message: string;
+                            /** Context */
+                            context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
                         };
                         /** Metric */
                         Metric: {

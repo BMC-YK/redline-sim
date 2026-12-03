@@ -194,6 +194,7 @@ class Run(Base):
     seed: Mapped[int]
     started_at: Mapped[datetime] = mapped_column(server_default=func.now())
     ended_at: Mapped[datetime | None]
+    responder_diagnosis: Mapped[str | None] = mapped_column(Text)
 
     spec: Mapped[ScenarioSpec] = relationship(back_populates="runs")
     benchmark: Mapped[Benchmark | None] = relationship(back_populates="runs")
@@ -351,6 +352,8 @@ class RefereeRecord(Base):
     cutoff: Mapped[datetime | None]
     recovered_before_restore: Mapped[bool | None]
     baseline_verified_at: Mapped[datetime | None]
+    # The last post-run health check (app.referee.health_probe.HealthReport), pass or fail.
+    health: Mapped[dict[str, Any] | None]
     scored_at: Mapped[datetime | None]
 
 

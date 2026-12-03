@@ -148,3 +148,28 @@ button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 @media (max-width: 44rem) {
   .launcher-layout { grid-template-columns: minmax(0, 1fr); }
 }
+
+.debrief-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.debrief-comparison dd,
+.debrief-metrics dd { margin: 0; overflow-wrap: anywhere; }
+.debrief-comparison dt { margin-top: 0.75rem; font-weight: 650; }
+.debrief-comparison p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.debrief-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 1rem;
+}
+.debrief-metrics dt { color: #46566c; }
+
+.debrief-section { margin-top: 1rem; }
+.debrief-section li + li,
+.debrief-section dl > div + div { margin-top: 0.75rem; }
+.debrief-section li p { margin: 0.25rem 0; overflow-wrap: anywhere; }
+.debrief-section dt { font-weight: 650; }
+.debrief-section dd { margin: 0; overflow-wrap: anywhere; }

@@ -2,6 +2,9 @@
 its settings and the Gate's idempotency key. A reversible fix's ``undo`` sends ``<name>/undo``.
 """
 
+from dataclasses import dataclass
+
+from app.bus.events import Service
 from app.commands.base import Command
 from app.db.models import ActionRisk
 from app.target.client import TargetClient
@@ -50,3 +53,39 @@ class RestartRedis(Command):
 
     name = "restart_redis"
     risk = ActionRisk.high
+
+
+# Concrete class identity prevents an unrelated command from spoofing a remedy name.
+REMEDIATION_COMMANDS = (
+    RevertOrdersDbConfig,
+    EnableOrdersTimeoutFallback,
+    RollbackDeployment,
+    DisableLeakAndRestart,
+    RestartRedis,
+)
+
+
+@dataclass(frozen=True)
+class Remedy:
+    """What a fix is for, shown to the Remediator; ``services`` is where the problem shows up."""
+
+    command: type[Command]
+    services: tuple[Service, ...]
+    indication: str
+
+
+REMEDIES = (
+    Remedy(RevertOrdersDbConfig, ("orders",), "Orders database pool/configuration failure"),
+    Remedy(
+        RollbackDeployment,
+        ("storefront",),
+        "A bad storefront deployment breaking its calls to orders (checkout errors)",
+    ),
+    Remedy(DisableLeakAndRestart, ("inventory",), "Inventory memory leak and crash loop"),
+    Remedy(
+        EnableOrdersTimeoutFallback,
+        ("orders", "inventory"),
+        "Slow Inventory dependency affecting Orders checkout; enable Orders fallback",
+    ),
+    Remedy(RestartRedis, ("storefront",), "Storefront's Redis cache outage"),
+)
