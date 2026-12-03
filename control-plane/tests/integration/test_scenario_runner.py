@@ -9,12 +9,14 @@ from threading import Event
 from uuid import uuid4
 
 import pytest
+from fastapi import Response
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api.auth import current_user_id
+from app.api.run_progress import progress
 from app.bus.events import AlertEvent
 from app.db.models import ApprovalPolicy, Base, RefereeRecord, Responder, RunMode, User
 from app.gate.approval_gate import ApprovalGate
@@ -283,6 +285,7 @@ def test_interrupted_start_still_has_a_supervisor(
         mode: RunMode = RunMode.training,
         approval_policy: ApprovalPolicy = ApprovalPolicy.manual,
         benchmark_id: int | None = None,
+        tool_calls_cap: int | None = None,
     ) -> tuple[int, int, datetime]:
         value = real_claim(
             ident,
@@ -294,6 +297,7 @@ def test_interrupted_start_still_has_a_supervisor(
             mode=mode,
             approval_policy=approval_policy,
             benchmark_id=benchmark_id,
+            tool_calls_cap=tool_calls_cap,
         )
         run_ids.append(value[0])
         committed.set()
@@ -328,6 +332,32 @@ def test_interrupted_start_still_has_a_supervisor(
             wait_phase(client, run_id, "stopped")
     finally:
         app.dependency_overrides.pop(current_user_id, None)
+
+
+@pytest.mark.parametrize(
+    "responder,expected", [(Responder.single, 10), (Responder.runbook, 10), (Responder.multi, 26)]
+)
+def test_progress_reads_selected_responder_cap(
+    database: tuple[sessionmaker[Session], int], responder: Responder, expected: int
+) -> None:
+    sessions, spec_id = database
+    run_id, _, _ = run_lock.claim(spec_id, "owner", responder, 42, "runner", 300)
+    with sessions() as db:
+        result = progress(run_id, "owner", db, Response())
+        assert result.tool_calls_cap == expected
+        assert result.cost_cap_usd is None
+
+
+@pytest.mark.parametrize("cap", [0, 7, None])
+def test_progress_reads_persisted_custom_cap(
+    database: tuple[sessionmaker[Session], int], cap: int | None
+) -> None:
+    sessions, spec_id = database
+    run_id, _, _ = run_lock.claim(
+        spec_id, "owner", Responder.runbook, 42, "runner", 300, tool_calls_cap=cap
+    )
+    with sessions() as db:
+        assert progress(run_id, "owner", db, Response()).tool_calls_cap == cap
 
 
 def test_debrief_reveals_report_only_to_owner_after_run(

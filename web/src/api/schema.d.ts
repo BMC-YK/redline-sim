@@ -55,6 +55,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/benchmarks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Benchmarks */
+        get: operations["list_benchmarks_benchmarks_get"];
+        put?: never;
+        /** Start Benchmark */
+        post: operations["start_benchmark_benchmarks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/environment/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset */
+        post: operations["reset_environment_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scenarios": {
         parameters: {
             query?: never;
@@ -66,6 +101,23 @@ export interface paths {
         get: operations["list_scenarios_scenarios_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/scenarios/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate */
+        post: operations["generate_scenarios_generate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -134,6 +186,23 @@ export interface paths {
         put?: never;
         /** Stop Run */
         post: operations["stop_run_runs__run_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs/{run_id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Progress */
+        get: operations["progress_runs__run_id__progress_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -232,6 +301,45 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** BenchmarkOut */
+        BenchmarkOut: {
+            /** Id */
+            id: number;
+            status: components["schemas"]["BenchmarkStatus"];
+            /** Spec Ids */
+            spec_ids: number[];
+            /** Responders */
+            responders: components["schemas"]["Responder"][];
+            /** Repeats */
+            repeats: number;
+            /** Runs */
+            runs: components["schemas"]["RunResult"][];
+        };
+        /**
+         * BenchmarkStatus
+         * @enum {string}
+         */
+        BenchmarkStatus: "pending" | "running" | "completed" | "failed";
+        /** ConfigSnapshot */
+        ConfigSnapshot: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "config";
+            values: components["schemas"]["ConfigValues"];
+        };
+        /** ConfigValues */
+        ConfigValues: {
+            /** Pool Size */
+            pool_size?: number;
+            /** Timeout Ms */
+            timeout_ms?: number;
+            /** Fallback Enabled */
+            fallback_enabled?: boolean;
+            /** Fallback */
+            fallback?: boolean;
+        };
         /** DecisionIn */
         DecisionIn: {
             /**
@@ -257,6 +365,10 @@ export interface components {
          * @enum {string}
          */
         Difficulty: "easy" | "medium" | "hard";
+        /** GenerateScenarioRequest */
+        GenerateScenarioRequest: {
+            difficulty: components["schemas"]["Difficulty"];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -373,6 +485,38 @@ export interface components {
          * @enum {string}
          */
         RunMode: "training" | "benchmark";
+        /** RunProgress */
+        RunProgress: {
+            /** Run Id */
+            run_id: number;
+            status: components["schemas"]["RunStatus"];
+            /**
+             * Server Time
+             * Format: date-time
+             */
+            server_time: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Execution Ended At */
+            execution_ended_at: string | null;
+            /** Detection Seconds */
+            detection_seconds: number | null;
+            /** Mitigation Seconds */
+            mitigation_seconds: number | null;
+            /** Time Cap Seconds */
+            time_cap_seconds: number | null;
+            /** Tool Calls Used */
+            tool_calls_used: number | null;
+            /** Tool Calls Cap */
+            tool_calls_cap?: number | null;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Cost Cap Usd */
+            cost_cap_usd?: number | null;
+        };
         /** RunReport */
         RunReport: {
             /** Id */
@@ -393,6 +537,28 @@ export interface components {
             grading_pending: boolean;
             /** Trainee Decisions */
             trainee_decisions: components["schemas"]["TraineeDecisionReport"][];
+        };
+        /** RunResult */
+        RunResult: {
+            /** Run Id */
+            run_id: number;
+            /** Spec Id */
+            spec_id: number;
+            responder: components["schemas"]["Responder"];
+            /** Seed */
+            seed: number;
+            /** Status */
+            status: string;
+            /** Recovered */
+            recovered: boolean | null;
+            /** Responder Score */
+            responder_score: number | null;
+            /** Time To Detect S */
+            time_to_detect_s: number | null;
+            /** Time To Mitigate S */
+            time_to_mitigate_s: number | null;
+            /** Cost Usd */
+            cost_usd: string | null;
         };
         /** RunState */
         RunState: {
@@ -416,6 +582,15 @@ export interface components {
             /** Title */
             title: string;
             difficulty: components["schemas"]["Difficulty"];
+        };
+        /** StartBenchmark */
+        StartBenchmark: {
+            /** Spec Ids */
+            spec_ids: number[];
+            /** Responders */
+            responders: components["schemas"]["Responder"][];
+            /** Repeats */
+            repeats: number;
         };
         /** StartRun */
         StartRun: {
@@ -459,6 +634,7 @@ export interface components {
              * Format: date-time
              */
             recorded_at: string;
+        };
         /** TraineeDecisionReport */
         TraineeDecisionReport: {
             /** Id */
@@ -624,6 +800,77 @@ export interface operations {
             };
         };
     };
+    list_benchmarks_benchmarks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchmarkOut"][];
+                };
+            };
+        };
+    };
+    start_benchmark_benchmarks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartBenchmark"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BenchmarkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_environment_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_scenarios_scenarios_get: {
         parameters: {
             query?: never;
@@ -640,6 +887,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScenarioSummary"][];
+                };
+            };
+        };
+    };
+    generate_scenarios_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateScenarioRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScenarioSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -755,6 +1035,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    progress_runs__run_id__progress_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunProgress"];
                 };
             };
             /** @description Validation Error */

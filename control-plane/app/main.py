@@ -12,6 +12,7 @@ from app.api import (
     environment,
     events_sse,
     ingest,
+    run_progress,
     run_reports,
     runs,
     scenarios,
@@ -51,6 +52,7 @@ app.include_router(benchmarks.router)
 app.include_router(environment.router)
 app.include_router(scenarios.router)
 app.include_router(runs.router)
+app.include_router(run_progress.router)
 app.include_router(run_reports.router)
 app.include_router(ingest.router)
 app.include_router(events_sse.router)

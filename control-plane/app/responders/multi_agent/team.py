@@ -27,6 +27,7 @@ from app.llm.agent_loop import StepRecorder, StepState, StopReason
 from app.llm.client import CallMetadata, LLMClient, LLMError, LLMResult
 from app.llm.step_recorder import DatabaseStepRecorder
 from app.responders.alerts import AlertSource, DatabaseAlertSource
+from app.responders.budgets import MAX_CYCLES, TOOL_CALLS, team_tool_calls_cap
 from app.responders.contracts import ResponderResult, ResponderTools
 from app.responders.handoff import Attempt
 from app.responders.multi_agent.first_responder import FirstResponder
@@ -36,8 +37,6 @@ from app.responders.remediation_tools import ProposalResult
 from app.responders.tools import AsyncResponderTools
 from app.responders.tools import ResponderTools as RunTools
 
-MAX_CYCLES = 3
-TOOL_CALLS = {"first_responder": 2, "investigator": 5, "remediator": 3}  # per cycle
 TOKEN_BUDGET = 30_000  # per cycle
 DECISION_WAIT_S = APPROVAL_TIMEOUT_SECONDS + 5  # the Gate auto-denies after 20 s
 DECISION_POLL_S = 1.0
@@ -67,6 +66,10 @@ class TeamResponder:
         self.clock = clock
         self.sleep = sleep
         self.decision_wait_s = decision_wait_s
+
+    @property
+    def max_tool_calls(self) -> int:
+        return team_tool_calls_cap()
 
     async def respond(self, incident: str, tools: ResponderTools) -> ResponderResult:
         if not isinstance(tools, AsyncResponderTools):

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import uuid4
@@ -24,6 +24,7 @@ from app.db.models import (
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate, lock_target_writes
 from app.referee.journal import can_dispatch, mark_dispatched, operation_id
+from app.responders.budgets import ToolCallBudget, default_tool_calls_cap
 from app.responders.contracts import ResponderResult
 from app.runner import run_lock
 
@@ -60,6 +61,16 @@ class RunnerServices:
     traffic: Traffic
     responders: Mapping[Responder, Callable[[int], Awaitable[ResponderResult | None]]]
     referee: Referee
+    # Supply the actual strategy instance for configured/custom responders.
+    responder_budgets: Mapping[Responder, ToolCallBudget] = field(default_factory=dict)
+
+    def tool_calls_cap(self, responder: Responder) -> int | None:
+        budget = self.responder_budgets.get(responder)
+        cap = budget.max_tool_calls if budget is not None else default_tool_calls_cap(responder)
+        if cap is not None and cap < 0:
+            raise ValueError("Tool-call cap must be nonnegative")
+        return cap
+
     # Writes the run's postmortem after grading (the Scribe's ``write``). Optional.
     postmortem: Callable[[int], Awaitable[object]] | None = None
 
@@ -138,6 +149,7 @@ class ScenarioRunner:
             mode=mode,
             approval_policy=approval_policy,
             benchmark_id=benchmark_id,
+            tool_calls_cap=services.tool_calls_cap(responder),
         )
         remaining = max(0, (deadline - datetime.now(UTC)).total_seconds())
         task = asyncio.create_task(

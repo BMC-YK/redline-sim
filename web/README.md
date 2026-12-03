@@ -29,6 +29,47 @@ From `web/`, run `npm run dev:preview` to try the Launcher without a control pla
 
 ## API types and build
 
+### Timers and budget bars
+
+Live Console polls the owner-scoped `GET /runs/{run_id}/progress` endpoint once
+per second, separately from the existing telemetry SSE stream. Timers tick every
+250 ms using server time plus monotonic elapsed browser time, avoiding browser
+wall-clock skew. Errors retain the last snapshot and show a stale-data message.
+
+Both timers measure from `Run.started_at`. Detection uses the recorded score's
+TTD if available, otherwise the first saved alert threshold crossing. Mitigation
+uses the scored TTM if available, otherwise the Referee's execution cutoff only
+when recovery was confirmed before restoration. This is the recorded confirmation
+boundary, not an exact inferred recovery instant. Cleanup completion and a mere
+approved/executed command never count as mitigation. Completed values freeze;
+unconfirmed timers freeze at execution end with “Ended without confirmation”.
+Before timestamps are available they show “Pending start”. Polling continues so
+late scoring can replace provisional durations with final scores.
+
+Execution time uses the actual reservation deadline minus run start as its cap,
+and freezes at the Referee cutoff (or run end). The mounted view retains a known
+time cap when cleanup releases the reservation. Historical runs without a stored
+deadline show “cap unavailable”. No default five-minute cap is guessed.
+
+Tool usage uses the scored count or recorded tool steps, excluding loop journal
+bookkeeping. Cost uses scored USD or the sum of recorded step costs and is labelled
+as a recorded estimate: absent pricing and unreported retries may be excluded.
+No steps/score means usage is unavailable, not zero. Tool-call caps are saved when
+the run starts: the default single-agent/runbook limit is 10; the multi-agent
+team allows 26 across its triage and three investigation/remediation cycles.
+Configured responder overrides are reflected in the saved cap; an explicitly
+unlimited responder returns null. USD cost remains a recorded estimate with no
+configured cap (`cost_cap_usd` is null), not OpenAI account credits.
+
+Bars clamp only their fill to 0–100%; usage labels retain overshoot. Warning starts
+at 75%, critical at 90%, and capped at 100%. A zero cap is treated as already
+reached; missing/nonfinite/negative values show unavailable progress. Progressbars
+expose accessible names and value text, omitting `aria-valuenow` for unknown usage
+or caps. Text labels accompany warning colors, and panels stack on narrow screens.
+
+No frontend test runner, linter, or formatter is configured. Verification uses
+`npm run typecheck` and `npm run build`; no dependencies were added.
+
 ### Evidence Card approvals
 
 Live Console polls the owner-scoped `GET /actions?run_id=...` endpoint once per
