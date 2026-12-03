@@ -1,12 +1,12 @@
 import { useContext, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import {
-  activeBenchmark,
   BenchmarkRequestError,
   listBenchmarks,
   startBenchmark,
   type Benchmark,
 } from "../api/benchmarks";
+import { activeBenchmark, pollBenchmarkResults } from "../api/benchmarkPolling";
 import { listScenarios, type Responder, type Scenario } from "../api/launcher";
 import { FirebaseSession } from "../auth/firebase";
 
@@ -29,6 +29,14 @@ function errorMessage(error: unknown, operation: "load" | "start"): string {
   return operation === "start"
     ? "Couldn’t confirm the benchmark started. Refresh results before trying again."
     : "Couldn’t load benchmark results.";
+}
+
+function isRetryableResultsError(error: unknown): boolean {
+  if (error instanceof BenchmarkRequestError) {
+    return error.status === 408 || error.status === 429 || error.status >= 500;
+  }
+  return error instanceof TypeError ||
+    (error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name));
 }
 
 function toggleChoice<T>(current: T[], value: T, checked: boolean): T[] {
@@ -101,6 +109,7 @@ function BenchmarkWorkspace({ token }: { token: string }) {
   const [refresh, setRefresh] = useState(0);
   const [retryScenarios, setRetryScenarios] = useState(0);
   const submission = useRef<AbortController | null>(null);
+  const hasActiveBenchmark = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -112,28 +121,21 @@ function BenchmarkWorkspace({ token }: { token: string }) {
     return () => controller.abort();
   }, [retryScenarios]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let timer: number | undefined;
-    async function load() {
-      try {
-        const data = await listBenchmarks(token, controller.signal);
-        if (controller.signal.aborted) return;
-        setBenchmarks(data);
-        setResultsError(undefined);
-        if (data.some(activeBenchmark)) {
-          timer = window.setTimeout(() => void load(), 2500);
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) setResultsError(errorMessage(error, "load"));
-      }
-    }
-    void load();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [token, refresh]);
+  useEffect(() => pollBenchmarkResults({
+    load: (signal) => listBenchmarks(token, signal),
+    initiallyActive: hasActiveBenchmark.current,
+    isRetryable: isRetryableResultsError,
+    onResults(data) {
+      hasActiveBenchmark.current = data.some(activeBenchmark);
+      setBenchmarks(data);
+      setResultsError(undefined);
+    },
+    onError(error, retrying) {
+      setResultsError(retrying
+        ? "Couldn’t refresh benchmark results. Retrying…"
+        : errorMessage(error, "load"));
+    },
+  }), [token, refresh]);
 
   useEffect(() => () => submission.current?.abort(), []);
 
@@ -155,6 +157,7 @@ function BenchmarkWorkspace({ token }: { token: string }) {
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      hasActiveBenchmark.current ||= activeBenchmark(benchmark);
       setBenchmarks((current) => [
         ...(current ?? []).filter(({ id }) => id !== benchmark.id),
         benchmark,

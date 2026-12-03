@@ -27,10 +27,6 @@ export type Benchmark = BenchmarkRequest & {
   runs: BenchmarkRun[];
 };
 
-export function activeBenchmark(benchmark: Benchmark): boolean {
-  return benchmark.status === "pending" || benchmark.status === "running";
-}
-
 // RL-56's benchmark routes are still pending. Keep their contract here until
 // the main OpenAPI types can be regenerated with those routes included.
 type BenchmarkPaths = {
