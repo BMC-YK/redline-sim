@@ -453,6 +453,88 @@ def test_stop_between_journal_and_send_prevents_target_write(
         assert item is not None and item.dispatched_at is not None and item.applied_at is None
 
 
+def test_postmortem_owner_can_edit_completed_run_with_same_run_citations(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db.models import Postmortem, Telemetry, TelemetryKind
+
+    sessions, spec = database
+    run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "worker", 300)
+
+    def override_db() -> Iterator[Session]:
+        with sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    path = f"/runs/{run_id}/postmortem"
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 409
+        assert client.put(path, json={"markdown": "Early edit"}).status_code == 409
+
+        run_lock.begin_cleanup(run_id, "worker", RunStatus.unresolved)
+        with sessions.begin() as db:
+            record = db.get(RefereeRecord, run_id)
+            assert record is not None
+            record.baseline_verified_at = datetime.now(UTC)
+        run_lock.finish(run_id, "worker")
+        assert client.get(path).json() is None
+
+        other_run, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "worker", 300)
+        with sessions.begin() as db:
+            db.add_all(
+                [
+                    Telemetry(
+                        id=10,
+                        run_id=run_id,
+                        service="orders",
+                        kind=TelemetryKind.log,
+                        data={"level": "error", "message": "Orders pool exhausted"},
+                    ),
+                    Telemetry(
+                        id=11,
+                        run_id=other_run,
+                        service="orders",
+                        kind=TelemetryKind.log,
+                        data={"level": "error", "message": "Different run's evidence"},
+                    ),
+                    Telemetry(
+                        id=12,
+                        run_id=run_id,
+                        service="orders",
+                        kind=TelemetryKind.log,
+                        data={"level": "warning", "message": "Pool saturation"},
+                    ),
+                    Postmortem(run_id=run_id, markdown="Original [#10, #12]"),
+                ]
+            )
+
+        initial = client.get(path)
+        assert initial.status_code == 200
+        assert initial.headers["cache-control"] == "no-store"
+        assert [item["id"] for item in initial.json()["citations"]] == ["10", "12"]
+        assert initial.json()["citations"][0]["summary"] == "Orders pool exhausted"
+        assert client.put(path, json={"markdown": "Cross-run [event:11]"}).status_code == 422
+        assert client.put(path, json={"markdown": "Cross-run [#10, #11]"}).status_code == 422
+        assert client.get(path).json()["markdown"] == "Original [#10, #12]"
+
+        updated = client.put(path, json={"markdown": "Edited [#10, #12]"})
+        assert updated.status_code == 200
+        assert [item["id"] for item in updated.json()["citations"]] == ["10", "12"]
+        assert updated.json()["edited_at"] is not None
+        assert client.get(path).json()["markdown"] == "Edited [#10, #12]"
+
+        monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "other")
+        assert client.get(path).status_code == 404
+        assert client.put(path, json={"markdown": "Unauthorized edit"}).status_code == 404
+
+    with sessions() as db:
+        saved = db.scalar(select(Postmortem).where(Postmortem.run_id == run_id))
+        assert saved is not None
+        assert saved.markdown == "Edited [#10, #12]"
+        assert saved.edited_by == "owner"
+
+
 def test_quiesce_delegates_to_the_probe(database: tuple[sessionmaker[Session], int]) -> None:
     sessions, spec = database
     run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "worker", 300)

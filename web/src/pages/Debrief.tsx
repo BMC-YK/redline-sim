@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router";
 import { api } from "../api/client";
 import type { components } from "../api/schema";
 import { FirebaseSession } from "../auth/firebase";
+import PostmortemView from "../components/PostmortemView";
 
 type RunReport = components["schemas"]["RunReport"];
 type ReportState =
@@ -166,6 +167,7 @@ function RunDebrief({ runId, token }: { runId: number; token: string }) {
       {(report.grading_pending || !metrics) && (
         <p><button type="button" onClick={refresh}>Refresh report</button></p>
       )}
+      <PostmortemView runId={runId} token={token} />
     </>
   );
 }

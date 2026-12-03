@@ -226,3 +226,18 @@ button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 .debrief-section li p { margin: 0.25rem 0; overflow-wrap: anywhere; }
 .debrief-section dt { font-weight: 650; }
 .debrief-section dd { margin: 0; overflow-wrap: anywhere; }
+
+.postmortem-editor { display: grid; gap: 0.5rem; margin-bottom: 0.75rem; }
+.postmortem-editor textarea { box-sizing: border-box; width: 100%; font: inherit; }
+.postmortem-markdown { overflow-wrap: anywhere; }
+.postmortem-markdown pre { overflow-x: auto; }
+.postmortem-citation { border: 0; padding: 0 0.2rem; text-decoration: underline; color: #8e2235; }
+.postmortem-evidence {
+  border-left: 3px solid #a92236;
+  padding: 0.5rem 0.9rem;
+  margin-block: 0.75rem;
+  background: #f6f7f9;
+  overflow-wrap: anywhere;
+}
+.postmortem-evidence h3,
+.postmortem-evidence p { margin: 0.25rem 0; }

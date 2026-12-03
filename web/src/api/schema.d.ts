@@ -226,6 +226,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/postmortem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Postmortem */
+        get: operations["get_postmortem_runs__run_id__postmortem_get"];
+        /** Edit Postmortem */
+        put: operations["edit_postmortem_runs__run_id__postmortem_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ingest": {
         parameters: {
             query?: never;
@@ -449,6 +467,42 @@ export interface components {
              */
             deadline: string;
         };
+        /** PostmortemCitation */
+        PostmortemCitation: {
+            /** Id */
+            id: string;
+            /** Service */
+            service: string;
+            kind: components["schemas"]["TelemetryKind"];
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Summary */
+            summary: string;
+        };
+        /** PostmortemEdit */
+        PostmortemEdit: {
+            /** Markdown */
+            markdown: string;
+        };
+        /** PostmortemView */
+        PostmortemView: {
+            /** Run Id */
+            run_id: number;
+            /** Markdown */
+            markdown: string;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /** Edited At */
+            edited_at: string | null;
+            /** Citations */
+            citations: components["schemas"]["PostmortemCitation"][];
+        };
         /**
          * Responder
          * @enum {string}
@@ -635,6 +689,11 @@ export interface components {
              */
             recorded_at: string;
         };
+        /**
+         * TelemetryKind
+         * @enum {string}
+         */
+        TelemetryKind: "log" | "metric";
         /** TraineeDecisionReport */
         TraineeDecisionReport: {
             /** Id */
@@ -1097,6 +1156,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_postmortem_runs__run_id__postmortem_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostmortemView"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_postmortem_runs__run_id__postmortem_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PostmortemEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostmortemView"];
                 };
             };
             /** @description Validation Error */
