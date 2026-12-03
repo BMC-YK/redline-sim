@@ -18,6 +18,7 @@ from app.bus.events import AlertEvent
 from app.commands.base import Command
 from app.db.models import ActionOrigin, ActionRisk, Base, Responder, User
 from app.gate.approval_gate import ApprovalGate
+from app.referee.health_probe import HealthReport
 from app.main import app
 from app.runner import run_lock, runner
 from app.scenarios.curated import import_curated
@@ -65,8 +66,8 @@ class AlwaysHealthy:
     def quiescent(self, run_id: int) -> bool:
         return True
 
-    def baseline(self, run_id: int) -> bool:
-        return True
+    def baseline(self, run_id: int | None) -> HealthReport:
+        return {"checked_at": datetime.now(UTC).isoformat(), "healthy": True, "services": {}}
 
 
 class BenchmarkAdapters:
