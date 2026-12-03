@@ -16,7 +16,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api.auth import current_user_id
 from app.bus.events import AlertEvent
-from app.db.models import Base, RefereeRecord, Responder, User
+from app.db.models import ApprovalPolicy, Base, RefereeRecord, Responder, RunMode, User
 from app.gate.approval_gate import ApprovalGate
 from app.main import app
 from app.runner import run_lock, runner
@@ -98,6 +98,9 @@ class Adapters:
         return self.restore_succeeds
 
     async def grade(self, run_id: int) -> bool:
+        return True
+
+    async def verify_reset(self, run_id: int | None) -> bool:
         return True
 
     def services(self) -> runner.RunnerServices:
@@ -270,9 +273,28 @@ def test_interrupted_start_still_has_a_supervisor(
     run_ids: list[int] = []
 
     def delayed_claim(
-        ident: int, user: str, responder: Responder, seed: int, owner: str, timeout: float
+        ident: int,
+        user: str,
+        responder: Responder,
+        seed: int,
+        owner: str,
+        timeout: float,
+        *,
+        mode: RunMode = RunMode.training,
+        approval_policy: ApprovalPolicy = ApprovalPolicy.manual,
+        benchmark_id: int | None = None,
     ) -> tuple[int, int, datetime]:
-        value = real_claim(ident, user, responder, seed, owner, timeout)
+        value = real_claim(
+            ident,
+            user,
+            responder,
+            seed,
+            owner,
+            timeout,
+            mode=mode,
+            approval_policy=approval_policy,
+            benchmark_id=benchmark_id,
+        )
         run_ids.append(value[0])
         committed.set()
         if not release.wait(3):
@@ -306,3 +328,69 @@ def test_interrupted_start_still_has_a_supervisor(
             wait_phase(client, run_id, "stopped")
     finally:
         app.dependency_overrides.pop(current_user_id, None)
+
+
+def test_debrief_reveals_report_only_to_owner_after_run(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db.models import Score
+    from app.db.session import get_db
+    from app.responders.contracts import ResponderResult
+
+    sessions, spec_id = database
+    pause = Event()
+    diagnosis = "Orders requests are exhausting the database connection pool."
+
+    async def respond(run_id: int) -> ResponderResult:
+        await asyncio.to_thread(pause.wait, 5)
+        return ResponderResult(diagnosis, 2, (), "finished")
+
+    class ReportingAdapters(Adapters):
+        async def grade(self, run_id: int) -> bool:
+            with sessions.begin() as db:
+                db.add(Score(run_id=run_id, recovered=False, tool_calls=2, responder_score=0))
+            return True
+
+    def override_db() -> Iterator[Session]:
+        with sessions() as db:
+            yield db
+
+    adapters = ReportingAdapters()
+    services = runner.RunnerServices(
+        ApprovalGate(adapters.target), adapters, {Responder.single: respond}, adapters
+    )
+    monkeypatch.setattr(app.state, "runner_services", services, raising=False)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+
+    with TestClient(app) as client:
+        response = client.post("/runs", json=start_body(spec_id))
+        assert response.status_code == 201
+        run_id = response.json()["id"]
+        path = f"/runs/{run_id}/report"
+        try:
+            running = client.get(path)
+            assert running.status_code == 409
+            assert set(running.json()) == {"detail"}
+        finally:
+            pause.set()
+
+        wait_phase(client, run_id, "unresolved")
+        deadline = time.monotonic() + 5
+        report = client.get(path)
+        while report.json().get("metrics") is None and time.monotonic() < deadline:
+            time.sleep(0.03)
+            report = client.get(path)
+        assert report.status_code == 200
+        assert report.headers["cache-control"] == "no-store"
+        payload = report.json()
+        assert payload["diagnosis"] == diagnosis
+        assert payload["answer_key"]["correct_fix"] == "revert_orders_db_config"
+        assert payload["metrics"]["tool_calls"] == 2
+        assert payload["metrics"]["responder_score"] == 0
+
+        monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "other")
+        assert client.get(path).json() == {"detail": "Run not found"}
+        assert client.get(path).status_code == 404
+        monkeypatch.delitem(app.dependency_overrides, current_user_id)
+        assert client.get(path).status_code == 401

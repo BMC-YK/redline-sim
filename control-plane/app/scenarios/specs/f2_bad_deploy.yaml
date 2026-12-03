@@ -1,0 +1,17 @@
+slug: storefront-bad-deploy-v1
+title: Storefront broken deploy
+difficulty: easy
+learning_goal: Recognize a broken deploy from its leading error spike.
+fault:
+  kind: f2_bad_deploy
+  config_version: broken
+decoys:
+  - kind: d1_noisy_warnings
+    service: inventory
+    message: Scheduled inventory reconciliation warning.
+alert_text: Checkout errors increased right after a deploy.
+answer_key:
+  true_cause: The latest Storefront deploy shipped a broken configuration.
+  correct_fix: rollback_deployment
+  decoy_explanations:
+    d1_noisy_warnings: Inventory's reconciliation warning is routine and unrelated to the deploy.
