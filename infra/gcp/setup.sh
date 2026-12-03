@@ -148,10 +148,18 @@ gc compute firewall-rules describe redline-allow-target-internal >/dev/null 2>&1
     --direction INGRESS --allow tcp:8001-8003,tcp:8090 --source-ranges 10.128.0.0/9 \
     --target-tags redline-target
 
+step "Static internal IP for ${VM_NAME}"
+# The control plane reaches the VM's services on this address (deploy.yml looks it up).
+gc compute addresses describe "${VM_NAME}-internal" --region "$REGION" >/dev/null 2>&1 ||
+  gc compute addresses create "${VM_NAME}-internal" --region "$REGION" --subnet default
+VM_INTERNAL_IP="$(gc compute addresses describe "${VM_NAME}-internal" --region "$REGION" \
+  --format 'value(address)')"
+
 step "Target VM ${VM_NAME}"
 gc compute instances describe "$VM_NAME" --zone "$ZONE" >/dev/null 2>&1 ||
   gc compute instances create "$VM_NAME" --zone "$ZONE" --machine-type "$VM_MACHINE_TYPE" \
     --image-family debian-12 --image-project debian-cloud --boot-disk-size 20GB \
+    --private-network-ip "$VM_INTERNAL_IP" \
     --tags redline-target --service-account "$VM_SA" --scopes cloud-platform \
     --metadata enable-oslogin=TRUE,redline-region="$REGION" \
     --metadata-from-file startup-script="${SCRIPT_DIR}/../vm/startup.sh"
