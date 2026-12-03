@@ -6,7 +6,7 @@ import type { components } from "../api/schema";
 
 type Postmortem = components["schemas"]["PostmortemView"];
 
-const citationPattern = /\[(?:(?:event|evidence)[ :#]+|[#^])?([1-9][0-9]{0,18})\]/gi;
+const citationGroup = /\[((?:(?:event|evidence)[ :#]+|[#^])?[1-9][0-9]{0,18}(?:[ \t]*,[ \t]*#[1-9][0-9]{0,18})*)\]/gi;
 const evidencePrefix = "#postmortem-evidence-";
 
 function linkCitations(ids: ReadonlySet<string>) {
@@ -22,18 +22,26 @@ function linkCitations(ids: ReadonlySet<string>) {
 
         const parts: (Link | Text)[] = [];
         let offset = 0;
-        for (const match of node.value.matchAll(citationPattern)) {
-          const [label, id] = match;
-          if (!id || !ids.has(id)) continue;
-          if (match.index > offset) {
-            parts.push({ type: "text", value: node.value.slice(offset, match.index) });
+        for (const group of node.value.matchAll(citationGroup)) {
+          const [, citations] = group;
+          if (!citations) continue;
+          const entries = [...citations.matchAll(/[1-9][0-9]{0,18}/g)];
+          for (const entry of entries) {
+            const [id] = entry;
+            if (!ids.has(id)) continue;
+            const single = entries.length === 1;
+            const start = single ? group.index : group.index + 1 + entry.index;
+            const label = single ? group[0] : id;
+            if (start > offset) {
+              parts.push({ type: "text", value: node.value.slice(offset, start) });
+            }
+            parts.push({
+              type: "link",
+              url: `${evidencePrefix}${id}`,
+              children: [{ type: "text", value: label }],
+            });
+            offset = start + label.length;
           }
-          parts.push({
-            type: "link",
-            url: `${evidencePrefix}${id}`,
-            children: [{ type: "text", value: label }],
-          });
-          offset = match.index + label.length;
         }
         if (!parts.length) return [node];
         if (offset < node.value.length) {

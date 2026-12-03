@@ -74,7 +74,7 @@ def test_import_and_public_list(sessions: sessionmaker[Session], tmp_path: Path)
 
             with sessions() as db:
                 rows = db.scalars(select(ScenarioSpec).order_by(ScenarioSpec.id)).all()
-                assert len(rows) == 3
+                assert len(rows) == 5
                 public = [
                     {"id": row.id, "title": row.title, "difficulty": row.difficulty.value}
                     for row in rows
@@ -118,3 +118,42 @@ def test_import_and_public_list(sessions: sessionmaker[Session], tmp_path: Path)
             assert client.get("/scenarios").json() == public
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+def test_generated_scenario_is_saved_and_returns_only_summary(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    from app.api.auth import current_user_id
+    from app.api.scenarios import get_director_client
+    from app.db.models import Difficulty
+    from app.llm.fake_client import FakeLLMClient
+    from app.red_director.director import scenario_choices
+
+    choice, expected = next(iter(scenario_choices(Difficulty.hard).items()))
+    fake = FakeLLMClient([json.dumps({"choice": choice})])
+
+    def override_db() -> Iterator[Session]:
+        with sessions() as db:
+            yield db
+
+    monkeypatch.setenv("RED_DIRECTOR_MODEL", "test-model")
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "test-user")
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    monkeypatch.setitem(app.dependency_overrides, get_director_client, lambda: fake)
+
+    with TestClient(app) as client:
+        response = client.post("/scenarios/generate", json={"difficulty": "hard"})
+    assert response.status_code == 201
+    summary = response.json()
+    assert summary == {"id": summary["id"], "title": expected.title, "difficulty": "hard"}
+
+    with sessions() as db:
+        saved = db.get(ScenarioSpec, summary["id"])
+        assert saved is not None
+        assert saved.source is SpecSource.generated
+        assert saved.validated is True
+        assert saved.fault == expected.fault.model_dump(mode="json")
+        assert saved.decoys == [decoy.model_dump(mode="json") for decoy in expected.decoys]
+        assert saved.answer_key == expected.answer_key.model_dump(mode="json")

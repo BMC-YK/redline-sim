@@ -16,7 +16,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.api.auth import current_user_id
 from app.bus.events import AlertEvent
-from app.db.models import Base, RefereeRecord, Responder, User
+from app.db.models import ApprovalPolicy, Base, RefereeRecord, Responder, RunMode, User
 from app.gate.approval_gate import ApprovalGate
 from app.main import app
 from app.runner import run_lock, runner
@@ -98,6 +98,9 @@ class Adapters:
         return self.restore_succeeds
 
     async def grade(self, run_id: int) -> bool:
+        return True
+
+    async def verify_reset(self, run_id: int | None) -> bool:
         return True
 
     def services(self) -> runner.RunnerServices:
@@ -270,9 +273,28 @@ def test_interrupted_start_still_has_a_supervisor(
     run_ids: list[int] = []
 
     def delayed_claim(
-        ident: int, user: str, responder: Responder, seed: int, owner: str, timeout: float
+        ident: int,
+        user: str,
+        responder: Responder,
+        seed: int,
+        owner: str,
+        timeout: float,
+        *,
+        mode: RunMode = RunMode.training,
+        approval_policy: ApprovalPolicy = ApprovalPolicy.manual,
+        benchmark_id: int | None = None,
     ) -> tuple[int, int, datetime]:
-        value = real_claim(ident, user, responder, seed, owner, timeout)
+        value = real_claim(
+            ident,
+            user,
+            responder,
+            seed,
+            owner,
+            timeout,
+            mode=mode,
+            approval_policy=approval_policy,
+            benchmark_id=benchmark_id,
+        )
         run_ids.append(value[0])
         committed.set()
         if not release.wait(3):

@@ -15,7 +15,12 @@ from app.db.models import Postmortem, Telemetry, TelemetryKind
 from app.db.session import get_db
 
 router = APIRouter(prefix="/runs", tags=["runs"])
-CITATION = re.compile(r"\[(?:(?:event|evidence)[ :#]+|[#^])?([1-9][0-9]{0,18})\]", re.I)
+CITATION_GROUP = re.compile(
+    r"\[((?:(?:event|evidence)[ :#]+|[#^])?[1-9][0-9]{0,18}"
+    r"(?:[ \t]*,[ \t]*#[1-9][0-9]{0,18})*)\]",
+    re.I,
+)
+CITATION_ID = re.compile(r"[1-9][0-9]{0,18}")
 MAX_EVENT_ID = 2**63 - 1
 
 
@@ -51,7 +56,11 @@ class PostmortemView(BaseModel):
 def resolve_citations(
     db: Session, run_id: int, markdown: str, *, require_all: bool = False
 ) -> list[PostmortemCitation]:
-    ids = {int(match) for match in CITATION.findall(markdown)}
+    ids = {
+        int(event_id)
+        for group in CITATION_GROUP.findall(markdown)
+        for event_id in CITATION_ID.findall(group)
+    }
     if not ids:
         return []
     events = list(

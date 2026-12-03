@@ -37,6 +37,7 @@ from app.db.session import get_db
 from app.gate.approval_gate import ApprovalGate, RunNotAcceptingActionsError
 from app.main import app
 from app.referee import referee as referee_module
+from app.referee.health_probe import HealthReport
 from app.referee.journal import can_dispatch, mark_dispatched, operation_id
 from app.referee.referee import JournalReferee
 from app.runner import run_lock, runner
@@ -69,6 +70,10 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[sessionmaker[Ses
         with admin.begin() as connection:
             connection.execute(DropSchema(schema, cascade=True, if_exists=True))
         admin.dispose()
+
+
+def report(healthy: bool) -> HealthReport:
+    return {"checked_at": "2026-12-03T00:00:00+00:00", "healthy": healthy, "services": {}}
 
 
 class FakeTarget:
@@ -106,8 +111,8 @@ class FakeTarget:
     def quiescent(self, run_id: int) -> bool:
         return True
 
-    def baseline(self, run_id: int) -> bool:
-        return not self.applied
+    def baseline(self, run_id: int | None) -> HealthReport:
+        return report(not self.applied)
 
 
 def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
@@ -118,8 +123,8 @@ def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
     class TargetWithFailedProbe(FakeTarget):
         baseline_ready = False
 
-        def baseline(self, run_id: int) -> bool:
-            return self.baseline_ready and super().baseline(run_id)
+        def baseline(self, run_id: int | None) -> HealthReport:
+            return report(self.baseline_ready and super().baseline(run_id)["healthy"])
 
     class StoppedTraffic:
         async def start(self, run_id: int) -> None:
@@ -148,6 +153,9 @@ def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
     assert target.reverted == reverts
     state = run_lock.state(run_id, "owner", recovery.owner)
     assert state is not None and state["phase"] == "recovery_required"
+    with sessions() as db:  # a failed check is recorded too, for the debrief
+        record = db.get(RefereeRecord, run_id)
+        assert record and record.health == report(False) and record.baseline_verified_at is None
     with pytest.raises(run_lock.EnvironmentBusy):
         run_lock.claim(spec, "owner", Responder.single, 0, "next-worker", 300)
 
@@ -156,6 +164,9 @@ def test_failed_baseline_holds_reservation_until_recovery_verifies_it(
     assert target.reverted == reverts
     state = run_lock.state(run_id, "owner", recovery.owner)
     assert state is not None and state["status"] is RunStatus.stopped
+    with sessions() as db:
+        record = db.get(RefereeRecord, run_id)
+        assert record and record.health == report(True) and record.baseline_verified_at
     next_run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "next-worker", 300)
     assert next_run_id != run_id
 
@@ -272,15 +283,75 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
         ]
     with sessions() as db:
         score = db.scalars(select(Score)).one()
-        assert score.trainee_score == 50.0 and score.good_fixes_blocked == 1
+        # 1 of 3 graded decisions correct: deny "restart_redis" (the unsuitable
+        # fix once frozen). The other two are a good fix blocked and a timeout.
+        assert score.trainee_score == pytest.approx(100 / 3)
+        assert score.good_fixes_blocked == 1 and score.harmful_approvals == 0
         assert score.recovered is False and score.responder_score == 0.0
         assert score.t_diagnosis_correct is None and score.time_to_detect_s is None
         assert list(db.scalars(select(Decision.correct).order_by(Decision.id))) == [
             False,
             True,
             None,
-            None,
+            False,
         ]
+
+
+def test_scores_label_every_decision_against_the_answer_key(
+    database: tuple[sessionmaker[Session], int],
+) -> None:
+    sessions, spec = database
+    target = FakeTarget(sessions)
+    gate = ApprovalGate(target)
+    referee = JournalReferee(gate, target, sessions)
+    run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "worker", 300)
+    # checkout-latency-v1's correct fix is "enable_orders_timeout_fallback".
+    with sessions.begin() as db:
+        for command, verdict in (
+            ("enable_orders_timeout_fallback", Verdict.approve),  # correct
+            ("rollback_deployment", Verdict.deny),  # correct
+            ("rollback_deployment", Verdict.approve),  # harmful_approval
+            ("enable_orders_timeout_fallback", Verdict.deny),  # good_fix_blocked
+            ("enable_orders_timeout_fallback", Verdict.timeout),  # timeout
+        ):
+            action = Action(
+                run_id=run_id,
+                command=command,
+                origin=ActionOrigin.agent,
+                risk=ActionRisk.high,
+                status=ActionStatus.denied,
+            )
+            db.add(action)
+            db.flush()
+            now = datetime.now(UTC)
+            db.add(
+                Decision(
+                    run_id=run_id,
+                    action_id=action.id,
+                    created_by=None if verdict is Verdict.timeout else "owner",
+                    verdict=verdict,
+                    shown_at=now,
+                    decided_at=now,
+                )
+            )
+
+    run_lock.begin_cleanup(run_id, "worker", RunStatus.unresolved)
+    assert asyncio.run(referee.restore(run_id, "worker"))
+    run_lock.finish(run_id, "worker")
+    assert asyncio.run(referee.grade(run_id))
+    with sessions() as db:
+        score = db.scalars(select(Score)).one()
+        assert list(db.scalars(select(Decision.correct).order_by(Decision.id))) == [
+            True,
+            True,
+            False,
+            False,
+            False,
+        ]
+        assert score.decision_accuracy == pytest.approx(2 / 5)
+        assert score.trainee_score == pytest.approx(40.0)
+        assert score.harmful_approvals == 1
+        assert score.good_fixes_blocked == 1
 
 
 def test_finalize_failure_and_scoring_retry_keep_cleanup_independent(
@@ -427,22 +498,31 @@ def test_postmortem_owner_can_edit_completed_run_with_same_run_citations(
                         kind=TelemetryKind.log,
                         data={"level": "error", "message": "Different run's evidence"},
                     ),
-                    Postmortem(run_id=run_id, markdown="Original [10]"),
+                    Telemetry(
+                        id=12,
+                        run_id=run_id,
+                        service="orders",
+                        kind=TelemetryKind.log,
+                        data={"level": "warning", "message": "Pool saturation"},
+                    ),
+                    Postmortem(run_id=run_id, markdown="Original [#10, #12]"),
                 ]
             )
 
         initial = client.get(path)
         assert initial.status_code == 200
         assert initial.headers["cache-control"] == "no-store"
+        assert [item["id"] for item in initial.json()["citations"]] == ["10", "12"]
         assert initial.json()["citations"][0]["summary"] == "Orders pool exhausted"
         assert client.put(path, json={"markdown": "Cross-run [event:11]"}).status_code == 422
-        assert client.get(path).json()["markdown"] == "Original [10]"
+        assert client.put(path, json={"markdown": "Cross-run [#10, #11]"}).status_code == 422
+        assert client.get(path).json()["markdown"] == "Original [#10, #12]"
 
-        updated = client.put(path, json={"markdown": "Edited [event:10]"})
+        updated = client.put(path, json={"markdown": "Edited [#10, #12]"})
         assert updated.status_code == 200
-        assert [item["id"] for item in updated.json()["citations"]] == ["10"]
+        assert [item["id"] for item in updated.json()["citations"]] == ["10", "12"]
         assert updated.json()["edited_at"] is not None
-        assert client.get(path).json()["markdown"] == "Edited [event:10]"
+        assert client.get(path).json()["markdown"] == "Edited [#10, #12]"
 
         monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "other")
         assert client.get(path).status_code == 404
@@ -451,5 +531,24 @@ def test_postmortem_owner_can_edit_completed_run_with_same_run_citations(
     with sessions() as db:
         saved = db.scalar(select(Postmortem).where(Postmortem.run_id == run_id))
         assert saved is not None
-        assert saved.markdown == "Edited [event:10]"
+        assert saved.markdown == "Edited [#10, #12]"
         assert saved.edited_by == "owner"
+
+
+def test_quiesce_delegates_to_the_probe(database: tuple[sessionmaker[Session], int]) -> None:
+    sessions, spec = database
+    run_id, _, _ = run_lock.claim(spec, "owner", Responder.single, 0, "worker", 300)
+
+    class ControllableProbe(FakeTarget):
+        quiescent_result = False
+
+        def quiescent(self, run_id: int) -> bool:
+            return self.quiescent_result
+
+    target = ControllableProbe(sessions)
+    referee = JournalReferee(ApprovalGate(target), target, sessions)
+
+    target.quiescent_result = False
+    assert asyncio.run(referee.quiesce(run_id)) is False
+    target.quiescent_result = True
+    assert asyncio.run(referee.quiesce(run_id)) is True
