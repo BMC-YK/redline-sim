@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pending Actions */
+        get: operations["pending_actions_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/actions/runs/{run_id}/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Saved Event */
+        get: operations["saved_event_actions_runs__run_id__events__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/actions/{action_id}/decision": {
         parameters: {
             query?: never;
@@ -208,6 +242,16 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** Deployment */
+        Deployment: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "deploy";
+            /** Version */
+            version: string;
+        };
         /**
          * Difficulty
          * @enum {string}
@@ -225,6 +269,73 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /** Log */
+        Log: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "log";
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "debug" | "info" | "warning" | "error";
+            /** Message */
+            message: string;
+            /** Context */
+            context?: (components["schemas"]["Deployment"] | components["schemas"]["ConfigSnapshot"]) | null;
+        };
+        /** Metric */
+        Metric: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "metric";
+            /**
+             * Name
+             * @enum {string}
+             */
+            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
+            /** Value */
+            value: number;
+        };
+        /** PendingActionOut */
+        PendingActionOut: {
+            /** Id */
+            id: number;
+            /** Run Id */
+            run_id: number;
+            /** Command */
+            command: string;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /** Risk */
+            risk: string;
+            /** Reasoning */
+            reasoning: string | null;
+            /** Cited Event Ids */
+            cited_event_ids: number[];
+            /**
+             * Status
+             * @default pending
+             * @constant
+             */
+            status: "pending";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Deadline
+             * Format: date-time
+             */
+            deadline: string;
         };
         /**
          * Responder
@@ -324,6 +435,30 @@ export interface components {
              */
             approval_policy: "manual";
         };
+        /** TelemetryEvent */
+        TelemetryEvent: {
+            /** Run Id */
+            run_id: number;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "storefront" | "orders" | "inventory";
+            /** Data */
+            data: components["schemas"]["Metric"] | components["schemas"]["Log"];
+            /**
+             * Type
+             * @default telemetry
+             * @constant
+             */
+            type: "telemetry";
+            /** Id */
+            id: number;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
         /** TraineeDecisionReport */
         TraineeDecisionReport: {
             /** Id */
@@ -357,7 +492,7 @@ export interface components {
          */
         Verdict: "approve" | "deny" | "timeout" | "auto_approve";
         /** ConfigSnapshot */
-        ConfigSnapshot: {
+        "$defs-ConfigSnapshot": {
             /**
              * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -365,18 +500,8 @@ export interface components {
             kind: "config";
             values: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigValues"];
         };
-        /** Deployment */
-        Deployment: {
-            /**
-             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
-             * @enum {string}
-             */
-            kind: "deploy";
-            /** Version */
-            version: string;
-        };
         /** Log */
-        Log: {
+        "$defs-Log": {
             /**
              * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
              * @enum {string}
@@ -392,21 +517,6 @@ export interface components {
             /** Context */
             context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
         };
-        /** Metric */
-        Metric: {
-            /**
-             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
-             * @enum {string}
-             */
-            kind: "metric";
-            /**
-             * Name
-             * @enum {string}
-             */
-            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
-            /** Value */
-            value: number;
-        };
     };
     responses: never;
     parameters: never;
@@ -416,6 +526,69 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    pending_actions_actions_get: {
+        parameters: {
+            query: {
+                run_id: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingActionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    saved_event_actions_runs__run_id__events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+                event_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryEvent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     decide_actions__action_id__decision_post: {
         parameters: {
             query?: never;
