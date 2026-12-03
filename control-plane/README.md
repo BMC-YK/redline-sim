@@ -38,7 +38,7 @@ Error rules come first because D1 decoys only log warnings. Warnings on other se
 
 ## Single-agent baseline
 
-`SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. The default budget allows ten tool calls. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
+`SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. Its budget (FR-09) is ten tool calls and 30,000 reported tokens for the run; each reply's output limit shrinks to what is left of the token budget. In a real run (`AsyncResponderTools`) every model reply and tool call is journaled as an agent step under the agent name `single_agent` (FR-08), with the same phases as the team's agent loop, so run progress and scoring count it the same way. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
 
 The Runner must supply a run-scoped tool adapter. The multi-agent responder should use the same tool contract and limits so the benchmark can compare both strategies under the same conditions.
 
@@ -48,7 +48,7 @@ Agents can depend on `app.llm.client.LLMClient`. Both methods are asynchronous a
 
 Create `OpenAILLMClient` at runtime with `OPENAI_API_KEY` or an explicit key. Reuse it across calls and call `aclose()` at shutdown. An injected SDK client remains owned by its caller. The wrapper sends `store=False` to disable Responses storage for the request.
 
-Calls default to three attempts, a 15-second per-attempt timeout and a 30-second total deadline. Transient failures can retry within that budget. Refusals, incomplete or invalid output, and quota failures return a typed error. An ambiguous failure may still be billed. Costs are estimates for the final reported response at configured standard-tier rates, keyed by the returned model ID. Missing usage, cache detail, or rates leave the estimate unset. The wrapper logs metadata without recording prompts, replies, credentials, or raw provider errors.
+Calls default to three attempts, a 15-second per-attempt timeout and a 30-second total deadline. Transient failures can retry within that budget. Refusals, incomplete or invalid output, and quota failures return a typed error. An ambiguous failure may still be billed. Costs are estimates for the final reported response at configured standard-tier rates, keyed by the returned model ID. Missing usage, cache detail, or rates leave the estimate unset. Set the rates with `LLM_MODEL_RATES`, a JSON object of model ID to USD per million tokens, for example `{"gpt-5-mini": {"input": 0.25, "cached_input": 0.025, "output": 2.0}}` (example prices only; use the provider's current ones). Invalid JSON stops the app at startup. The wrapper logs metadata without recording prompts, replies, credentials, or raw provider errors.
 
 Tests can pass a `FakeLLMClient` as the same interface. Script plain text, JSON text for structured results, or an `LLMError` in call order. The fake records calls and fails if the script runs out.
 
@@ -402,7 +402,7 @@ Runner. Cancellation and in-flight uncertainty remain visible in the loop journa
 
 ## Multi-agent team
 
-`TeamResponder` (`app.responders.multi_agent.team`, FR-06/FR-07) is the multi-agent `ResponderStrategy`. The First Responder triages once. Then each cycle the Investigator diagnoses, the Remediator proposes a fix, and the team waits for the decision (up to the Gate's 20 s auto-deny in training; immediate under benchmark auto-approve). If the fix is denied or times out, or runs while the system stays unhealthy, the next cycle starts at the Investigator with that feedback, including the trainee's deny reason (FR-30; docs/Example Data Flow.md steps 7 to 9). A fix that was denied, timed out or executed is never proposed again in the run; one that failed on the target may be.
+`TeamResponder` (`app.responders.multi_agent.team`, FR-06/FR-07) is the multi-agent `ResponderStrategy`. The First Responder triages once. Then each cycle the Investigator diagnoses, the Remediator proposes a fix, and the team waits for the decision (up to the Gate's 20 s auto-deny in training: there is no background timer, so waiting on the proposal is what denies it once 20 s have passed, stamped at the deadline; immediate under benchmark auto-approve). If the fix is denied or times out, or runs while the system stays unhealthy, the next cycle starts at the Investigator with that feedback, including the trainee's deny reason (FR-30; docs/Example Data Flow.md steps 7 to 9). A fix that was denied, timed out or executed is never proposed again in the run; one that failed on the target may be.
 
 The team stops when the system has recovered (`recovered(run_id)`, normally `TargetHealthProbe.recovered`), when an investigation is inconclusive or nothing new can be proposed, or after `MAX_CYCLES` (3). The Runner's 5-minute limit still applies.
 
@@ -413,7 +413,7 @@ result = await team.respond(incident, AsyncResponderTools(ResponderTools(run_id,
 
 Budget per cycle: 10 tool calls (2 triage in the first cycle only, 5 investigation, 3 remediation; `TOOL_CALLS`) and `token_budget` (30,000) tokens split the same way. The result's diagnosis is the latest investigation's root causes; `tool_calls` and `calls` cover every role and cycle, for the run's token and cost totals. A model error reports `failed`/`llm_error`, a used-up allowance or the last cycle without recovery `budget_exhausted`, and a crash in any role `failed`/`tool_error`.
 
-`ResponderTools.proposal_outcome(action_id)` returns a proposal's `status`, and once decided its `verdict` and the trainee's `reason`; the team uses it to wait for decisions.
+`ResponderTools.proposal_outcome(action_id)` returns a proposal's `status`, and once decided its `verdict` and the trainee's `reason`; the team uses it to wait for decisions. A proposal past its deadline is denied for timeout when read here; run cleanup does the same before cancelling what is left.
 
 ## Curated scenarios
 

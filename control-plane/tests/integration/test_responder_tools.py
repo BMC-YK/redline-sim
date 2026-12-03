@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -278,3 +278,34 @@ def test_proposal_outcome_reports_the_decision_and_reason(sessions: sessionmaker
     }
     with pytest.raises(ValueError, match="Unknown action"):  # another run's tools can't see it
         ResponderTools(2, gate, sessions).proposal_outcome(action["id"])
+
+
+def test_a_proposal_past_its_deadline_reads_as_timed_out(
+    sessions: sessionmaker[Session],
+) -> None:
+    """No background timer: the waiting agents' read denies an overdue proposal (FR-30)."""
+
+    class Clock:
+        time = datetime.now(UTC)
+
+        def now(self) -> datetime:
+            return self.time
+
+    clock = Clock()
+    gate = ApprovalGate(FakeTargetClient(), clock=clock, timeout=timedelta(seconds=20))
+    tools = ResponderTools(1, gate, sessions)
+    evidence = save(log("Database pool exhausted"))
+    action = tools.propose_action(RiskyFix(), reasoning="Pool", cited_event_ids=[evidence])
+    clock.time += timedelta(seconds=19)
+    assert tools.proposal_outcome(action["id"])["status"] == "pending"
+    clock.time += timedelta(seconds=5)
+    assert tools.proposal_outcome(action["id"]) == {
+        "status": "denied",
+        "verdict": "timeout",
+        "reason": None,
+    }
+    with sessions() as db:
+        decision = db.scalars(select(Decision).where(Decision.action_id == action["id"])).one()
+        # Stamped at the deadline, not when it was noticed.
+        assert decision.decided_at is not None and decision.shown_at is not None
+        assert decision.decided_at - decision.shown_at == timedelta(seconds=20)

@@ -1,6 +1,7 @@
 """Shared asynchronous text and structured generation for control-plane agents."""
 
 import asyncio
+import json
 import logging
 import math
 import random
@@ -86,6 +87,29 @@ class RetryPolicy:
         for timeout in (self.attempt_timeout, self.total_timeout):
             if not math.isfinite(timeout) or timeout <= 0:
                 raise ValueError("Timeouts must be finite and positive")
+
+
+def parse_model_rates(raw: str) -> dict[str, ModelRates]:
+    """``LLM_MODEL_RATES``: a JSON object of model name to USD per million tokens
+    (``input``, ``cached_input``, ``output``). Empty means no prices, so no cost estimates."""
+    if not raw.strip():
+        return {}
+    try:
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise TypeError
+        return {
+            str(model): ModelRates(
+                Decimal(str(prices["input"])),
+                Decimal(str(prices["cached_input"])),
+                Decimal(str(prices["output"])),
+            )
+            for model, prices in data.items()
+        }
+    except (TypeError, KeyError, ValueError, DecimalException) as error:
+        raise ValueError(
+            "LLM_MODEL_RATES must map each model to input, cached_input and output prices"
+        ) from error
 
 
 def strict_format(schema: type[BaseModel]) -> ResponseTextConfigParam:

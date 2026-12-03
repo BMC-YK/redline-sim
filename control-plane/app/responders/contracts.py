@@ -34,6 +34,8 @@ class ResponderTools(Protocol):
 class ResponderLimits:
     max_tool_calls: int = 10
     evidence_rows_per_read: int = 10
+    # Reported input + output tokens for the whole run (FR-09), like one team cycle.
+    token_budget: int = 30_000
 
 
 @dataclass(frozen=True)
@@ -42,4 +44,7 @@ class ResponderResult:
     tool_calls: int
     calls: tuple[CallMetadata, ...]
     status: Literal["finished", "budget_exhausted", "failed"]
-    reason: Literal["tool_call_limit", "model_step_limit", "llm_error", "tool_error"] | None = None
+    reason: (
+        Literal["tool_call_limit", "model_step_limit", "token_budget", "llm_error", "tool_error"]
+        | None
+    ) = None

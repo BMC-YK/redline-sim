@@ -137,11 +137,15 @@ class ResponderTools:
 
     def proposal_outcome(self, action_id: int) -> dict[str, Any]:
         """Where one of this run's proposals stands: its status and, once a human or the
-        timeout decided it, the verdict and the trainee's reason (FR-30)."""
-        with self.sessions() as db:
-            action = db.get(Action, action_id)
+        timeout decided it, the verdict and the trainee's reason (FR-30). A proposal past its
+        20 s deadline is denied here, so the waiting agents see the timeout."""
+        with self.sessions.begin() as db:
+            action = db.get(Action, action_id, with_for_update=True)
             if action is None or action.run_id != self.run_id:
                 raise ValueError("Unknown action for this run")
+            self.gate.expire_if_overdue(db, action)
+            db.flush()
+            db.refresh(action)
             decision = action.decision
             return {
                 "status": action.status.value,

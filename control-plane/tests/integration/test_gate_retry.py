@@ -145,3 +145,24 @@ def test_cancel_pending_only_affects_the_given_runs_actions(db: Session) -> None
     db.refresh(theirs)
     assert mine.status is m.ActionStatus.cancelled
     assert theirs.status is m.ActionStatus.pending
+
+
+def test_cancel_pending_records_overdue_actions_as_timeouts(db: Session) -> None:
+    clock = FakeClock(datetime(2026, 1, 1, tzinfo=UTC))
+    gate = ApprovalGate(target=FakeTargetClient(), clock=clock, timeout=timedelta(seconds=20))
+    run = make_training_run(db)
+    overdue = gate.submit(db, run.id, RetryRollback(version="old"), m.ActionOrigin.agent)
+    clock.time += timedelta(seconds=15)
+    fresh = gate.submit(db, run.id, RetryRollback(version="new"), m.ActionOrigin.agent)
+    db.commit()
+
+    clock.time += timedelta(seconds=10)  # overdue is 25 s old, fresh 10 s
+    cancelled = gate.cancel_pending(db, run.id)
+    db.commit()
+
+    assert [action.id for action in cancelled] == [fresh.id]
+    db.refresh(overdue)
+    assert overdue.status is m.ActionStatus.denied
+    decision = db.scalars(select(m.Decision).where(m.Decision.action_id == overdue.id)).one()
+    assert decision.verdict is m.Verdict.timeout
+    assert decision.decided_at == datetime(2026, 1, 1, 0, 0, 20, tzinfo=UTC)

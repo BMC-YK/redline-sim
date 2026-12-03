@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import current_user_id
+from app.config import LLM_MODEL_RATES
 from app.db.models import Difficulty, ScenarioSpec, SpecSource
 from app.db.session import get_db
 from app.llm.client import LLMClient, OpenAILLMClient
@@ -44,7 +45,7 @@ async def get_director_client() -> AsyncIterator[LLMClient]:
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
         raise HTTPException(503, "Scenario generation is unavailable")
-    client = OpenAILLMClient(api_key=key)
+    client = OpenAILLMClient(api_key=key, rates=LLM_MODEL_RATES)
     try:
         yield client
     finally:
