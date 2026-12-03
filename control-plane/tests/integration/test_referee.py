@@ -9,11 +9,13 @@ from uuid import uuid4
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.api.auth import current_user_id
 from app.bus.event_bus import EventBus
 from app.db.models import (
     Action,
@@ -31,7 +33,9 @@ from app.db.models import (
     User,
     Verdict,
 )
+from app.db.session import get_db
 from app.gate.approval_gate import ApprovalGate, RunNotAcceptingActionsError
+from app.main import app
 from app.referee import referee as referee_module
 from app.referee.health_probe import HealthReport
 from app.referee.journal import can_dispatch, mark_dispatched, operation_id
@@ -206,7 +210,7 @@ def test_recovery_reverts_uncertain_dispatch_and_retries_same_operation(
 
 
 def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
-    database: tuple[sessionmaker[Session], int],
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sessions, spec = database
     target = FakeTarget(sessions)
@@ -248,7 +252,35 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
     run_lock.begin_cleanup(run_id, "worker", RunStatus.unresolved)
     assert asyncio.run(referee.restore(run_id, "worker"))
     run_lock.finish(run_id, "worker")
-    assert asyncio.run(referee.grade(run_id))
+
+    def override_db() -> Iterator[Session]:
+        with sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    path = f"/runs/{run_id}/report"
+    with TestClient(app) as client:
+        pending = client.get(path)
+        assert pending.status_code == 200
+        assert pending.json()["grading_pending"] is True
+        assert all(row["correct"] is None for row in pending.json()["trainee_decisions"])
+
+        assert asyncio.run(referee.grade(run_id))
+        finished = client.get(path)
+        assert finished.status_code == 200
+        report = finished.json()
+        assert report["grading_pending"] is False
+        assert report["answer_key"]["correct_fix"] == "enable_orders_timeout_fallback"
+        assert "d2_innocent_deploy" in report["answer_key"]["decoy_explanations"]
+        decisions = report["trainee_decisions"]
+        assert [item["correct"] for item in decisions] == [False, True, None]
+        assert [item["verdict"] for item in decisions] == ["deny", "deny", "approve"]
+        assert [item["grade_reason"] for item in decisions] == [
+            "You denied the fix expected by the answer key.",
+            "You denied a fix that did not match the answer key.",
+            "The Referee did not assign a grade to this decision.",
+        ]
     with sessions() as db:
         score = db.scalars(select(Score)).one()
         # 1 of 3 graded decisions correct: deny "restart_redis" (the unsuitable

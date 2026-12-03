@@ -195,6 +195,7 @@ class Run(Base):
     tool_calls_cap: Mapped[int | None]
     started_at: Mapped[datetime] = mapped_column(server_default=func.now())
     ended_at: Mapped[datetime | None]
+    responder_diagnosis: Mapped[str | None] = mapped_column(Text)
 
     spec: Mapped[ScenarioSpec] = relationship(back_populates="runs")
     benchmark: Mapped[Benchmark | None] = relationship(back_populates="runs")
