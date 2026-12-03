@@ -16,6 +16,22 @@ services:
       timeout: 3s
       retries: 10
 
+  # The target app's own database (orders and inventory), separate from the control plane's.
+  # Same settings as target-app/docker-compose.vm.yml, so the services' default DATABASE_URL works.
+  target-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: redline
+      POSTGRES_PASSWORD: redline
+      POSTGRES_DB: redline_target
+    volumes:
+      - target-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U redline -d redline_target"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   redis:
     image: redis:7
     healthcheck:
@@ -61,8 +77,11 @@ services:
     environment:
       REDIS_URL: redis://redis:6379
       CONTROL_PLANE_URL: http://control-plane:8000
+      DATABASE_URL: postgresql+asyncpg://redline:redline@target-db:5432/redline_target
     depends_on:
       redis:
+        condition: service_healthy
+      target-db:
         condition: service_healthy
 
   inventory:
@@ -72,8 +91,11 @@ services:
     environment:
       REDIS_URL: redis://redis:6379
       CONTROL_PLANE_URL: http://control-plane:8000
+      DATABASE_URL: postgresql+asyncpg://redline:redline@target-db:5432/redline_target
     depends_on:
       redis:
+        condition: service_healthy
+      target-db:
         condition: service_healthy
 
   loadgen:
@@ -88,3 +110,4 @@ services:
 
 volumes:
   pgdata:
+  target-db-data:

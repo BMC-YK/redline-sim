@@ -1,6 +1,7 @@
 import { useContext } from "react";
 import { useParams } from "react-router";
 import { FirebaseSession } from "../auth/firebase";
+import HealthTiles from "../components/HealthTiles";
 import RunControls from "../components/RunControls";
 import { useRunEvents } from "../hooks/useRunEvents";
 
@@ -13,11 +14,12 @@ const connectionLabels = {
 };
 
 function EventFeed({ runId, token }: { runId: string; token: string }) {
-  const { events, connection, gap } = useRunEvents(runId, token);
+  const { events, connection, gap, latestMetrics } = useRunEvents(runId, token);
 
   return (
     <>
       <RunControls runId={runId} token={token} />
+      <HealthTiles metrics={latestMetrics} stale={connection !== "live" || gap} />
       <section aria-labelledby="run-events-heading">
       <h2 id="run-events-heading">Run events</h2>
       <p role="status">{connectionLabels[connection]}</p>

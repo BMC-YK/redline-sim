@@ -26,6 +26,17 @@ def operation_id(run_id: int, sequence: int, operation: str) -> str:
     return f"rl28:{run_id}:{sequence}:{operation}"
 
 
+def parse_operation_id(value: str) -> tuple[int, int, str] | None:
+    """The (run_id, sequence, operation) inside an ``operation_id``, or None if it isn't one.
+
+    Kept next to ``operation_id`` so the two change together (D4 reads the run id from it).
+    """
+    parts = value.split(":")
+    if len(parts) != 4 or parts[0] != "rl28" or not (parts[1].isdigit() and parts[2].isdigit()):
+        return None
+    return int(parts[1]), int(parts[2]), parts[3]
+
+
 def can_dispatch(db: Session, run_id: int, owner: str, *, lock: bool = False) -> bool:
     lease = db.get(RunReservation, 1, with_for_update=lock, populate_existing=True)
     return (
