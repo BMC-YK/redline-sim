@@ -166,3 +166,14 @@ button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
   gap: 1rem;
 }
 .debrief-metrics dt { color: #46566c; }
+
+.history-filters,
+.history-pagination { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
+.history-filters { margin-bottom: 1rem; }
+.history-filters label { display: grid; min-width: 0; gap: 0.3rem; }
+.history-filters select { max-width: 100%; padding: 0.35rem; font: inherit; }
+.history-table { overflow-x: auto; }
+.history-table table { width: 100%; border-collapse: collapse; }
+.history-table th,
+.history-table td { text-align: left; padding: 0.55rem; border-bottom: 1px solid #e4e8ee; }
+.history-pagination { align-items: center; margin-top: 1rem; }

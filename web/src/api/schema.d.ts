@@ -21,6 +21,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/environment/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset */
+        post: operations["reset_environment_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/scenarios": {
         parameters: {
             query?: never;
@@ -38,7 +55,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/runs": {
+    "/scenarios/generate": {
         parameters: {
             query?: never;
             header?: never;
@@ -46,6 +63,24 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        /** Generate */
+        post: operations["generate_scenarios_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Runs */
+        get: operations["list_runs_runs_get"];
         put?: never;
         /** Start */
         post: operations["start_runs_post"];
@@ -213,6 +248,10 @@ export interface components {
          * @enum {string}
          */
         Difficulty: "easy" | "medium" | "hard";
+        /** GenerateScenarioRequest */
+        GenerateScenarioRequest: {
+            difficulty: components["schemas"]["Difficulty"];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -225,6 +264,27 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /** HistoryRun */
+        HistoryRun: {
+            /** Id */
+            id: number;
+            scenario: components["schemas"]["HistoryScenario"];
+            responder: components["schemas"]["Responder"];
+            mode: components["schemas"]["RunMode"];
+            status: components["schemas"]["RunStatus"];
+            /**
+             * Ended At
+             * Format: date-time
+             */
+            ended_at: string;
+        };
+        /** HistoryScenario */
+        HistoryScenario: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
         };
         /**
          * Responder
@@ -252,11 +312,25 @@ export interface components {
             /** Responder Score */
             responder_score: number | null;
         };
+        /** RunHistory */
+        RunHistory: {
+            /** Runs */
+            runs: components["schemas"]["HistoryRun"][];
+            /** Scenarios */
+            scenarios: components["schemas"]["HistoryScenario"][];
+            /** Has More */
+            has_more: boolean;
+        };
         /** RunId */
         RunId: {
             /** Id */
             id: number;
         };
+        /**
+         * RunMode
+         * @enum {string}
+         */
+        RunMode: "training" | "benchmark";
         /** RunReport */
         RunReport: {
             /** Id */
@@ -422,6 +496,24 @@ export interface operations {
             };
         };
     };
+    reset_environment_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_scenarios_scenarios_get: {
         parameters: {
             query?: never;
@@ -438,6 +530,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScenarioSummary"][];
+                };
+            };
+        };
+    };
+    generate_scenarios_generate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateScenarioRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScenarioSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_runs_get: {
+        parameters: {
+            query?: {
+                spec_id?: number | null;
+                responder?: components["schemas"]["Responder"] | null;
+                mode?: components["schemas"]["RunMode"] | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

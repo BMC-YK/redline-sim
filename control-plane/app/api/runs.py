@@ -1,12 +1,15 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import current_user_id
-from app.db.models import Responder, RunStatus
+from app.db.models import Responder, Run, RunMode, RunStatus, ScenarioSpec
+from app.db.session import get_db
 from app.runner import run_lock
 from app.runner.runner import RunnerUnavailable, ScenarioRunner
 
@@ -62,6 +65,86 @@ async def status_for(run_id: int, user_id: str, runner: ScenarioRunner, stop: bo
     if value is None:
         raise HTTPException(404, "Run not found")
     return RunState.model_validate(value)
+
+
+class HistoryScenario(BaseModel):
+    id: int
+    title: str
+
+
+class HistoryRun(BaseModel):
+    id: int
+    scenario: HistoryScenario
+    responder: Responder
+    mode: RunMode
+    status: RunStatus
+    ended_at: datetime
+
+
+class RunHistory(BaseModel):
+    runs: list[HistoryRun]
+    scenarios: list[HistoryScenario]
+    has_more: bool
+
+
+@router.get("")
+def list_runs(
+    user_id: UserId,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    spec_id: Annotated[int | None, Query(gt=0, le=2147483647)] = None,
+    responder: Responder | None = None,
+    mode: RunMode | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    offset: Annotated[int, Query(ge=0, le=2147483647)] = 0,
+) -> RunHistory:
+    completed = (
+        Run.created_by == user_id,
+        Run.status != RunStatus.running,
+        Run.ended_at.is_not(None),
+    )
+    filters = list(completed)
+    if spec_id is not None:
+        filters.append(Run.spec_id == spec_id)
+    if responder is not None:
+        filters.append(Run.responder == responder)
+    if mode is not None:
+        filters.append(Run.mode == mode)
+
+    rows = db.execute(
+        select(Run, ScenarioSpec.title)
+        .join(ScenarioSpec, ScenarioSpec.id == Run.spec_id)
+        .where(*filters)
+        .order_by(Run.ended_at.desc(), Run.id.desc())
+        .offset(offset)
+        .limit(limit + 1)
+    ).all()
+    history = []
+    for run, title in rows[:limit]:
+        assert run.ended_at is not None
+        history.append(
+            HistoryRun(
+                id=run.id,
+                scenario=HistoryScenario(id=run.spec_id, title=title),
+                responder=run.responder,
+                mode=run.mode,
+                status=run.status,
+                ended_at=run.ended_at,
+            )
+        )
+    options = db.execute(
+        select(ScenarioSpec.id, ScenarioSpec.title)
+        .join(Run, Run.spec_id == ScenarioSpec.id)
+        .where(*completed)
+        .distinct()
+        .order_by(ScenarioSpec.title, ScenarioSpec.id)
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return RunHistory(
+        runs=history,
+        scenarios=[HistoryScenario(id=ident, title=title) for ident, title in options],
+        has_more=len(rows) > limit,
+    )
 
 
 @router.get("/active")
