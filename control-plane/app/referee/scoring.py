@@ -16,7 +16,7 @@ from app.db.models import (
     RunStatus,
     Score,
 )
-from app.referee.decision_grading import grade_decision, suitable_fix
+from app.referee.decision_grading import grade_decision, label_decision, suitable_fix
 from app.scenarios.spec import AnswerKey
 
 
@@ -42,20 +42,22 @@ def score_run(db: Session, run_id: int) -> bool:
             Decision.run_id == run_id,
             Action.run_id == run_id,
             Action.origin == ActionOrigin.agent,
-            Decision.created_by.is_not(None),
             Decision.decided_at <= record.cutoff,
             Action.created_at <= record.cutoff,
         )
     )
     graded: list[bool] = []
+    harmful: list[bool] = []
     blocked: list[bool] = []
     if run.mode is RunMode.training:
         for decision, action in decisions:
             suitable = suitable_fix(action.command, action.settings, expected)
             decision.correct = grade_decision(decision.verdict, suitable)
-            if decision.correct is not None:
-                graded.append(decision.correct)
-                blocked.append(suitable is True and not decision.correct)
+            label = label_decision(decision.verdict, suitable)
+            if label is not None:
+                graded.append(label == "correct")
+                harmful.append(label == "harmful_approval")
+                blocked.append(label == "good_fix_blocked")
 
     fixes = [
         suitable_fix(action.command, action.settings, expected)
@@ -82,6 +84,7 @@ def score_run(db: Session, run_id: int) -> bool:
         else None
     )
     score.decision_accuracy = accuracy
+    score.harmful_approvals = sum(harmful) if harmful else None
     score.good_fixes_blocked = sum(blocked) if blocked else None
     score.trainee_score = 100 * accuracy if accuracy is not None else None
     record.scored_at = datetime.now(UTC)
