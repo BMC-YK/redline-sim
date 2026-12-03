@@ -429,7 +429,7 @@ The importer validates the YAML files as a batch before writing. Each YAML slug 
 
 After curated scenarios have been imported, Alembic blocks downgrading the curated-key migration. Dropping the keys would leave the rows in place and cause the next import to create duplicates.
 
-`GET /scenarios` lists validated scenarios as an array of ID, title, and difficulty. The endpoint currently has no auth dependency because Firebase verification is pending. It returns no private spec fields.
+`GET /scenarios` lists validated scenarios as an array of ID, title, and difficulty. The public endpoint returns no private spec fields.
 
 The Factory builds `inject_fault` and `inject_decoy` commands for the Scenario Runner to submit with system origin through the Approval Gate. Each command carries its `kind` and the settings for that kind. These names and settings are provisional until the target admin contract is implemented. The Factory does not call the target.
 
@@ -445,7 +445,7 @@ Example metric body for an active run:
 
 Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. An alert fires strictly above the threshold and re-arms at or below it. Its threshold is stored atomically with the triggering telemetry.
 
-`GET /runs/{id}/events` sends stored telemetry and alerts to the authenticated run owner before switching to live delivery. Reconnect with the last processed frame ID in `Last-Event-ID`; cursors belong to one run and distinguish telemetry from its alert. The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record. The Firebase verifier and browser sign-in provider still need wiring.
+`GET /runs/{id}/events` sends stored telemetry and alerts to the authenticated run owner before switching to live delivery. Reconnect with the last processed frame ID in `Last-Event-ID`; cursors belong to one run and distinguish telemetry from its alert. The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record.
 
 The stream checks run status on idle heartbeats (every 15 seconds) and sends `run-ended` after delivering the remaining frames. A reconnect can therefore recover events missed just before a run finished. The server closes blocked sends after 10 seconds, and Live Console reconnects after 35 seconds without stream bytes.
 

@@ -11,6 +11,8 @@
     "check:api": "npm run generate:api -- --check"
   },
   "dependencies": {
+    "@firebase/app": "^0.16.7",
+    "@firebase/auth": "^1.13.11",
     "openapi-fetch": "^0.16.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

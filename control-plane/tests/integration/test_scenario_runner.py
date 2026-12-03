@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from datetime import UTC, datetime
 from threading import Event
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -15,6 +16,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.api import auth
 from app.api.auth import current_user_id
 from app.api.run_progress import progress
 from app.bus.events import AlertEvent
@@ -52,6 +54,37 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[sessionmaker[Ses
         with admin.begin() as connection:
             connection.execute(DropSchema(schema, cascade=True, if_exists=True))
         admin.dispose()
+
+
+def test_firebase_provisions_one_user_without_merging_different_uids(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, _ = database
+    monkeypatch.setattr(auth, "SessionLocal", sessions)
+
+    def verify(uid: str) -> dict[str, Any]:
+        return {
+            "uid": uid,
+            "email": "new@example.invalid",
+            "email_verified": True,
+            "name": "New User",
+        }
+
+    monkeypatch.setattr(auth, "_verify_token", verify)
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=2) as executor:
+        requests = [
+            executor.submit(client.get, "/runs/active", headers={"Authorization": "Bearer new"})
+            for _ in range(2)
+        ]
+        assert [request.result().status_code for request in requests] == [200, 200]
+        response = client.get("/runs/active", headers={"Authorization": "Bearer different"})
+        assert response.status_code == 403
+
+    with sessions() as db:
+        user = db.get(User, "new")
+        assert user is not None
+        assert user.email == "new@example.invalid"
+        assert db.get(User, "different") is None
 
 
 class Adapters:
