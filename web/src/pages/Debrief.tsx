@@ -81,6 +81,7 @@ function RunDebrief({ runId, token }: { runId: number; token: string }) {
 
   const { report } = state;
   const metrics = report.metrics;
+  const decoys = Object.entries(report.answer_key?.decoy_explanations ?? {});
   const rows = [
     ["Responder score", metrics?.responder_score],
     ["Recovered", metrics?.recovered],
@@ -123,10 +124,48 @@ function RunDebrief({ runId, token }: { runId: number; token: string }) {
         ) : (
           <>
             <p>Metrics aren’t available yet.</p>
-            <button type="button" onClick={refresh}>Refresh report</button>
           </>
         )}
       </section>
+
+      {report.mode === "training" && (
+        <section className="launcher-panel debrief-section">
+          <h2>Trainee decisions</h2>
+          {report.trainee_decisions.length === 0 ? <p>No trainee decisions were recorded.</p> : (
+            <ol>
+              {report.trainee_decisions.map((decision) => (
+                <li key={decision.id}>
+                  <strong>{decision.command.replaceAll("_", " ")}</strong>
+                  {" · "}{decision.verdict === "approve" ? "Approved" : "Denied"}
+                  {" · "}{decision.correct == null
+                    ? report.grading_pending ? "Pending" : "Ungraded"
+                    : decision.correct ? "Correct" : "Incorrect"}
+                  <p>{decision.grade_reason}</p>
+                  {decision.trainee_reason && <p>Your reason: {decision.trainee_reason}</p>}
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+
+      <section className="launcher-panel debrief-section">
+        <h2>Decoy explanations</h2>
+        {decoys.length > 0 ? (
+          <dl>
+            {decoys.map(([kind, explanation]) => (
+              <div key={kind}>
+                <dt>{kind.replace(/^[a-z][0-9]+_/, "").replaceAll("_", " ")}</dt>
+                <dd>{explanation}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : <p>{report.answer_key ? "No decoys were defined for this run." : "No explanations were recorded."}</p>}
+      </section>
+
+      {(report.grading_pending || !metrics) && (
+        <p><button type="button" onClick={refresh}>Refresh report</button></p>
+      )}
     </>
   );
 }

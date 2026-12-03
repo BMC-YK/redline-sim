@@ -257,6 +257,11 @@ export interface components {
             /** Id */
             id: number;
         };
+        /**
+         * RunMode
+         * @enum {string}
+         */
+        RunMode: "training" | "benchmark";
         /** RunReport */
         RunReport: {
             /** Id */
@@ -268,10 +273,15 @@ export interface components {
              */
             ended_at: string;
             responder: components["schemas"]["Responder"];
+            mode: components["schemas"]["RunMode"];
             /** Diagnosis */
             diagnosis: string | null;
             answer_key: components["schemas"]["AnswerKey"] | null;
             metrics: components["schemas"]["ResponderMetrics"] | null;
+            /** Grading Pending */
+            grading_pending: boolean;
+            /** Trainee Decisions */
+            trainee_decisions: components["schemas"]["TraineeDecisionReport"][];
         };
         /** RunState */
         RunState: {
@@ -314,6 +324,20 @@ export interface components {
              */
             approval_policy: "manual";
         };
+        /** TraineeDecisionReport */
+        TraineeDecisionReport: {
+            /** Id */
+            id: number;
+            /** Command */
+            command: string;
+            verdict: components["schemas"]["Verdict"];
+            /** Correct */
+            correct: boolean | null;
+            /** Grade Reason */
+            grade_reason: string;
+            /** Trainee Reason */
+            trainee_reason: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -327,6 +351,11 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /**
+         * Verdict
+         * @enum {string}
+         */
+        Verdict: "approve" | "deny" | "timeout" | "auto_approve";
         /** ConfigSnapshot */
         ConfigSnapshot: {
             /**
