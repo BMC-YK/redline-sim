@@ -49,7 +49,7 @@ Before upgrading from RL-26, stop accepting new runs, finish or recover any acti
 
 `GET /runs/{id}` returns the owner's lifecycle phase. `POST /runs/{id}/stop` records Stop durably and returns 202 while cleanup is pending. The five-minute execution deadline includes setup. Cleanup has a separate 30-second budget. The install requires a single supervising process, which also owns the in-process Event Bus. PostgreSQL prevents a second process from reserving the same environment.
 
-Traffic start and stop must be idempotent for a run ID. Implement transport-level deadlines for target, load generator, and responder adapters. The Referee's `quiesce` must confirm that no delayed target mutations can arrive. Its `restore` must confirm the environment is back at baseline. An uncertain or failed cleanup leaves the reservation held. To recover, stop the previous worker, then call the operator-only `ScenarioRunner.recover(run_id, previous_owner)` hook with configured adapters and the owner from `run_reservations`. It retries and verifies restoration before releasing the reservation. No browser endpoint can release it.
+Traffic start and stop must be idempotent for a run ID. Implement transport-level deadlines for target, load generator, and responder adapters. The Referee's `quiesce` must confirm that no delayed target mutations can arrive. Its `restore` must confirm the environment is back at baseline. An uncertain or failed cleanup leaves the reservation held. To recover, stop the previous worker, then call the operator-only `ScenarioRunner.recover(run_id, previous_owner)` hook with configured adapters and the owner from `run_reservations`. It retries and verifies restoration before releasing the reservation. The only browser endpoint that releases it is the environment reset below.
 
 Set `RUNNER_TEST_DATABASE_URL` to a disposable PostgreSQL database and run `uv run pytest tests/integration/test_scenario_runner.py` to test the lifecycle with fake adapters.
 
@@ -60,6 +60,20 @@ uv run python -c 'import asyncio, sys; from app.main import app; from app.bus.ev
 ```
 
 Resume the worker after the command succeeds. If recovery fails or is interrupted, the reservation stays held. Check the cleanup logs and reread the owner before retrying, since taking over recovery changes it.
+
+## Environment reset
+
+`POST /environment/reset` (any signed-in user, US-15) returns 204 once the environment is free. It takes the reservation from the active run, if any, so that run's Runner and Gate can no longer write to the target and no new run can start. It then cancels the run's pending actions, stops its traffic, and sends `reset_environment` to every target service through the Approval Gate. The reset is logged as an executed system action of that run. It checks the baseline with the health probe and records the result on the run. Only then does it end the run as `unresolved`, or with the outcome a stop or timeout already set, and release the reservation. With no active run it resets and checks the target, and logs the reset to the application log.
+
+If a step fails, the reservation stays held in phase `resetting` and no run can start. The response is 502 if the target did not confirm the reset, or 503 if the baseline check failed. Call the reset again to finish it. A run ended by a reset is not graded.
+
+## Health probe
+
+`app.target.health_probe.TargetHealthProbe` is the Referee's `HealthProbe`. It reads every service's `GET /health` and `GET /admin/state`, and retries each check for up to 5 s.
+
+- `recovered`, before cleanup: every service reports `ok`, and no fault is still in effect. A fault is in effect while it is injected and its fix is not applied; F2 is in effect while storefront serves version `broken`. Each fault class declares its fix (`app/faults`). Decoys are ignored.
+- `quiescent`, at cleanup: no target write is in flight, and none whose answer never came can still land. A write that was sent but got no answer counts as unsettled for 3 s (`HttpTargetClient.writes_settled`). Construct the probe with that client's `writes_settled`.
+- `baseline`, after cleanup and after a reset (US-16, FR-23): every service reports `ok` and has no injections or fixes left on the baseline version. The Referee stores the result, pass or fail, in `referee_records.health` for the debrief: `checked_at`, `healthy`, and per service `status`, `dependencies` and `at_baseline`.
 
 ## Curated scenarios
 
