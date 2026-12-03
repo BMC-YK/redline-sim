@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -82,7 +85,9 @@ def test_claim_rejects_non_positive_or_non_integer_event_ids(bad_id: object) -> 
 def test_generate_with_citation_check_regenerates_after_an_invalid_claim(
     bad_claim: dict[str, object],
 ) -> None:
-    calls = iter([[bad_claim], [{"text": "good", "cited_event_ids": [1]}]])
+    calls: Iterator[list[dict[str, Any]]] = iter(
+        [[bad_claim], [{"text": "good", "cited_event_ids": [1]}]]
+    )
     result = generate_with_citation_check(lambda: next(calls), {1, 2})
     assert [c.text for c in result] == ["good"]
 
