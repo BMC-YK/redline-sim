@@ -72,17 +72,6 @@ class ResponderTools:
             ),
         )
 
-    @validate_call
-    def read_config(self, service: Service) -> dict[str, Any] | None:
-        """Return the latest saved snapshot, including its evidence ID and timestamp.
-
-        Not offered to agents: the target app doesn't send config snapshots yet, so this
-        always returns None in a real run and would only waste an agent's tool call."""
-        rows = self._read(
-            TelemetryKind.log, service, 1, Telemetry.data["context"]["kind"].astext == "config"
-        )
-        return rows[0] if rows else None
-
     def _read(
         self,
         kind: TelemetryKind,

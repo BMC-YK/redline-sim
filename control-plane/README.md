@@ -2,7 +2,7 @@
 
 ## Responder tools
 
-Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service and returns the target's `deploy: <service> version <version>` log lines (and logs with a `deploy` context). Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500. `read_config(service)` returns the latest saved snapshot, or `None` when none has been recorded. It does not infer current settings from the scenario's private answer key. The target app doesn't send config snapshots yet, so `read_config` is not offered to any agent.
+Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service and returns the target's `deploy: <service> version <version>` log lines (and logs with a `deploy` context). Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500.
 
 Deploys and full config snapshots are ordinary log entries with optional structured context. Target telemetry senders can post these through `/ingest`:
 
