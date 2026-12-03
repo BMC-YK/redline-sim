@@ -424,3 +424,83 @@ def test_debrief_reveals_report_only_to_owner_after_run(
         assert client.get(path).status_code == 404
         monkeypatch.delitem(app.dependency_overrides, current_user_id)
         assert client.get(path).status_code == 401
+
+
+def test_run_history_filters_only_the_owners_finished_runs(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy import select
+
+    from app.db.models import ApprovalPolicy, Run, RunMode, RunStatus, ScenarioSpec
+    from app.db.session import get_db
+
+    sessions, spec_id = database
+    finished = datetime.now(UTC)
+
+    with sessions.begin() as db:
+        second_spec = db.scalar(
+            select(ScenarioSpec.id).where(ScenarioSpec.curated_key == "checkout-latency-v1")
+        )
+        assert second_spec is not None
+
+        def seed(
+            scenario: int, owner: str, responder: Responder, mode: RunMode, status: RunStatus
+        ) -> int:
+            run = Run(
+                spec_id=scenario,
+                created_by=owner,
+                responder=responder,
+                mode=mode,
+                approval_policy=ApprovalPolicy.manual,
+                status=status,
+                started_at=finished,
+                ended_at=None if status is RunStatus.running else finished,
+                seed=0,
+            )
+            db.add(run)
+            db.flush()
+            return run.id
+
+        first = seed(spec_id, "owner", Responder.single, RunMode.training, RunStatus.stopped)
+        second = seed(second_spec, "owner", Responder.multi, RunMode.benchmark, RunStatus.recovered)
+        seed(spec_id, "owner", Responder.single, RunMode.training, RunStatus.running)
+        private = seed(spec_id, "other", Responder.single, RunMode.training, RunStatus.stopped)
+
+    def override_db() -> Iterator[Session]:
+        with sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    with TestClient(app) as client:
+        result = client.get("/runs", params={"limit": 1})
+        assert result.status_code == 200
+        assert result.headers["cache-control"] == "no-store"
+        history = result.json()
+        assert [row["id"] for row in history["runs"]] == [second]
+        assert {item["id"] for item in history["scenarios"]} == {spec_id, second_spec}
+        assert history["has_more"] is True
+        assert "answer_key" not in history["runs"][0]
+        assert (
+            client.get("/runs", params={"limit": 1, "offset": 1}).json()["runs"][0]["id"] == first
+        )
+
+        cases: list[tuple[dict[str, int | str], list[int]]] = [
+            ({"spec_id": spec_id}, [first]),
+            ({"responder": "multi"}, [second]),
+            ({"mode": "benchmark"}, [second]),
+            ({"spec_id": spec_id, "responder": "single", "mode": "training"}, [first]),
+            ({"responder": "single", "mode": "benchmark"}, []),
+        ]
+        for filters, expected in cases:
+            filtered = client.get("/runs", params=filters)
+            assert filtered.status_code == 200
+            assert [row["id"] for row in filtered.json()["runs"]] == expected
+        assert client.get("/runs", params={"spec_id": 0}).status_code == 422
+
+        monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "other")
+        other = client.get("/runs").json()
+        assert [row["id"] for row in other["runs"]] == [private]
+        assert [item["id"] for item in other["scenarios"]] == [spec_id]
+        monkeypatch.delitem(app.dependency_overrides, current_user_id)
+        assert client.get("/runs").status_code == 401

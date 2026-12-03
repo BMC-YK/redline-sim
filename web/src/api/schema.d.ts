@@ -131,7 +131,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List Runs */
+        get: operations["list_runs_runs_get"];
         put?: never;
         /** Start */
         post: operations["start_runs_post"];
@@ -400,6 +401,27 @@ export interface components {
              */
             status: "ok";
         };
+        /** HistoryRun */
+        HistoryRun: {
+            /** Id */
+            id: number;
+            scenario: components["schemas"]["HistoryScenario"];
+            responder: components["schemas"]["Responder"];
+            mode: components["schemas"]["RunMode"];
+            status: components["schemas"]["RunStatus"];
+            /**
+             * Ended At
+             * Format: date-time
+             */
+            ended_at: string;
+        };
+        /** HistoryScenario */
+        HistoryScenario: {
+            /** Id */
+            id: number;
+            /** Title */
+            title: string;
+        };
         /** Log */
         Log: {
             /**
@@ -528,6 +550,15 @@ export interface components {
             cost_usd: string | null;
             /** Responder Score */
             responder_score: number | null;
+        };
+        /** RunHistory */
+        RunHistory: {
+            /** Runs */
+            runs: components["schemas"]["HistoryRun"][];
+            /** Scenarios */
+            scenarios: components["schemas"]["HistoryScenario"][];
+            /** Has More */
+            has_more: boolean;
         };
         /** RunId */
         RunId: {
@@ -970,6 +1001,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScenarioSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_runs_runs_get: {
+        parameters: {
+            query?: {
+                spec_id?: number | null;
+                responder?: components["schemas"]["Responder"] | null;
+                mode?: components["schemas"]["RunMode"] | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunHistory"];
                 };
             };
             /** @description Validation Error */
