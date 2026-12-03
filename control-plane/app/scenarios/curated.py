@@ -86,6 +86,8 @@ def main() -> None:
     try:
         with SessionLocal() as db:
             ids = import_curated(db, args.directory)
+        if not ids:
+            raise CuratedImportError(f"{args.directory}: no curated scenario YAML files found")
     except CuratedImportError as exc:
         parser.exit(1, f"{exc}\n")
     for key, scenario_id in ids.items():
