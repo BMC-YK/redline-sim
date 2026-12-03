@@ -16,6 +16,7 @@ from app.db.models import ActionOrigin, ActionStatus, Responder, RunMutation, Ru
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate, lock_target_writes
 from app.referee.journal import can_dispatch, mark_dispatched, operation_id
+from app.responders.contracts import ResponderResult
 from app.runner import run_lock
 
 log = logging.getLogger(__name__)
@@ -44,7 +45,7 @@ class Referee(Protocol):
 class RunnerServices:
     gate: ApprovalGate
     traffic: Traffic
-    responders: Mapping[Responder, Callable[[int], Awaitable[None]]]
+    responders: Mapping[Responder, Callable[[int], Awaitable[ResponderResult | None]]]
     referee: Referee
 
 
@@ -131,7 +132,11 @@ class ScenarioRunner:
                 if event.type == "alert":
                     if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
                         return RunStatus.stopped
-                    await services.responders[responder](run_id)
+                    result = await services.responders[responder](run_id)
+                    if result is not None and result.diagnosis:
+                        await run_in_threadpool(
+                            run_lock.record_diagnosis, run_id, self.owner, result.diagnosis
+                        )
                     return (
                         RunStatus.recovered
                         if await services.referee.recovered(run_id)

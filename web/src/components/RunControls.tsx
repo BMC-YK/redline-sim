@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { api } from "../api/client";
 import type { components } from "../api/schema";
 
@@ -117,6 +118,7 @@ export default function RunControls({ runId, token }: { runId: string; token: st
       <button type="button" aria-disabled={!canStop} onClick={() => void stop()}>
         Stop
       </button>
+      {run && run.status !== "running" && <Link to={`/runs/${runId}/debrief`}>View debrief</Link>}
       {stopState === "failed" && canStop && <p role="alert">Couldn’t confirm the stop request.</p>}
     </section>
   );
