@@ -70,6 +70,8 @@ class RunnerServices:
         if cap is not None and cap < 0:
             raise ValueError("Tool-call cap must be nonnegative")
         return cap
+    # Writes the run's postmortem after grading (the Scribe's ``write``). Optional.
+    postmortem: Callable[[int], Awaitable[object]] | None = None
 
 
 class ScenarioRunner:
@@ -292,6 +294,13 @@ class ScenarioRunner:
             await services.referee.grade(run_id)
         except Exception:
             log.exception("Grading for run %s remains pending", run_id)
+        if services.postmortem is None:
+            return
+        try:
+            await services.postmortem(run_id)
+        except Exception:
+            # A missing postmortem never affects the run's outcome or the environment lock.
+            log.exception("Postmortem for run %s was not written", run_id)
 
     def _inject(self, run_id: int, sequence: int, gate: ApprovalGate) -> bool:
         with SessionLocal.begin() as db:
