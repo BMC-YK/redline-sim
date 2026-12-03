@@ -1,12 +1,19 @@
+import os
+from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
-from app.db.models import Difficulty, ScenarioSpec
+from app.api.auth import current_user_id
+from app.db.models import Difficulty, ScenarioSpec, SpecSource
 from app.db.session import get_db
+from app.llm.client import LLMClient, OpenAILLMClient
+from app.red_director.director import DirectorFailed, DirectorUnavailable, generate_scenario
+from app.scenarios.spec import ScenarioDefinition
 
 router = APIRouter(prefix="/scenarios", tags=["scenarios"])
 
@@ -25,3 +32,51 @@ def list_scenarios(db: Annotated[Session, Depends(get_db)]) -> list[ScenarioSumm
         .order_by(ScenarioSpec.id)
     )
     return [ScenarioSummary(id=row.id, title=row.title, difficulty=row.difficulty) for row in rows]
+
+
+class GenerateScenarioRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    difficulty: Difficulty
+
+
+async def get_director_client() -> AsyncIterator[LLMClient]:
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise HTTPException(503, "Scenario generation is unavailable")
+    client = OpenAILLMClient(api_key=key)
+    try:
+        yield client
+    finally:
+        await client.aclose()
+
+
+@router.post("/generate", status_code=201)
+async def generate(
+    body: GenerateScenarioRequest,
+    db: Annotated[Session, Depends(get_db)],
+    _user_id: Annotated[str, Depends(current_user_id)],
+    client: Annotated[LLMClient, Depends(get_director_client)],
+) -> ScenarioSummary:
+    try:
+        model = os.environ.get("RED_DIRECTOR_MODEL", "").strip()
+        spec = await generate_scenario(body.difficulty, client, model)
+    except DirectorUnavailable:
+        raise HTTPException(503, "Scenario generation is unavailable") from None
+    except DirectorFailed:
+        raise HTTPException(502, "Scenario selection failed") from None
+
+    return await run_in_threadpool(save_scenario, db, spec)
+
+
+def save_scenario(db: Session, spec: ScenarioDefinition) -> ScenarioSummary:
+    row = ScenarioSpec(
+        **spec.model_dump(exclude={"difficulty"}, mode="json"),
+        difficulty=spec.difficulty,
+        source=SpecSource.generated,
+        validated=True,
+    )
+    with db.begin():
+        db.add(row)
+        db.flush()
+        return ScenarioSummary(id=row.id, title=row.title, difficulty=row.difficulty)

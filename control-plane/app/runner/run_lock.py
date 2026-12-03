@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -12,6 +12,7 @@ from app.db.models import (
     Responder,
     Run,
     RunMode,
+    RunMutation,
     RunReservation,
     RunStatus,
     ScenarioSpec,
@@ -20,6 +21,8 @@ from app.db.session import SessionLocal
 from app.gate.approval_gate import lock_target_writes
 from app.referee.journal import freeze_cutoff, initialize
 from app.scenarios.spec import ScenarioDefinition
+
+RESET_OWNER = "environment-reset"
 
 
 class EnvironmentBusy(Exception):
@@ -64,7 +67,7 @@ def claim(
         db.execute(insert(RunReservation).values(slot=1).on_conflict_do_nothing())
         lease = reservation(db, lock=True)
         assert lease is not None
-        if lease.run_id is not None:
+        if lease.run_id is not None or lease.phase == "resetting":
             raise EnvironmentBusy
         spec = db.get(ScenarioSpec, spec_id)
         if spec is None or not spec.validated:
@@ -153,7 +156,10 @@ def begin_cleanup(run_id: int, owner: str, outcome: RunStatus) -> None:
 
 def require_recovery(run_id: int, owner: str) -> None:
     with SessionLocal.begin() as db:
-        owned(db, run_id, owner).phase = "recovery_required"
+        lease = reservation(db, lock=True)
+        # A reset or a recovery that took the reservation away has nothing left to mark.
+        if lease is not None and lease.run_id == run_id and lease.owner == owner:
+            lease.phase = "recovery_required"
 
 
 def finish(run_id: int, owner: str) -> None:
@@ -166,26 +172,66 @@ def finish(run_id: int, owner: str) -> None:
             raise EnvironmentBusy("Baseline has not been verified")
         run.status = RunStatus(lease.outcome)
         run.ended_at = datetime.now(UTC)
-        lease.run_id = None
-        lease.owner = None
-        lease.deadline = None
-        lease.outcome = None
-        lease.phase = "idle"
+        release(lease)
 
 
-# Unconditionally clears the run lock, regardless of phase or owner. For the
-# operator-facing environment reset, not the normal run lifecycle: unlike
-# finish(), it does not require a matching owner or a verified baseline.
-def force_release() -> None:
+def release(lease: RunReservation) -> None:
+    lease.run_id = None
+    lease.owner = None
+    lease.deadline = None
+    lease.outcome = None
+    lease.phase = "idle"
+
+
+def take_for_reset() -> int | None:
+    """Start an environment reset (POST /environment/reset) and return the run it ends, if any.
+
+    The reservation moves to the reset in phase "resetting": the run's Runner and Gate can no
+    longer write to the target, and no new run can claim the environment until
+    ``finish_reset``. A reset that fails part-way leaves it that way; resetting again finishes.
+    """
+    with SessionLocal() as db:
+        lease = reservation(db)
+        run_id = lease.run_id if lease is not None else None
     with SessionLocal.begin() as db:
+        if run_id is not None:
+            lock_target_writes(db, run_id)  # waits for a Gate write already in progress
         db.execute(insert(RunReservation).values(slot=1).on_conflict_do_nothing())
         lease = reservation(db, lock=True)
         assert lease is not None
-        lease.run_id = None
-        lease.owner = None
-        lease.deadline = None
-        lease.outcome = None
-        lease.phase = "idle"
+        if lease.run_id != run_id:
+            raise EnvironmentBusy("The reservation changed during the reset; try again")
+        if run_id is not None:
+            lease.outcome = lease.outcome or RunStatus.unresolved.value
+            freeze_cutoff(db, run_id)
+        lease.owner = RESET_OWNER
+        lease.phase = "resetting"
+        return run_id
+
+
+def finish_reset(run_id: int | None) -> None:
+    """After the target is reset: end the run, if any, and release the reservation."""
+    with SessionLocal.begin() as db:
+        lease = reservation(db, lock=True)
+        if lease is None or lease.run_id != run_id or lease.owner != RESET_OWNER:
+            raise EnvironmentBusy("The reservation changed during the reset; try again")
+        if run_id is not None:
+            run = db.get(Run, run_id)
+            assert run is not None and lease.outcome is not None
+            now = datetime.now(UTC)
+            run.status = RunStatus(lease.outcome)
+            run.ended_at = now
+            # The target reset reverted everything the run applied.
+            db.execute(
+                update(RunMutation)
+                .where(
+                    RunMutation.run_id == run_id,
+                    RunMutation.dispatched_at.is_not(None),
+                    RunMutation.reverted_at.is_(None),
+                )
+                .values(reverted_at=now)
+            )
+        release(lease)
 
 
 # None while the run is still active. Its final status once finished. Raises
@@ -201,6 +247,16 @@ def outcome(run_id: int) -> RunStatus | None:
         if lease is not None and lease.run_id == run_id and lease.phase == "recovery_required":
             raise RecoveryRequired(run_id)
         return None
+
+
+# Raises RecoveryRequired if the slot is held by a run whose cleanup failed.
+# A caller waiting out EnvironmentBusy (e.g. the benchmark runner) uses this
+# to give up instead of retrying against a slot only an operator can free.
+def raise_if_recovery_required() -> None:
+    with SessionLocal() as db:
+        lease = reservation(db)
+        if lease is not None and lease.run_id is not None and lease.phase == "recovery_required":
+            raise RecoveryRequired(lease.run_id)
 
 
 def take_for_recovery(run_id: int, expected_owner: str, new_owner: str) -> None:
