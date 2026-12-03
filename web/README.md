@@ -29,6 +29,36 @@ From `web/`, run `npm run dev:preview` to try the Launcher without a control pla
 
 ## API types and build
 
+### Evidence Card approvals
+
+Live Console polls the owner-scoped `GET /actions?run_id=...` endpoint once per
+second for pending approvals. The current SSE stream carries telemetry and alerts,
+not actions; polling keeps approvals separate from the telemetry replay cursor.
+The oldest pending action opens automatically. Close/Escape dismisses the modal
+without deciding; use “Review pending action” to reopen it. Multiple approvals
+are shown in creation order and retain their original deadlines.
+
+The card displays the command, exact settings, risk, reasoning, and clickable
+citations. Citations preview the matching telemetry or alert in the current
+100-event buffer; older references are explicitly marked unavailable. The
+Agent Timeline component is currently a placeholder, so no timeline contract is
+invented. The native modal dialog traps focus and restores it on close.
+
+The countdown uses the server's deadline (20 seconds by default), or creation time
+plus 20 seconds, falling back to 20 seconds on first display if neither is usable.
+It never restarts on polling updates. Expiry disables decisions; the next successful
+poll removes expired/nonpending actions. The Gate remains authoritative about expiry.
+Client/server clocks should be synchronized. APPROVE/DENY sends the generated
+`DecisionIn` contract `{ verdict: "approve" | "deny", reason: string | null }`
+to `POST /actions/{action_id}/decision` with the existing bearer session. Success
+displays the returned action status, which may be `failed` even after approval.
+404/409 dismiss stale actions; other errors remain inline. Polling failure disables
+submission until status refresh succeeds. Timed-out requests may have reached the
+server; subsequent polls reconcile status, and the Gate rejects repeated decisions.
+
+There is no frontend test runner, linter, or formatter configured in package.json.
+Verification uses `npm run typecheck` and `npm run build`. No dependencies were added.
+
 The Launcher uses the following provisional contract while the backend routes are being implemented:
 
 | Request | Expected data |

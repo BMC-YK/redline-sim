@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pending Actions */
+        get: operations["pending_actions_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/actions/{action_id}/decision": {
         parameters: {
             query?: never;
@@ -198,6 +215,41 @@ export interface components {
              */
             status: "ok";
         };
+        /** PendingActionOut */
+        PendingActionOut: {
+            /** Id */
+            id: number;
+            /** Run Id */
+            run_id: number;
+            /** Command */
+            command: string;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /** Risk */
+            risk: string;
+            /** Reasoning */
+            reasoning: string | null;
+            /** Cited Event Ids */
+            cited_event_ids: number[];
+            /**
+             * Status
+             * @default pending
+             * @constant
+             */
+            status: "pending";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Deadline
+             * Format: date-time
+             */
+            deadline: string;
+        };
         /**
          * Responder
          * @enum {string}
@@ -322,6 +374,37 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    pending_actions_actions_get: {
+        parameters: {
+            query: {
+                run_id: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingActionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     decide_actions__action_id__decision_post: {
         parameters: {
             query?: never;
