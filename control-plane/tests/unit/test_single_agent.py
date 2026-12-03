@@ -75,22 +75,23 @@ def test_single_agent_enforces_tool_budget() -> None:
     assert json.loads(fake.calls[-1].prompt)["remaining_tool_calls"] == 0
 
 
-def test_failure_keeps_prior_usage_and_projects_safe_config() -> None:
+def test_failure_keeps_prior_usage_and_shows_the_targets_deploy_lines() -> None:
     failed = CallMetadata("test", attempts=1, input_tokens=10)
     fake = FakeLLMClient(
-        ['{"action":{"kind":"read_config","service":"orders"}}', LLMError("refused", failed)]
+        ['{"action":{"kind":"list_deploys","service":"storefront"}}', LLMError("refused", failed)]
     )
     tools = AsyncMock()
-    tools.read_config.return_value = {
-        "id": 11,
-        "data": {"context": {"values": {"pool_size": 1, "password": "private-value"}}},
-    }
+    tools.list_deploys.return_value = [
+        {"id": 11, "data": {"kind": "log", "message": "deploy: storefront version broken"}},
+        {"id": 12, "data": {"kind": "log", "message": "unrelated line", "secret": "x"}},
+    ]
     responder = SingleAgentResponder(fake, model="test", max_output_tokens=128)
     result = asyncio.run(responder.respond("Checkout failing", tools))
     assert result.status == "failed" and result.reason == "llm_error"
     assert result.tool_calls == 1 and len(result.calls) == 2 and result.calls[-1] == failed
     evidence = json.loads(fake.calls[-1].prompt)["history"][0]["evidence"]
-    assert evidence == [{"id": 11, "config": {"pool_size": 1}}]
+    # The target's deploy line is shown; anything else from the row is not.
+    assert evidence == [{"id": 11, "message": "deploy: storefront version broken"}]
 
 
 def test_duplicate_fix_and_metadata_only_evidence_do_not_reach_gate() -> None:

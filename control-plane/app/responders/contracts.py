@@ -23,8 +23,6 @@ class ResponderTools(Protocol):
         self, *, service: Service | None, limit: int
     ) -> Sequence[dict[str, Any]]: ...
 
-    async def read_config(self, service: Service) -> dict[str, Any] | None: ...
-
     async def propose_fix(
         self, name: str, *, reasoning: str, cited_event_ids: Sequence[int]
     ) -> str:

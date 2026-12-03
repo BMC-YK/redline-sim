@@ -222,3 +222,42 @@ def test_reconnect_replays_alert_after_its_sample_without_duplicates(
             )
     finally:
         app.dependency_overrides.pop(current_user_id)
+
+
+def test_memory_above_the_threshold_raises_an_alert(database: sessionmaker[Session]) -> None:
+    """F3's memory leak alerts on its own, before crashes push the error rate up (FR-05)."""
+
+    async def verify() -> None:
+        runtime = ingest.TelemetryRuntime()
+
+        def memory(value: float) -> ingest.IngestPayload:
+            return ingest.IngestPayload.model_validate(
+                {
+                    "run_id": 1,
+                    "service": "inventory",
+                    "data": {"kind": "metric", "name": "memory_mb", "value": value},
+                }
+            )
+
+        with runtime.bus.subscribe(1) as queue:
+            await runtime.ingest(memory(95.0))  # normal
+            await runtime.ingest(memory(214.0))  # leaking
+            events = [queue.get_nowait() for _ in range(queue.qsize())]
+        alerts = [e for e in events if e is not None and e.type == "alert"]
+        assert len(alerts) == 1
+        assert (alerts[0].service, alerts[0].metric, alerts[0].threshold) == (
+            "inventory",
+            "memory_mb",
+            200.0,
+        )
+
+    asyncio.run(verify())
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "nan"])
+def test_an_invalid_memory_threshold_is_rejected(
+    value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MEMORY_THRESHOLD_MB", value)
+    with pytest.raises(ValueError, match="memory alert threshold"):
+        ingest.TelemetryRuntime()

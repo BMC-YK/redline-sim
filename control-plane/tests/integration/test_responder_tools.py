@@ -149,9 +149,6 @@ def test_structured_logs_round_trip_through_ingest(
         invalid = {"run_id": 1, "service": "orders", "data": log("Bad", context={"kind": "deploy"})}
         assert client.post("/ingest", headers=headers, json=invalid).status_code == 422
     assert tools.list_deploys()[0]["data"]["context"]["version"] == "v2"
-    config = tools.read_config("orders")
-    assert config is not None
-    assert config["data"]["context"]["values"] == {"pool_size": 1, "fallback": False}
 
 
 def test_reads_use_saved_evidence_and_isolate_runs(sessions: sessionmaker[Session]) -> None:
@@ -171,7 +168,7 @@ def test_reads_use_saved_evidence_and_isolate_runs(sessions: sessionmaker[Sessio
     save(log("Deployed v3"))
     save(log("redeploy: not a deploy line"))
     save(log("Config", context={"kind": "config", "values": {"pool_size": 10}}))
-    config = save(log("Config", context={"kind": "config", "values": {"pool_size": 1}}))
+    save(log("Config", context={"kind": "config", "values": {"pool_size": 1}}))
     save(log("Config", context={"kind": "config", "values": {"pool_size": 99}}), run_id=2)
     save(log("Config", context={"kind": "config", "values": {}}), service="storefront")
 
@@ -187,10 +184,6 @@ def test_reads_use_saved_evidence_and_isolate_runs(sessions: sessionmaker[Sessio
     assert [row["id"] for row in tools.read_metrics("checkout_error_rate")] == [metric_id]
     assert [row["id"] for row in tools.list_deploys()] == [target_deploy, deploy]
     assert tools.list_deploys(service="inventory") == []
-    latest = tools.read_config("orders")
-    assert latest is not None and latest["id"] == config
-    assert latest["data"]["context"]["values"] == {"pool_size": 1}
-    assert tools.read_config("inventory") is None
     assert len(tools.search_logs(limit=2)) == 2
     assert len(tools.read_metrics(limit=1)) == 1
     assert tools.search_logs("missing") == []

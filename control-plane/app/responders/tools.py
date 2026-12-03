@@ -72,14 +72,6 @@ class ResponderTools:
             ),
         )
 
-    @validate_call
-    def read_config(self, service: Service) -> dict[str, Any] | None:
-        """Return the latest saved snapshot, including its evidence ID and timestamp."""
-        rows = self._read(
-            TelemetryKind.log, service, 1, Telemetry.data["context"]["kind"].astext == "config"
-        )
-        return rows[0] if rows else None
-
     def _read(
         self,
         kind: TelemetryKind,
@@ -183,9 +175,6 @@ class AsyncResponderTools:
         self, *, service: Service | None, limit: int
     ) -> Sequence[dict[str, Any]]:
         return await asyncio.to_thread(self.tools.list_deploys, service=service, limit=limit)
-
-    async def read_config(self, service: Service) -> dict[str, Any] | None:
-        return await asyncio.to_thread(self.tools.read_config, service)
 
     async def propose_fix(
         self, name: str, *, reasoning: str, cited_event_ids: Sequence[int]

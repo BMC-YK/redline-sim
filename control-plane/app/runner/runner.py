@@ -191,10 +191,8 @@ class ScenarioRunner:
                     if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
                         return RunStatus.stopped
                     result = await services.responders[responder](run_id)
-                    if result is not None and result.diagnosis:
-                        await run_in_threadpool(
-                            run_lock.record_diagnosis, run_id, self.owner, result.diagnosis
-                        )
+                    if result is not None:
+                        await run_in_threadpool(run_lock.record_result, run_id, self.owner, result)
                     return (
                         RunStatus.recovered
                         if await services.referee.recovered(run_id)

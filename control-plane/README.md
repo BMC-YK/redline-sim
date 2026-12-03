@@ -2,7 +2,7 @@
 
 ## Responder tools
 
-Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service and returns the target's `deploy: <service> version <version>` log lines (and logs with a `deploy` context). Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500. `read_config(service)` returns the latest saved snapshot, or `None` when none has been recorded. It does not infer current settings from the scenario's private answer key.
+Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service and returns the target's `deploy: <service> version <version>` log lines (and logs with a `deploy` context). Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500.
 
 Deploys and full config snapshots are ordinary log entries with optional structured context. Target telemetry senders can post these through `/ingest`:
 
@@ -115,7 +115,7 @@ with `extra="forbid"` to an async handler accepting that validated model and
 returning JSON-compatible data. `AgentTool.from_sync(name, description, arguments,
 handler)` calls a synchronous handler in a worker thread with validated keyword
 arguments. The evidence bindings expose only `search_logs`, `read_metrics`,
-`list_deploys`, and `read_config`; their reads default to 10 rows, at most 20,
+and `list_deploys`; their reads default to 10 rows, at most 20,
 because every row goes back into the prompt. For remediations, define a restricted argument
 model and a handler that constructs an explicitly allowed `Command` and calls
 `scoped_tools.propose_action(...)`; the Approval Gate remains the execution path.
@@ -265,8 +265,8 @@ an async step recorder, and a monotonic clock without network calls or sleeps.
 `app.responders.multi_agent.investigator.Investigator` consumes an
 `IncidentHandoff` addressed to Investigator and runs RL-41 with
 `agent="investigator"`. The complete incoming handoff, including the prior loop
-ID, is supplied as structured context. Only the four evidence tools are exposed:
-`search_logs`, `read_metrics`, `list_deploys`, and `read_config`. The prompt is
+ID, is supplied as structured context. Only the three evidence tools are exposed:
+`search_logs`, `read_metrics`, and `list_deploys`. The prompt is
 `app/responders/prompts/investigator.md`; no command or proposal tools are available.
 
 ```python
@@ -350,7 +350,7 @@ result = await remediator.run(investigation)
 ```
 
 The full investigation and remedy catalog become structured run context under
-`agent="remediator"`. The loop exposes the four evidence-read tools and one
+`agent="remediator"`. The loop exposes the three evidence-read tools and one
 `propose_action` tool. No direct execution or approval tool is exposed.
 The prompt lives in `app/responders/prompts/remediator.md`.
 
@@ -443,7 +443,7 @@ Example metric body for an active run:
 {"run_id":1,"service":"orders","data":{"kind":"metric","name":"checkout_error_rate","value":0.08}}
 ```
 
-Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. An alert fires strictly above the threshold and re-arms at or below it. Its threshold is stored atomically with the triggering telemetry.
+Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. A service's `memory_mb` alerts above 200 MB (`MEMORY_THRESHOLD_MB`), so F3's leak alerts before the crashes start. An alert fires strictly above the threshold and re-arms at or below it. Its threshold is stored atomically with the triggering telemetry.
 
 `GET /runs/{id}/events` sends stored telemetry and alerts to the authenticated run owner before switching to live delivery. Reconnect with the last processed frame ID in `Last-Event-ID`; cursors belong to one run and distinguish telemetry from its alert. The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record. The Firebase verifier and browser sign-in provider still need wiring.
 

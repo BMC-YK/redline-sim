@@ -53,9 +53,6 @@ class FakeTools:
     async def list_deploys(self, *args: Any, **kwargs: Any) -> Sequence[dict[str, Any]]:
         raise AssertionError("the runbook reads logs only")
 
-    async def read_config(self, service: str) -> dict[str, Any] | None:
-        raise AssertionError("the runbook reads logs only")
-
     async def propose_fix(
         self, name: str, *, reasoning: str, cited_event_ids: Sequence[int]
     ) -> str:

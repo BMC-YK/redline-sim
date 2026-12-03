@@ -35,6 +35,7 @@ class DatabaseStepRecorder:
                     agent=step.agent,
                     tool=step.tool or f"agent_loop:{step.phase}",
                     args={
+                        "phase": step.phase,  # e.g. tool_requested: one per tool call
                         "loop_id": step.loop_id,
                         "sequence": step.sequence,
                         "state": json.loads(step.snapshot),

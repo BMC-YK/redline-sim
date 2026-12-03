@@ -36,11 +36,6 @@ class ListDeploys(Choice):
     service: Service | None
 
 
-class ReadConfig(Choice):
-    kind: Literal["read_config"]
-    service: Service
-
-
 class ProposeFix(Choice):
     kind: Literal["propose_fix"]
     command: str
@@ -54,10 +49,10 @@ class Finish(Choice):
 
 
 class ResponderDecision(Choice):
-    action: SearchLogs | ReadMetrics | ListDeploys | ReadConfig | ProposeFix | Finish
+    action: SearchLogs | ReadMetrics | ListDeploys | ProposeFix | Finish
 
 
-type ReadChoice = SearchLogs | ReadMetrics | ListDeploys | ReadConfig
+type ReadChoice = SearchLogs | ReadMetrics | ListDeploys
 
 FIXES = frozenset(EXPECTED_FIXES.values())
 PROPOSAL_STATUSES = frozenset(status.value for status in ActionStatus)
@@ -192,9 +187,6 @@ class SingleAgentResponder:
                 return await tools.read_metrics(action.name, service=action.service, limit=limit)
             case ListDeploys():
                 return await tools.list_deploys(service=action.service, limit=limit)
-            case ReadConfig():
-                row = await tools.read_config(action.service)
-                return [row] if row is not None else []
 
     def _evidence(
         self, action: ReadChoice, rows: Sequence[dict[str, Any]], visible: set[int]
@@ -228,24 +220,18 @@ def project_evidence(action: ReadChoice, row: dict[str, Any]) -> dict[str, Any]:
                 projected["level"] = data["level"]
     elif isinstance(action, ReadMetrics):
         value = data.get("value")
-        if data.get("name") in ("checkout_error_rate", "checkout_p95_latency_ms") and (
+        if data.get("name") in ("checkout_error_rate", "checkout_p95_latency_ms", "memory_mb") and (
             type(value) is int or (type(value) is float and isfinite(value))
         ):
             projected["name"] = data["name"]
             projected["value"] = value
-    else:
+    else:  # ListDeploys
         context = data.get("context")
-        if isinstance(context, dict):
-            version = context.get("version")
-            if isinstance(action, ListDeploys) and isinstance(version, str) and version.strip():
-                projected["version"] = version.strip()[:200]
-            if isinstance(action, ReadConfig) and isinstance(values := context.get("values"), dict):
-                settings = {
-                    key: values[key]
-                    for key in ("pool_size", "timeout_ms", "fallback_enabled", "fallback")
-                    if type(value := values.get(key)) in (bool, int)
-                    or (type(value) is float and isfinite(value))
-                }
-                if settings:
-                    projected["config"] = settings
+        version = context.get("version") if isinstance(context, dict) else None
+        message = data.get("message")
+        if isinstance(version, str) and version.strip():
+            projected["version"] = version.strip()[:200]
+        elif isinstance(message, str) and message.startswith("deploy: "):
+            # The target's own deploy lines: "deploy: <service> version <version>".
+            projected["message"] = message[:200]
     return projected
