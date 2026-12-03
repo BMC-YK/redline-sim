@@ -77,7 +77,7 @@ class AlwaysHealthy:
         return True
 
     def baseline(self, run_id: int | None) -> HealthReport:
-        return {"checked_at": "2026-12-03T00:00:00+00:00", "healthy": True, "services": {}}
+        return {"checked_at": datetime.now(UTC).isoformat(), "healthy": True, "services": {}}
 
 
 class BenchmarkAdapters:
