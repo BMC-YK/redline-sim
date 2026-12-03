@@ -281,3 +281,41 @@ def test_malformed_or_unknown_command_cannot_reach_gate(call: dict[str, str]) ->
     result = asyncio.run(agent.run(handoff()))
     assert result.status == "escalated" and not result.proposals
     agent.tools.propose_action.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_two_causes_with_the_same_remedy_submit_it_once() -> None:
+    causes = [
+        {
+            "description": "Orders pool shrunk to one connection",
+            "affected_services": ["orders"],
+            "evidence_ids": [2],
+        },
+        {
+            "description": "Orders connections are held and never returned",
+            "affected_services": ["orders"],
+            "evidence_ids": [5],
+        },
+    ]
+    agent = make(
+        FakeLLMClient(
+            [
+                reply(proposal(cited_event_ids=[2]), proposal(cause_index=1, cited_event_ids=[5])),
+                reply(),
+            ]
+        ),
+        Journal(),
+    )
+    result = asyncio.run(agent.run(handoff(root_causes=causes)))
+    agent.tools.propose_action.assert_called_once()  # type: ignore[attr-defined]
+    assert len(result.proposals) == 1
+    # The one fix covers both causes, so the remediation is complete and awaiting approval.
+    assert result.status == "pending_approval"
+
+
+def test_a_fix_already_tried_this_run_is_blocked_before_the_gate() -> None:
+    agent = make(FakeLLMClient([reply(proposal()), reply()]), Journal())
+    tried = [{"command": "revert_orders_db_config", "outcome": "denied", "reason": "Pool is fine"}]
+    result = asyncio.run(agent.run(handoff(), tried))  # type: ignore[arg-type]
+    agent.tools.propose_action.assert_not_called()  # type: ignore[attr-defined]
+    assert result.proposals[0].outcome == "blocked"
+    assert result.status == "escalated"

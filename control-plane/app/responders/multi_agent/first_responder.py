@@ -8,11 +8,11 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.bus.events import Service, TelemetryEvent
-from app.llm.agent_loop import AgentConfig, AgentLoop, StepRecorder, StepState
+from app.llm.agent_loop import MAX_TOOL_CALLS, AgentConfig, AgentLoop, StepRecorder, StepState
 from app.llm.client import LLMClient
 from app.responders.agent_tools import evidence_tools
 from app.responders.alerts import AlertSource
-from app.responders.handoff import HandoffRouter, IncidentHandoff, Severity, Specialist
+from app.responders.handoff import HandoffRouter, IncidentHandoff, Severity
 from app.responders.tools import ResponderTools
 
 PROMPT = (Path(__file__).parents[1] / "prompts" / "first_responder.md").read_text(encoding="utf-8")
@@ -25,7 +25,6 @@ class TriageAssessment(BaseModel):
     evidence_ids: list[int] = Field(min_length=1)
     severity: Severity
     summary: str = Field(min_length=1, max_length=4000)
-    next_agent: Specialist
     routing_reason: str = Field(min_length=1, max_length=2000)
 
 
@@ -50,8 +49,8 @@ class FirstResponder:
         model: str,
         token_budget: int,
         clock: Callable[[], float] = time.monotonic,
+        max_tool_calls: int = MAX_TOOL_CALLS,
         router: HandoffRouter | None = None,
-        allow_remediator: bool = False,
     ) -> None:
         self.client = client
         self.recorder = recorder
@@ -60,8 +59,8 @@ class FirstResponder:
         self.model = model
         self.token_budget = token_budget
         self.clock = clock
+        self.max_tool_calls = max_tool_calls
         self.router = router
-        self.allow_remediator = allow_remediator
 
     async def run(self, run_id: int) -> IncidentHandoff:
         if run_id != self.tools.run_id:
@@ -93,7 +92,6 @@ class FirstResponder:
                     "run_id": run_id,
                     "alerts": [a.model_dump(mode="json") for a in alerts.values()],
                     "alerts_truncated": batch.truncated,
-                    "allow_remediator": self.allow_remediator,
                     "handoff_schema": TriageAssessment.model_json_schema(),
                 },
                 tools=tuple(
@@ -103,6 +101,7 @@ class FirstResponder:
                 ),
                 model=self.model,
                 token_budget=self.token_budget,
+                max_tool_calls=self.max_tool_calls,
             )
         )
         known = {a.telemetry_id: a.service for a in alerts.values()}
@@ -123,7 +122,6 @@ class FirstResponder:
         affected = {a.service for a in alerts.values()}
         ids = set(known)
         severity: Severity = "unknown"
-        recipient: Specialist = "investigator"
         status = "escalated"
         summary = "Alert thresholds crossed for " + ", ".join(sorted(affected)) + "."
         reason = f"Triage stopped: {result.stop_reason}. Further investigation is required."
@@ -142,27 +140,14 @@ class FirstResponder:
                 severity = assessment.severity
                 status = "ready"
                 reason = assessment.routing_reason
-                if assessment.next_agent == "remediator":
-                    if (
-                        self.allow_remediator
-                        and len(affected) == 1
-                        and cited - alerts.keys()
-                        and {known[evidence_id] for evidence_id in cited} <= affected
-                    ):
-                        recipient = "remediator"
-                    else:
-                        reason = (
-                            "Direct remediation triage requirements not met; investigate first."
-                        )
             except ValueError:
                 reason = "Invalid or unsupported assessment; investigate the saved alerts."
         if len(affected) > 1 or batch.truncated:
-            recipient = "investigator"
             status = "escalated"
             reason = "Multiple services or incomplete alert coverage require investigation."
         handoff = IncidentHandoff(
             run_id=run_id,
-            recipient=recipient,
+            recipient="investigator",
             status="ready" if status == "ready" else "escalated",
             affected_services=tuple(sorted(affected)),
             alert_ids=tuple(sorted(alerts)),

@@ -178,7 +178,7 @@ def test_reads_diagnoses_and_dispatches_persisted_handoff() -> None:
     result = asyncio.run(investigator.run(handoff()))
     assert result.status == "resolved" and result.recipient == "remediator"
     assert result.root_causes[0].evidence_ids == (2, 5)
-    assert result.evidence_ids == (2, 3, 4, 5)
+    assert result.evidence_ids == (1, 2, 3, 4, 5, 99)  # triage's 1 and 99 stay verified
     assert result.prior_evidence_ids == (1, 99) and result.alert_ids == (1,)
     assert result.prior_loop_id == "first-loop" and result.loop_id == journal.steps[0].loop_id
     assert result.affected_services == ("orders",) and result.confidence == "high"
@@ -215,7 +215,7 @@ def test_compatible_with_first_responder_router() -> None:
         assessment(status="inconclusive", root_causes=[], unresolved_questions=["Missing logs"]),
         assessment(
             root_causes=[
-                {"description": "Unknown", "affected_services": ["orders"], "evidence_ids": [99]}
+                {"description": "Unknown", "affected_services": ["orders"], "evidence_ids": [404]}
             ]
         ),
         assessment(
@@ -235,7 +235,7 @@ def test_invalid_or_inconclusive_output_never_dispatches(message: str) -> None:
     )
     assert result.status == "inconclusive" and result.recipient is None
     assert result.root_causes == () and result.unresolved_questions
-    assert result.evidence_ids == (2, 3, 4, 5) and remediator.received == []
+    assert result.evidence_ids == (1, 2, 3, 4, 5, 99) and remediator.received == []
 
 
 @pytest.mark.parametrize(
@@ -279,7 +279,7 @@ def test_partial_evidence_preserved_at_token_limit() -> None:
             handoff()
         )
     )
-    assert result.stop_reason == "token_budget" and result.evidence_ids == (2, 3, 4, 5)
+    assert result.stop_reason == "token_budget" and result.evidence_ids == (1, 2, 3, 4, 5, 99)
     assert result.root_causes == ()
 
 
@@ -338,3 +338,35 @@ def test_invalid_input_rejected_before_llm(changes: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         asyncio.run(make(client, Journal()).run(handoff(**changes)))
     assert client.calls == []
+
+
+def test_an_older_triage_citation_is_accepted_without_rereading_it() -> None:
+    """Triage verified event 99; a newer page of results no longer returns it, and the
+    investigation can still cite it."""
+    cause = {
+        "description": "Pool reduced to one connection",
+        "affected_services": ["orders"],
+        "evidence_ids": [99, 5],
+    }
+    result = asyncio.run(
+        make(FakeLLMClient([reads(), reply(assessment(root_causes=[cause]))]), Journal()).run(
+            handoff()
+        )
+    )
+    assert result.status == "resolved"
+    assert result.root_causes[0].evidence_ids == (99, 5)
+    assert 99 in result.evidence_ids
+
+
+def test_an_id_neither_read_nor_verified_by_triage_is_still_rejected() -> None:
+    cause = {
+        "description": "Pool reduced to one connection",
+        "affected_services": ["orders"],
+        "evidence_ids": [12345],
+    }
+    result = asyncio.run(
+        make(FakeLLMClient([reads(), reply(assessment(root_causes=[cause]))]), Journal()).run(
+            handoff()
+        )
+    )
+    assert result.status == "inconclusive" and result.root_causes == ()

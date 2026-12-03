@@ -73,8 +73,12 @@ def test_completion_and_immutable_step_snapshots() -> None:
         "model_returned",
         "stopped",
     ]
-    assert len(json.loads(journal.steps[0].snapshot)["conversation"]) == 1
-    assert len(json.loads(journal.steps[-1].snapshot)["conversation"]) == 2
+    # Each step stores only the entries it added: the context, then the model's reply.
+    assert len(json.loads(journal.steps[0].snapshot)["added"]) == 1
+    assert json.loads(journal.steps[1].snapshot)["added"] == []
+    assert json.loads(journal.steps[2].snapshot)["added"][0]["message"] == "All healthy"
+    assert json.loads(journal.steps[-1].snapshot)["added"] == []
+    assert (journal.steps[2].tool, journal.steps[2].summary) == ("model", "All healthy")
     assert json.loads(journal.steps[-1].snapshot)["stop_reason"] == "completed"
     assert [s.sequence for s in journal.steps] == [1, 2, 3, 4]
     assert all(s.run_id == 1 and s.loop_id == result.loop_id for s in journal.steps)
@@ -109,7 +113,7 @@ def test_multiple_rounds_and_tools_record_before_execution() -> None:
     assert sum(s.metadata is not None for s in journal.steps) == 3
 
 
-def test_tool_limit_stops_mid_batch_at_exactly_fifteen() -> None:
+def test_tool_limit_stops_mid_batch_at_exactly_ten() -> None:
     executed: list[str] = []
 
     def search(query: str) -> str:
@@ -117,10 +121,14 @@ def test_tool_limit_stops_mid_batch_at_exactly_fifteen() -> None:
         return "ok"
 
     tool = AgentTool.from_sync("search", "Search", Arguments, search)
-    client = FakeLLMClient([reply(*[("search", '{"query":"pool"}')] * 16)])
-    result = asyncio.run(AgentLoop(client, Journal()).run(config(tool)))
-    assert result.stop_reason == "tool_limit" and result.tool_calls == 15
-    assert len(executed) == 15 and len(client.calls) == 1
+    client = FakeLLMClient([reply(*[("search", '{"query":"pool"}')] * 11)])
+    journal = Journal()
+    result = asyncio.run(AgentLoop(client, journal).run(config(tool)))
+    assert result.stop_reason == "tool_limit" and result.tool_calls == 10
+    assert len(executed) == 10 and len(client.calls) == 1
+    # Tool steps carry the tool's name and a one-line result for the timeline.
+    returned = [s for s in journal.steps if s.phase == "tool_returned"]
+    assert {(s.tool, s.summary) for s in returned} == {("search", "ok")}
 
 
 def test_invalid_calls_return_errors_and_count_toward_limit() -> None:
@@ -224,9 +232,7 @@ def test_growing_transcript_overshoots_budget_on_return_and_stops() -> None:
     assert returned["tokens_used"] == 59
     assert returned["metadata"]["input_tokens"] == 45
     assert returned["metadata"]["output_tokens"] == 2
-    assert returned["conversation"][-1]["tool_calls"][0]["arguments"] == (
-        '{"query":"must not execute"}'
-    )
+    assert returned["added"][-1]["tool_calls"][0]["arguments"] == ('{"query":"must not execute"}')
     assert json.loads(journal.steps[-1].snapshot)["stop_reason"] == "token_budget"
 
 
@@ -279,7 +285,7 @@ def test_recorder_failure_prevents_tool_dispatch() -> None:
 @pytest.mark.parametrize(
     "changes",
     [
-        {"max_tool_calls": 16},
+        {"max_tool_calls": 11},
         {"timeout_seconds": 301},
         {"token_budget": 0},
         {"timeout_seconds": float("nan")},
@@ -334,6 +340,7 @@ def test_database_recorder_allocates_steps_and_commits_snapshots() -> None:
     asyncio.run(DatabaseStepRecorder(sessions).record(step))
     row = db.add.call_args.args[0]
     assert row.step_number == 8 and row.run_id == 1
+    assert (row.tool, row.result_summary) == ("agent_loop:model_returned", "model_returned")
     assert row.args == {"loop_id": "loop-id", "sequence": 2, "state": {"message": "ok"}}
     assert row.tokens_in == 10 and row.tokens_out == 2
     assert db.get.call_args.kwargs == {"with_for_update": True}
@@ -353,3 +360,17 @@ def test_database_recorder_rejects_missing_run() -> None:
             )
         )
     db.add.assert_not_called()
+
+
+def test_database_recorder_writes_the_timeline_columns() -> None:
+    from unittest.mock import MagicMock
+
+    sessions = MagicMock()
+    db = sessions.begin.return_value.__enter__.return_value
+    db.scalar.return_value = 0
+    step = StepState(
+        1, "investigator", "loop", 5, "tool_returned", "{}", tool="search_logs", summary="3 rows"
+    )
+    asyncio.run(DatabaseStepRecorder(sessions).record(step))
+    row = db.add.call_args.args[0]
+    assert (row.agent, row.tool, row.result_summary) == ("investigator", "search_logs", "3 rows")

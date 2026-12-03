@@ -13,6 +13,8 @@ from pydantic import BaseModel, ConfigDict
 
 from app.llm.client import CallMetadata, LLMClient, LLMError
 
+MAX_TOOL_CALLS = 10  # per invocation; the team's decision (FR-09 says 15)
+
 type StopReason = Literal[
     "completed", "tool_limit", "timeout", "token_budget", "usage_unavailable", "llm_error"
 ]
@@ -74,15 +76,15 @@ class AgentConfig:
     model: str
     token_budget: int
     max_output_tokens: int = 2048
-    max_tool_calls: int = 15
+    max_tool_calls: int = MAX_TOOL_CALLS
     timeout_seconds: float = 300.0
 
     def __post_init__(self) -> None:
         for value in (self.run_id, self.token_budget, self.max_output_tokens):
             if type(value) is not int or value <= 0:
                 raise ValueError("Run ID and token limits must be positive integers")
-        if type(self.max_tool_calls) is not int or not 1 <= self.max_tool_calls <= 15:
-            raise ValueError("Tool limit must be between 1 and 15")
+        if type(self.max_tool_calls) is not int or not 1 <= self.max_tool_calls <= MAX_TOOL_CALLS:
+            raise ValueError(f"Tool limit must be between 1 and {MAX_TOOL_CALLS}")
         if not math.isfinite(self.timeout_seconds) or not 0 < self.timeout_seconds <= 300:
             raise ValueError("Timeout must be between 0 and 300 seconds")
         if not self.agent or len(self.agent) > 50 or not self.model.strip():
@@ -103,6 +105,8 @@ class StepState:
     phase: str
     snapshot: str  # Immutable JSON snapshot, safe for deferred recording.
     metadata: CallMetadata | None = None
+    tool: str | None = None  # the tool a tool step used, or "model" for a model reply
+    summary: str | None = None  # one line for the timeline (US-03)
 
 
 class StepRecorder(Protocol):
@@ -156,17 +160,28 @@ class AgentLoop:
         tokens = 0
         calls = 0
         sequence = 0
+        journaled = 0  # conversation entries already in an earlier step
         message = ""
 
-        async def record(phase: str, metadata: CallMetadata | None = None, **details: Any) -> None:
-            nonlocal sequence
+        async def record(
+            phase: str,
+            metadata: CallMetadata | None = None,
+            *,
+            tool: str | None = None,
+            summary: str | None = None,
+            **details: Any,
+        ) -> None:
+            nonlocal sequence, journaled
             sequence += 1
             reported_usage = asdict(metadata) if metadata else None
             if reported_usage and metadata and metadata.estimated_cost_usd is not None:
                 reported_usage["estimated_cost_usd"] = str(metadata.estimated_cost_usd)
+            # Each step keeps only the conversation entries it added, so rows stay small;
+            # AgentResult.conversation has the whole transcript.
+            added, journaled = conversation[journaled:], len(conversation)
             snapshot = json.dumps(
                 {
-                    "conversation": conversation,
+                    "added": added,
                     "tool_calls": calls,
                     "tokens_used": tokens,
                     "elapsed_seconds": self.clock() - started,
@@ -176,7 +191,17 @@ class AgentLoop:
                 allow_nan=False,
             )
             await self.recorder.record(
-                StepState(config.run_id, config.agent, loop_id, sequence, phase, snapshot, metadata)
+                StepState(
+                    config.run_id,
+                    config.agent,
+                    loop_id,
+                    sequence,
+                    phase,
+                    snapshot,
+                    metadata,
+                    tool,
+                    summary,
+                )
             )
 
         def limit() -> StopReason | None:
@@ -231,7 +256,9 @@ class AgentLoop:
                 reply = response.output
                 message = reply.message
                 conversation.append({"role": "assistant", **reply.model_dump()})
-                await record("model_returned", response.metadata)
+                await record(
+                    "model_returned", response.metadata, tool="model", summary=_rationale(reply)
+                )
                 # Input usage is only available on return. Preserve the full step
                 # and stop even when this call overshot the remaining allowance.
                 if tokens >= config.token_budget:
@@ -247,7 +274,13 @@ class AgentLoop:
                         return reason
                     calls += 1  # Invalid requests consume the same finite allowance.
                     call_id = f"{loop_id}:{calls}"
-                    await record("tool_requested", call_id=call_id, call=call.model_dump())
+                    await record(
+                        "tool_requested",
+                        tool=call.name[:100],
+                        summary=f"calling {call.name[:100]}",
+                        call_id=call_id,
+                        call=call.model_dump(),
+                    )
                     if self.clock() - started >= config.timeout_seconds:
                         return "timeout"
                     tool = tools.get(call.name)
@@ -270,7 +303,12 @@ class AgentLoop:
                     conversation.append(
                         {"role": "tool", "call_id": call_id, "name": call.name, "result": result}
                     )
-                    await record("tool_returned", call_id=call_id)
+                    await record(
+                        "tool_returned",
+                        tool=call.name[:100],
+                        summary=_result_summary(result),
+                        call_id=call_id,
+                    )
 
         try:
             # Real cancellation bounds in-flight async work as well as the injected clock checks.
@@ -283,3 +321,22 @@ class AgentLoop:
             raise
         await record("stopped", stop_reason=reason)
         return AgentResult(reason, message, calls, tokens, loop_id, json.dumps(conversation))
+
+
+def _rationale(reply: AgentReply) -> str:
+    """One line for the timeline: the model's own words, else the tools it chose."""
+    line = reply.message.strip().splitlines()[0][:200] if reply.message.strip() else ""
+    if line:
+        return line
+    if reply.tool_calls:
+        return "calls " + ", ".join(call.name[:100] for call in reply.tool_calls)
+    return "finished"
+
+
+def _result_summary(result: dict[str, Any]) -> str:
+    if "error" in result:
+        return f"error: {result['error']}"
+    output = result.get("output")
+    if isinstance(output, list):
+        return f"{len(output)} row{'s' if len(output) != 1 else ''}"
+    return "no result" if output is None else "ok"

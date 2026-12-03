@@ -2,17 +2,18 @@
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.bus.events import TelemetryEvent
-from app.llm.agent_loop import AgentConfig, AgentLoop, StepRecorder, StepState
+from app.llm.agent_loop import MAX_TOOL_CALLS, AgentConfig, AgentLoop, StepRecorder, StepState
 from app.llm.client import LLMClient
 from app.responders.agent_tools import evidence_tools
 from app.responders.handoff import (
+    Attempt,
     Confidence,
     IncidentHandoff,
     InvestigationHandler,
@@ -55,6 +56,7 @@ class Investigator:
         model: str,
         token_budget: int,
         clock: Callable[[], float] = time.monotonic,
+        max_tool_calls: int = MAX_TOOL_CALLS,
         remediator: InvestigationHandler | None = None,
     ) -> None:
         self.client = client
@@ -63,13 +65,17 @@ class Investigator:
         self.model = model
         self.token_budget = token_budget
         self.clock = clock
+        self.max_tool_calls = max_tool_calls
         self.remediator = remediator
 
     async def handle(self, handoff: IncidentHandoff) -> None:
         """Implement RL-42's HandoffHandler for registration with HandoffRouter."""
         await self.run(handoff)
 
-    async def run(self, handoff: IncidentHandoff) -> InvestigationHandoff:
+    async def run(
+        self, handoff: IncidentHandoff, previous_attempts: Sequence[Attempt] = ()
+    ) -> InvestigationHandoff:
+        """``previous_attempts``: fixes already tried this run and what happened to them."""
         if handoff.run_id != self.tools.run_id:
             raise ValueError("Responder tools must belong to the handoff run")
         if handoff.recipient != "investigator" or handoff.status not in {"ready", "escalated"}:
@@ -83,10 +89,12 @@ class Investigator:
                 run_context={
                     "handoff": handoff.model_dump(mode="json"),
                     "investigation_schema": InvestigationAssessment.model_json_schema(),
+                    **({"previous_attempts": list(previous_attempts)} if previous_attempts else {}),
                 },
                 tools=tuple(tool for tool in evidence_tools(self.tools) if tool.name in READ_TOOLS),
                 model=self.model,
                 token_budget=self.token_budget,
+                max_tool_calls=self.max_tool_calls,
             )
         )
         known: dict[int, TelemetryEvent] = {}
@@ -102,6 +110,9 @@ class Investigator:
                     continue
                 if event.run_id == handoff.run_id:
                     known[event.id] = event
+        # Evidence the First Responder verified for this run can be cited without re-reading
+        # it: a newer page of results may no longer include it.
+        prior = set(handoff.evidence_ids)
         causes: tuple[RootCause, ...] = ()
         confidence: Confidence = "unknown"
         reasoning = f"Investigation stopped: {result.stop_reason}. No diagnosis confirmed."
@@ -110,9 +121,13 @@ class Investigator:
             try:
                 assessment = InvestigationAssessment.model_validate_json(result.message)
                 for cause in assessment.root_causes:
-                    if not set(cause.evidence_ids) <= known.keys():
+                    if not set(cause.evidence_ids) <= known.keys() | prior:
                         raise ValueError("Unverified evidence references")
-                    supported = {known[event_id].service for event_id in cause.evidence_ids}
+                    read = set(cause.evidence_ids) & known.keys()
+                    supported = {known[event_id].service for event_id in read}
+                    if set(cause.evidence_ids) & prior:
+                        # Triage checked these against the services it reported.
+                        supported |= set(handoff.affected_services)
                     if not set(cause.affected_services) <= supported:
                         raise ValueError("Unsupported affected services")
                 reasoning = assessment.reasoning
@@ -144,7 +159,7 @@ class Investigator:
             affected_services=tuple(sorted(affected)),
             alert_ids=handoff.alert_ids,
             prior_evidence_ids=handoff.evidence_ids,
-            evidence_ids=tuple(sorted(known)),
+            evidence_ids=tuple(sorted(known.keys() | prior)),
             confidence=confidence,
             reasoning=reasoning,
             unresolved_questions=questions,

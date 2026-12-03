@@ -1,6 +1,7 @@
 """Validated, run-scoped proposals; only ResponderTools may contact the Gate."""
 
 import asyncio
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,7 +10,7 @@ from app.commands.remediations import REMEDIES
 from app.db.models import ActionStatus
 from app.gate.approval_gate import GateError
 from app.llm.agent_loop import AgentTool
-from app.responders.handoff import InvestigationHandoff
+from app.responders.handoff import Attempt, InvestigationHandoff
 from app.responders.tools import ResponderTools
 
 
@@ -45,10 +46,18 @@ class ProposalResult(BaseModel):
 
 
 class ProposalSession:
-    def __init__(self, tools: ResponderTools, handoff: InvestigationHandoff) -> None:
+    def __init__(
+        self,
+        tools: ResponderTools,
+        handoff: InvestigationHandoff,
+        ruled_out: Mapping[str, Attempt] | None = None,
+    ) -> None:
         self.tools = tools
         self.handoff = handoff
+        self.ruled_out = dict(ruled_out or {})
         self.proposals: list[ProposalResult] = []
+        # Causes covered by an earlier proposal of the same fix (cause index -> action id).
+        self.shared: dict[int, int | None] = {}
 
     def tool(self) -> AgentTool:
         return AgentTool(
@@ -63,7 +72,10 @@ class ProposalSession:
         remedies = {r.command.name: r for r in REMEDIES}
         remedy = remedies[args.command]
         error = None
-        if args.cause_index >= len(self.handoff.root_causes):
+        if args.command in self.ruled_out:
+            tried = self.ruled_out[args.command]
+            error = f"Already tried this run ({tried['outcome']}); propose a different fix"
+        elif args.cause_index >= len(self.handoff.root_causes):
             error = "Unknown root cause"
         elif args.risk != remedy.command.risk.value:
             error = "Risk label must match the command catalog"
@@ -77,6 +89,19 @@ class ProposalSession:
                 error = "Citations must support the selected investigation cause"
         if any(p.cause_index == args.cause_index for p in self.proposals):
             return {"error": "A proposal was already attempted for this cause; do not retry"}
+        if error is None:
+            # Fixes take no settings, so the same command is the same fix: submit it once.
+            same = next(
+                (p for p in self.proposals if p.command == args.command and p.outcome != "blocked"),
+                None,
+            )
+            if same is not None:
+                self.shared[args.cause_index] = same.action_id
+                return {
+                    "status": "already_proposed",
+                    "action_id": same.action_id,
+                    "detail": "Already proposed for another cause; it covers this one too.",
+                }
         proposal = ProposalResult(
             cause_index=args.cause_index,
             command=args.command,

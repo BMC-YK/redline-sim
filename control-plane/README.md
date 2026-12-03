@@ -115,7 +115,8 @@ with `extra="forbid"` to an async handler accepting that validated model and
 returning JSON-compatible data. `AgentTool.from_sync(name, description, arguments,
 handler)` calls a synchronous handler in a worker thread with validated keyword
 arguments. The evidence bindings expose only `search_logs`, `read_metrics`,
-`list_deploys`, and `read_config`. For remediations, define a restricted argument
+`list_deploys`, and `read_config`; their reads default to 10 rows, at most 20,
+because every row goes back into the prompt. For remediations, define a restricted argument
 model and a handler that constructs an explicitly allowed `Command` and calls
 `scoped_tools.propose_action(...)`; the Approval Gate remains the execution path.
 Do not expose the global command registry to the model.
@@ -128,7 +129,8 @@ The loop does not choose roles, approve actions, or subscribe to alerts; the Run
 and future team orchestrator own those decisions. The current Event Bus carries
 telemetry/alerts only; agent progress is journaled in the database.
 
-Each invocation permits at most 15 attempted tool calls and 300 seconds, with
+Each invocation permits at most 10 attempted tool calls (the team's limit; FR-09
+says 15) and 300 seconds, with
 lower values configurable through `max_tool_calls` and `timeout_seconds`.
 Unknown tools, invalid arguments, and execution errors return sanitized tool
 results and consume the tool allowance. Invalid response envelopes and wrapper
@@ -160,8 +162,11 @@ and the Runner's quiescence guarantees. Final journal writes may finish after
 the execution deadline. Never automatically replay a timed-out proposal.
 
 `DatabaseStepRecorder` appends to the existing `AgentStep` table, locking the run
-while allocating its next step number. `tool` is `agent_loop:<phase>`; `args`
-contains the loop ID, local sequence, and immutable state snapshot. It records
+while allocating its next step number. Rows read as a timeline (US-03): `tool` is the
+tool a step used (`model` for a model reply, otherwise `agent_loop:<phase>`), and
+`result_summary` is one line, such as the model's rationale or `3 rows`. `args`
+contains the loop ID, local sequence, and a snapshot with only the conversation
+entries that step added; `AgentResult.conversation` has the whole transcript. It records
 start, model request/response/error, tool request/result, and stop/cancellation.
 Usage and estimated cost are attached only to model response/error rows. A tool
 request is committed before dispatch; a request without a result has an unknown
@@ -239,14 +244,10 @@ still owns responder registration and specialist construction.
 - `severity`, `summary`, and `routing_reason` describing the triage assessment.
 - The original `loop_id` and `stop_reason`; both are `None` when no loop ran.
 
-Investigator is the default destination. `allow_remediator=True` explicitly
-permits direct Remediator routing only after a completed, validated assessment
-of one service with additional cited evidence from that service. The model must
-explain its diagnosis in `routing_reason`; this is a triage judgment, not proof
-of a root cause or authorization to execute a fix. Remediator must validate it
-and use the Approval Gate. Multiple-service incidents, truncated alert snapshots,
-invalid assessments, and all early loop stops escalate to Investigator. Early
-stops preserve collected evidence and the actual stop reason.
+Every handoff goes to the Investigator: the Remediator only acts on a completed
+investigation. Multiple-service incidents, truncated alert snapshots, invalid
+assessments, and all early loop stops are marked `escalated`. Early stops preserve
+collected evidence and the actual stop reason.
 
 Empty or inactive runs skip the LLM and dispatch, returning a structured result
 with no recipient. Otherwise, the exact handoff is journaled as
@@ -297,23 +298,22 @@ RL-44 implements `InvestigationHandler` from `app.responders.handoff`:
 async def handle_investigation(self, handoff: InvestigationHandoff) -> None: ...
 ```
 
-This method is separate from `handle(IncidentHandoff)`, which RL-44 may also
-implement to accept the optional direct First Responder route. The investigation
-payload includes:
+The investigation payload includes:
 
 - `run_id`, `source="investigator"`, `status` (`resolved` or `inconclusive`), and
   `recipient` (`remediator` or `None`).
 - `root_causes`: immutable `RootCause` records with `description`,
   `affected_services`, and supporting `evidence_ids` for each cause.
 - `affected_services`, original `alert_ids`, and `prior_evidence_ids` from triage.
-- `evidence_ids`: all valid same-run telemetry IDs read during this investigation,
-  including uncited observations. Per-cause IDs identify the actual cited support.
+- `evidence_ids`: every verified same-run telemetry ID: read during this
+  investigation (including uncited observations) or verified by the First
+  Responder. Per-cause IDs identify the actual cited support.
 - `confidence`, `reasoning`, `unresolved_questions`, the Investigator `loop_id`,
   the First Responder `prior_loop_id`, and the actual loop `stop_reason`.
 
-Prior references are leads, not automatically verified citations. A cause must
-cite records returned by this invocation's successful read tools, including
-evidence for each service it identifies. Config snapshots return a single record;
+A cause may cite records returned by this invocation's successful read tools, or
+evidence the First Responder already verified for this run (a newer page of
+results may no longer include it); it must cover each service it identifies. Config snapshots return a single record;
 the other tools return lists. Both shapes are supported. Unknown or cross-run
 references invalidate the assessment.
 
@@ -356,9 +356,10 @@ The prompt lives in `app/responders/prompts/remediator.md`.
 
 `app/commands/remediations.py` defines the existing catalog's fixed-scope command
 names: `revert_orders_db_config`, `rollback_deployment`, `disable_leak_and_restart`,
-`enable_orders_timeout_fallback`, and `restart_redis`. All are explicitly high
-risk, so the existing Gate holds training proposals for human approval; benchmark
-auto-approval remains the Gate's policy. Commands have empty settings, matching
+`enable_orders_timeout_fallback`, and `restart_redis`. All are high risk except
+`enable_orders_timeout_fallback` (low), so the Gate holds the rest for human approval
+in training; benchmark auto-approval remains the Gate's policy. `REMEDIES` adds where
+each fix applies and what it is for. Commands have empty settings, matching
 the current Referee contract. These are control-plane command descriptions;
 target transport support remains an adapter dependency, as with scenario commands.
 
@@ -372,7 +373,8 @@ by catalog indications and evidence; the human approval step is not bypassed.
 No private scenario answer key is supplied to the model.
 
 At most one proposal attempt per cause is allowed within an invocation, including
-blocked and unknown outcomes. A duplicate request never creates another action.
+blocked and unknown outcomes. A duplicate request never creates another action, and a
+fix needed by several causes is submitted once; it covers each of them.
 Unexpected submission failures are reported as unknown rather than retried.
 Worker-thread submissions cannot be forcibly stopped; a timed-out submission
 may still finish. Reconcile saved actions before any retry. Cross-invocation
@@ -395,10 +397,23 @@ The final result is journaled as `agent_loop:result` with its own loop ID.
 
 An empty, inconclusive, low-confidence, or incomplete investigation returns
 `inconclusive` without calling the LLM or submitting actions (`loop_id` and
-`stop_reason` are `None`). Wrong-run handoffs are caller errors. This implementation
-requires an Investigator handoff; leave First Responder's direct Remediator
-option disabled. Persistence failures and external cancellation propagate to the
+`stop_reason` are `None`). Wrong-run handoffs are caller errors. Persistence failures and external cancellation propagate to the
 Runner. Cancellation and in-flight uncertainty remain visible in the loop journal.
+
+## Multi-agent team
+
+`TeamResponder` (`app.responders.multi_agent.team`, FR-06/FR-07) is the multi-agent `ResponderStrategy`. The First Responder triages once. Then each cycle the Investigator diagnoses, the Remediator proposes a fix, and the team waits for the decision (up to the Gate's 20 s auto-deny in training; immediate under benchmark auto-approve). If the fix is denied or times out, or runs while the system stays unhealthy, the next cycle starts at the Investigator with that feedback, including the trainee's deny reason (FR-30; docs/Example Data Flow.md steps 7 to 9). A fix that was denied, timed out or executed is never proposed again in the run; one that failed on the target may be.
+
+The team stops when the system has recovered (`recovered(run_id)`, normally `TargetHealthProbe.recovered`), when an investigation is inconclusive or nothing new can be proposed, or after `MAX_CYCLES` (3). The Runner's 5-minute limit still applies.
+
+```python
+team = TeamResponder(llm_client, model=model, recovered=probe.recovered)
+result = await team.respond(incident, AsyncResponderTools(ResponderTools(run_id, gate)))
+```
+
+Budget per cycle: 10 tool calls (2 triage in the first cycle only, 5 investigation, 3 remediation; `TOOL_CALLS`) and `token_budget` (30,000) tokens split the same way. The result's diagnosis is the latest investigation's root causes; `tool_calls` and `calls` cover every role and cycle, for the run's token and cost totals. A model error reports `failed`/`llm_error`, a used-up allowance or the last cycle without recovery `budget_exhausted`, and a crash in any role `failed`/`tool_error`.
+
+`ResponderTools.proposal_outcome(action_id)` returns a proposal's `status`, and once decided its `verdict` and the trainee's `reason`; the team uses it to wait for decisions.
 
 ## Curated scenarios
 

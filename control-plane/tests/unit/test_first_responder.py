@@ -13,7 +13,7 @@ from app.llm.agent_loop import StepState
 from app.llm.client import CallMetadata, LLMError, LLMResult
 from app.llm.fake_client import FakeCall, FakeLLMClient
 from app.responders.alerts import AlertBatch, DatabaseAlertSource
-from app.responders.handoff import HandoffRouter, IncidentHandoff, Specialist
+from app.responders.handoff import HandoffRouter, IncidentHandoff
 from app.responders.multi_agent.first_responder import FirstResponder
 from app.responders.tools import ResponderTools
 from app.target.fake import FakeTargetClient
@@ -73,7 +73,6 @@ def assessment(**changes: Any) -> str:
             "evidence_ids": [1],
             "severity": "high",
             "summary": "Orders checkout errors exceed threshold.",
-            "next_agent": "investigator",
             "routing_reason": "Investigate pool errors.",
             **changes,
         }
@@ -141,49 +140,44 @@ def test_reads_alerts_scopes_context_and_delegates_to_investigator() -> None:
     assert journal.steps[0].agent == "first_responder"
 
 
-@pytest.mark.parametrize("allowed,expected", [(False, "investigator"), (True, "remediator")])
-def test_read_evidence_and_remediator_handoff(allowed: bool, expected: Specialist) -> None:
+def test_read_evidence_joins_the_handoff_to_the_investigator() -> None:
     journal = Journal()
     handler = SpecialistHandler(journal)
     client = FakeLLMClient(
         [
             reply(calls=[{"name": "search_logs", "arguments": '{"query":"pool"}'}]),
-            reply(assessment(next_agent="remediator", evidence_ids=[1, 2])),
+            reply(assessment(evidence_ids=[1, 2])),
         ]
     )
     result = asyncio.run(
-        make(
-            client,
-            Alerts(alert()),
-            journal,
-            allow_remediator=allowed,
-            router=HandoffRouter({expected: handler}),
-        ).run(7)
+        make(client, Alerts(alert()), journal, router=HandoffRouter({"investigator": handler})).run(
+            7
+        )
     )
-    assert result.recipient == expected and result.evidence_ids == (1, 2)
+    assert result.recipient == "investigator" and result.evidence_ids == (1, 2)
     assert handler.received == [result]
     assert result.loop_id is not None and result.stop_reason == "completed"
 
 
-def test_remediator_requires_more_than_an_alert() -> None:
+def test_triage_cannot_skip_the_investigator() -> None:
+    """The Remediator needs a completed investigation, so a model asking to skip straight to
+    it is not followed: the handoff still goes to the Investigator."""
     result = asyncio.run(
         make(
             FakeLLMClient([reply(assessment(next_agent="remediator"))]),
             Alerts(alert()),
             Journal(),
-            allow_remediator=True,
         ).run(7)
     )
-    assert result.recipient == "investigator"
+    assert (result.recipient, result.status) == ("investigator", "escalated")
 
 
 def test_multiple_services_preserved_even_when_model_omits_one() -> None:
     result = asyncio.run(
         make(
-            FakeLLMClient([reply(assessment(next_agent="remediator"))]),
+            FakeLLMClient([reply(assessment())]),
             Alerts(alert(), alert(3, "inventory")),
             Journal(),
-            allow_remediator=True,
         ).run(7)
     )
     assert result.affected_services == ("inventory", "orders")
@@ -314,10 +308,10 @@ def test_cross_run_tool_evidence_cannot_support_handoff() -> None:
     client = FakeLLMClient(
         [
             reply(calls=[{"name": "search_logs", "arguments": "{}"}]),
-            reply(assessment(evidence_ids=[1, 2], next_agent="remediator")),
+            reply(assessment(evidence_ids=[1, 2])),
         ]
     )
-    first = make(client, Alerts(alert()), Journal(), allow_remediator=True)
+    first = make(client, Alerts(alert()), Journal())
     first.tools.search_logs = MagicMock(  # type: ignore[method-assign]
         return_value=[evidence(run_id=999)]
     )

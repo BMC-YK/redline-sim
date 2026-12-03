@@ -1,17 +1,22 @@
 """Explicit evidence-read bindings for the reusable agent loop."""
 
-from pydantic import BaseModel, ConfigDict
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.bus.events import LogLevel, MetricName, Service
 from app.llm.agent_loop import AgentTool
-from app.responders.tools import Limit, ResponderTools
+from app.responders.tools import ResponderTools
+
+# Every row goes back into the prompt, so keep reads small (NFR-03: about $0.10 per run).
+EvidenceLimit = Annotated[int, Field(strict=True, ge=1, le=20)]
 
 
 class DeployArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     service: Service | None = None
-    limit: Limit = 100
+    limit: EvidenceLimit = 10
 
 
 class LogArguments(DeployArguments):

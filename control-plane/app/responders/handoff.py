@@ -1,14 +1,16 @@
 """Typed incident handoffs shared by responder specialists."""
 
 from collections.abc import Mapping
-from typing import Literal, Protocol
+from typing import Literal, NotRequired, Protocol, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.bus.events import Service
 from app.llm.agent_loop import StopReason
 
-type Specialist = Literal["investigator", "remediator"]
+# The Remediator only acts on a completed investigation, so triage always hands off to the
+# Investigator.
+type Specialist = Literal["investigator"]
 type Severity = Literal["unknown", "low", "medium", "high", "critical"]
 
 
@@ -66,7 +68,7 @@ class InvestigationHandoff(BaseModel):
     affected_services: tuple[Service, ...]
     alert_ids: tuple[int, ...]
     prior_evidence_ids: tuple[int, ...]
-    evidence_ids: tuple[int, ...]  # Read and verified during this investigation.
+    evidence_ids: tuple[int, ...]  # Verified: read in this investigation or by triage.
     confidence: Confidence
     reasoning: str
     unresolved_questions: tuple[str, ...]
@@ -77,3 +79,13 @@ class InvestigationHandoff(BaseModel):
 
 class InvestigationHandler(Protocol):
     async def handle_investigation(self, handoff: InvestigationHandoff) -> None: ...
+
+
+class Attempt(TypedDict):
+    """A fix the team already tried this run, fed back to the next cycle (FR-30)."""
+
+    command: str
+    # denied / timed_out: the trainee (or the 20 s timeout) said no; executed: it ran, but the
+    # system is still unhealthy; failed: the target call failed; cancelled: the run stopped.
+    outcome: Literal["denied", "timed_out", "executed", "failed", "cancelled"]
+    reason: NotRequired[str | None]  # the trainee's deny reason, if any

@@ -1,7 +1,7 @@
 """Investigation-to-proposal runner using the Approval Gate exclusively."""
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -9,10 +9,17 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.commands.remediations import REMEDIES
 from app.db.models import ActionStatus
-from app.llm.agent_loop import AgentConfig, AgentLoop, StepRecorder, StepState, StopReason
+from app.llm.agent_loop import (
+    MAX_TOOL_CALLS,
+    AgentConfig,
+    AgentLoop,
+    StepRecorder,
+    StepState,
+    StopReason,
+)
 from app.llm.client import LLMClient
 from app.responders.agent_tools import evidence_tools
-from app.responders.handoff import InvestigationHandoff
+from app.responders.handoff import Attempt, InvestigationHandoff
 from app.responders.remediation_tools import ProposalResult, ProposalSession
 from app.responders.tools import ResponderTools
 
@@ -57,6 +64,7 @@ class Remediator:
         model: str,
         token_budget: int,
         clock: Callable[[], float] = time.monotonic,
+        max_tool_calls: int = MAX_TOOL_CALLS,
     ) -> None:
         self.client = client
         self.recorder = recorder
@@ -64,11 +72,16 @@ class Remediator:
         self.model = model
         self.token_budget = token_budget
         self.clock = clock
+        self.max_tool_calls = max_tool_calls
 
     async def handle_investigation(self, handoff: InvestigationHandoff) -> None:
         await self.run(handoff)
 
-    async def run(self, handoff: InvestigationHandoff) -> RemediationResult:
+    async def run(
+        self, handoff: InvestigationHandoff, previous_attempts: Sequence[Attempt] = ()
+    ) -> RemediationResult:
+        """A fix already denied, timed out or executed this run is not proposed again; one
+        that failed on the target may be."""
         if handoff.run_id != self.tools.run_id:
             raise ValueError("Responder tools must belong to the investigation run")
         if (
@@ -92,7 +105,8 @@ class Remediator:
                 stop_reason=None,
             )
         journal = _Journal(self.recorder)
-        session = ProposalSession(self.tools, handoff)
+        ruled_out = {a["command"]: a for a in previous_attempts if a["outcome"] != "failed"}
+        session = ProposalSession(self.tools, handoff, ruled_out)
         result = await AgentLoop(self.client, journal, clock=self.clock).run(
             AgentConfig(
                 run_id=handoff.run_id,
@@ -109,10 +123,12 @@ class Remediator:
                         }
                         for r in REMEDIES
                     ],
+                    **({"previous_attempts": list(previous_attempts)} if previous_attempts else {}),
                 },
                 tools=(*evidence_tools(self.tools), session.tool()),
                 model=self.model,
                 token_budget=self.token_budget,
+                max_tool_calls=self.max_tool_calls,
             )
         )
         status: Literal["pending_approval", "executed", "escalated", "inconclusive"] = "escalated"
@@ -131,7 +147,7 @@ class Remediator:
                         }
                         for p in session.proposals
                     )
-                    and {p.cause_index for p in session.proposals}
+                    and {p.cause_index for p in session.proposals} | session.shared.keys()
                     == set(range(len(handoff.root_causes)))
                 ):
                     status = (
