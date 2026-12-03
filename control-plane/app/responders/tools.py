@@ -1,10 +1,11 @@
 """Run-scoped evidence reads and action proposals for responders."""
 
+import asyncio
 from collections.abc import Sequence
 from typing import Annotated, Any
 
 from pydantic import Field, validate_call
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -16,6 +17,7 @@ from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate
 
 Limit = Annotated[int, Field(strict=True, ge=1, le=500)]
+DEPLOY_PREFIX = "deploy: "
 
 
 class ResponderTools:
@@ -58,8 +60,16 @@ class ResponderTools:
     def list_deploys(
         self, *, service: Service | None = None, limit: Limit = 100
     ) -> list[dict[str, Any]]:
+        """Deploy log lines. The target logs ``deploy: <service> version <version>``
+        (target-app/README.md); a log with a ``deploy`` context counts too."""
         return self._read(
-            TelemetryKind.log, service, limit, Telemetry.data["context"]["kind"].astext == "deploy"
+            TelemetryKind.log,
+            service,
+            limit,
+            or_(
+                Telemetry.data["message"].astext.startswith(DEPLOY_PREFIX, autoescape=True),
+                Telemetry.data["context"]["kind"].astext == "deploy",
+            ),
         )
 
     @validate_call
@@ -132,3 +142,47 @@ class ResponderTools:
                 "status": action.status.value,
             }
         return result
+
+
+class AsyncResponderTools:
+    """``contracts.ResponderTools`` (what responder strategies use) over ResponderTools.
+
+    Each call runs in a worker thread, so database reads never block the event loop.
+    ``propose_fix`` takes a remediation's name and proposes it with no settings, which is
+    what the Referee can grade (``rollback_deployment`` then targets the storefront).
+    """
+
+    def __init__(self, tools: ResponderTools) -> None:
+        self.tools = tools
+
+    async def search_logs(
+        self, query: str, *, service: Service | None, limit: int
+    ) -> Sequence[dict[str, Any]]:
+        return await asyncio.to_thread(self.tools.search_logs, query, service=service, limit=limit)
+
+    async def read_metrics(
+        self, name: MetricName | None, *, service: Service | None, limit: int
+    ) -> Sequence[dict[str, Any]]:
+        return await asyncio.to_thread(self.tools.read_metrics, name, service=service, limit=limit)
+
+    async def list_deploys(
+        self, *, service: Service | None, limit: int
+    ) -> Sequence[dict[str, Any]]:
+        return await asyncio.to_thread(self.tools.list_deploys, service=service, limit=limit)
+
+    async def read_config(self, service: Service) -> dict[str, Any] | None:
+        return await asyncio.to_thread(self.tools.read_config, service)
+
+    async def propose_fix(
+        self, name: str, *, reasoning: str, cited_event_ids: Sequence[int]
+    ) -> str:
+        command_type = next((c for c in REMEDIATION_COMMANDS if c.name == name), None)
+        if command_type is None:
+            raise ValueError(f"{name!r} is not a remediation command")
+        result = await asyncio.to_thread(
+            self.tools.propose_action,
+            command_type(),
+            reasoning=reasoning,
+            cited_event_ids=cited_event_ids,
+        )
+        return str(result["status"])

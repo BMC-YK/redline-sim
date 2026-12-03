@@ -13,7 +13,7 @@ from app.referee.journal import operation_id, parse_operation_id
 from app.scenarios.factory import InjectDecoy, InjectFault
 from app.target.client import TargetConfig, TargetError
 from app.target.fake import FakeTargetClient
-from app.target.http_client import HttpTargetClient
+from app.target.http_client import LATE_WRITE_GRACE_S, HttpTargetClient
 
 CONFIG = TargetConfig(
     storefront_url="http://sf:8001",
@@ -271,3 +271,32 @@ def test_d4_with_an_unparsable_id_warns_instead_of_failing_silently(
         registry.apply("some-other-format", "misleading")
     assert "keep their normal titles" in caplog.text
     assert registry.revert("some-other-format") is True  # still revertible
+
+
+def test_a_write_that_got_no_answer_is_unsettled_for_a_grace_period() -> None:
+    """quiesce: a sent request whose answer never came may still be applied, a refused
+    connection cannot."""
+    now = [0.0]
+    error: list[type[httpx.TransportError]] = [httpx.ConnectError]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise error[0]("no answer", request=request)
+
+    client = HttpTargetClient(
+        CONFIG,
+        registry=DecoyRegistry(),
+        transport=httpx.MockTransport(handle),
+        sleep=lambda s: None,
+        clock=lambda: now[0],
+    )
+    assert client.writes_settled()
+    with pytest.raises(TargetError):
+        client.send("rollback_deployment", {})
+    assert client.writes_settled()  # refused: never reached the target
+
+    error[0] = httpx.ReadTimeout
+    with pytest.raises(TargetError):
+        client.send("rollback_deployment", {})
+    assert not client.writes_settled()
+    now[0] += LATE_WRITE_GRACE_S
+    assert client.writes_settled()

@@ -2,7 +2,7 @@
 
 ## Responder tools
 
-Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service. Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500. `read_config(service)` returns the latest saved snapshot, or `None` when none has been recorded. It does not infer current settings from the scenario's private answer key.
+Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service and returns the target's `deploy: <service> version <version>` log lines (and logs with a `deploy` context). Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500. `read_config(service)` returns the latest saved snapshot, or `None` when none has been recorded. It does not infer current settings from the scenario's private answer key.
 
 Deploys and full config snapshots are ordinary log entries with optional structured context. Target telemetry senders can post these through `/ingest`:
 
@@ -16,6 +16,25 @@ Config snapshots allow only `pool_size` (positive integer), `timeout_ms` (nonneg
 `propose_action(command, reasoning=..., cited_event_ids=...)` accepts only the concrete remediation classes listed in `app.commands.remediations.REMEDIATION_COMMANDS`, submits them to the Approval Gate as agent actions, and commits the resulting action. Fault/decoy injections and unrelated commands are rejected before opening a transaction. Citations must belong to the same run. The gate determines whether to execute or wait for approval; the tool returns the action ID, command, risk, and status. Call these synchronous tools in a worker thread from async responders.
 
 Run `tests/integration/test_responder_tools.py` with `RUNNER_TEST_DATABASE_URL` set to a disposable PostgreSQL database.
+
+`AsyncResponderTools(ResponderTools(run_id, gate))` is the async tool contract (`app.responders.contracts.ResponderTools`) that responder strategies use. Its reads run in a worker thread. `propose_fix(name, ...)` proposes the named remediation with no settings, which the Referee can grade; `rollback_deployment` then targets the storefront.
+
+## Responder interface
+
+Every responder implements `ResponderStrategy` (`app.responders.base`, FR-06): `async respond(incident, tools) -> ResponderResult`, where `tools` is the async tool contract above. The Runner picks one strategy per run.
+
+## Runbook bot
+
+`RunbookResponder` (RL-31) is the deterministic baseline: fixed rules over the target's own log lines, no LLM, and the same result for the same logs (NFR-07). Rules are checked in this order, and the first match proposes its fix with the matching log lines as citations:
+
+| Fault | Clue | Fix |
+|---|---|---|
+| F1 | orders error `QueuePool limit reached` | `revert_orders_db_config` |
+| F2 | storefront error `error calling orders`, at most 60 s after a `deploy: storefront` line | `rollback_deployment` |
+| F4 | orders error `timeout calling inventory`, or inventory warning `slow response on` | `enable_orders_timeout_fallback` |
+| F3 | inventory warning `memory usage high` | `disable_leak_and_restart` |
+
+Error rules come first because D1 decoys only log warnings. Warnings on other services, such as D3's slow `/catalog` on storefront, are ignored. F5 has no rule on purpose, so benchmarks show a fault the runbook cannot handle. A proposal the target fails is retried once; a denied one is never proposed again. Each search and proposal counts against the tool-call budget.
 
 ## Single-agent baseline
 
@@ -49,7 +68,7 @@ Before upgrading from RL-26, stop accepting new runs, finish or recover any acti
 
 `GET /runs/{id}` returns the owner's lifecycle phase. `POST /runs/{id}/stop` records Stop durably and returns 202 while cleanup is pending. The five-minute execution deadline includes setup. Cleanup has a separate 30-second budget. The install requires a single supervising process, which also owns the in-process Event Bus. PostgreSQL prevents a second process from reserving the same environment.
 
-Traffic start and stop must be idempotent for a run ID. Implement transport-level deadlines for target, load generator, and responder adapters. The Referee's `quiesce` must confirm that no delayed target mutations can arrive. Its `restore` must confirm the environment is back at baseline. An uncertain or failed cleanup leaves the reservation held. To recover, stop the previous worker, then call the operator-only `ScenarioRunner.recover(run_id, previous_owner)` hook with configured adapters and the owner from `run_reservations`. It retries and verifies restoration before releasing the reservation. No browser endpoint can release it.
+Traffic start and stop must be idempotent for a run ID. Implement transport-level deadlines for target, load generator, and responder adapters. The Referee's `quiesce` must confirm that no delayed target mutations can arrive. Its `restore` must confirm the environment is back at baseline. An uncertain or failed cleanup leaves the reservation held. To recover, stop the previous worker, then call the operator-only `ScenarioRunner.recover(run_id, previous_owner)` hook with configured adapters and the owner from `run_reservations`. It retries and verifies restoration before releasing the reservation. The only browser endpoint that releases it is the environment reset below.
 
 Set `RUNNER_TEST_DATABASE_URL` to a disposable PostgreSQL database and run `uv run pytest tests/integration/test_scenario_runner.py` to test the lifecycle with fake adapters.
 
@@ -150,6 +169,20 @@ outcome after a crash. Recording failures propagate and prevent further work.
 No automatic crash resume is provided. For tests, inject an async
 `StepRecorder.record(step: StepState)` implementation and scripted fake replies
 with explicit `CallMetadata` input/output token counts.
+
+## Environment reset
+
+`POST /environment/reset` (any signed-in user, US-15) returns 204 once the environment is free. It takes the reservation from the active run, if any, so that run's Runner and Gate can no longer write to the target and no new run can start. It then cancels the run's pending actions, stops its traffic, and sends `reset_environment` to every target service through the Approval Gate. The reset is logged as an executed system action of that run. It checks the baseline with the health probe and records the result on the run. Only then does it end the run as `unresolved`, or with the outcome a stop or timeout already set, and release the reservation. With no active run it resets and checks the target, and logs the reset to the application log.
+
+If a step fails, the reservation stays held in phase `resetting` and no run can start. The response is 502 if the target did not confirm the reset, or 503 if the baseline check failed. Call the reset again to finish it. A run ended by a reset is not graded.
+
+## Health probe
+
+`app.target.health_probe.TargetHealthProbe` is the Referee's `HealthProbe`. It reads every service's `GET /health` and `GET /admin/state`, and retries each check for up to 5 s.
+
+- `recovered`, before cleanup: every service reports `ok`, and no fault is still in effect. A fault is in effect while it is injected and its fix is not applied; F2 is in effect while storefront serves version `broken`. Each fault class declares its fix (`app/faults`). Decoys are ignored.
+- `quiescent`, at cleanup: no target write is in flight, and none whose answer never came can still land. A write that was sent but got no answer counts as unsettled for 3 s (`HttpTargetClient.writes_settled`). Construct the probe with that client's `writes_settled`.
+- `baseline`, after cleanup and after a reset (US-16, FR-23): every service reports `ok` and has no injections or fixes left on the baseline version. The Referee stores the result, pass or fail, in `referee_records.health` for the debrief: `checked_at`, `healthy`, and per service `status`, `dependencies` and `at_baseline`.
 
 ## Curated scenarios
 

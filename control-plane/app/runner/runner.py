@@ -39,6 +39,11 @@ class Referee(Protocol):
 
     async def grade(self, run_id: int) -> bool: ...
 
+    async def verify_reset(self, run_id: int | None) -> bool:
+        """After an environment reset: check the target is at baseline and record the result
+        on the run it ended, if any."""
+        ...
+
 
 @dataclass(frozen=True)
 class RunnerServices:

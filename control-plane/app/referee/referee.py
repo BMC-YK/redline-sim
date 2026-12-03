@@ -78,10 +78,29 @@ class JournalReferee:
                 .limit(1)
             )
             record = db.get(RefereeRecord, run_id)
-            if outstanding is not None or record is None or not self.probe.baseline(run_id):
+            if outstanding is not None or record is None:
+                return False
+            report = self.probe.baseline(run_id)
+            record.health = dict(report)  # kept even when unhealthy, for the debrief
+            if not report["healthy"]:
+                log.warning("Run %s: target not back at baseline: %s", run_id, report)
                 return False
             record.baseline_verified_at = datetime.now(UTC)
         return True
+
+    async def verify_reset(self, run_id: int | None) -> bool:
+        return await run_in_threadpool(self._verify_reset, run_id)
+
+    def _verify_reset(self, run_id: int | None) -> bool:
+        report = self.probe.baseline(run_id)
+        if run_id is not None:
+            with self.sessions.begin() as db:
+                record = db.get(RefereeRecord, run_id, with_for_update=True)
+                if record is not None:
+                    record.health = dict(report)
+        if not report["healthy"]:
+            log.warning("Target not back at baseline after a reset: %s", report)
+        return report["healthy"]
 
     async def grade(self, run_id: int) -> bool:
         """Retry grading independently of the run's environment reservation."""
