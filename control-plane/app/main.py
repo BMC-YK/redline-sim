@@ -1,5 +1,3 @@
-import asyncio
-import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -23,8 +21,6 @@ from app.api import (
 from app.api.ingest import TelemetryRuntime
 from app.benchmark.benchmark_runner import BenchmarkRunner
 from app.config import CORS_ORIGINS
-from app.db.session import SessionLocal
-from app.gate.approval_gate import auto_deny_loop
 from app.runner.runner import ScenarioRunner
 
 
@@ -36,18 +32,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     runner = ScenarioRunner(runtime.bus, services)
     app.state.runner = runner
     app.state.benchmark_runner = BenchmarkRunner(runner)
-    auto_deny = None
     if services is not None:
         app.state.gate = services.gate
-        # Deny high-risk actions nobody decided within APPROVAL_TIMEOUT_SECONDS (RL-29).
-        auto_deny = asyncio.create_task(auto_deny_loop(services.gate, SessionLocal))
     try:
         yield
     finally:
-        if auto_deny is not None:
-            auto_deny.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await auto_deny
         await runner.shutdown()
         runtime.bus.close()
 
