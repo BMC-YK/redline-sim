@@ -1,12 +1,14 @@
-"""Shared interface for the runbook, single-agent, and multi-agent responders."""
+"""The one Responder interface (FR-06): a Strategy the Runner picks per run.
 
-from typing import Any, Protocol
+Every responder (runbook, single agent, multi-agent) gets the incident text and the run's
+tools, investigates with the read tools, proposes fixes through ``propose_fix`` (which goes
+through the Approval Gate), and returns its diagnosis and usage.
+"""
 
-from app.bus.events import Event
-from app.responders.tools import ResponderTools
+from typing import Protocol
+
+from app.responders.contracts import ResponderResult, ResponderTools
 
 
-class Responder(Protocol):
-    def respond(self, event: Event, tools: ResponderTools) -> dict[str, Any] | None:
-        """Inspect an event and return the proposed action, if any."""
-        ...
+class ResponderStrategy(Protocol):
+    async def respond(self, incident: str, tools: ResponderTools) -> ResponderResult: ...

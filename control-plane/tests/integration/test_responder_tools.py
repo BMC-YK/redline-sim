@@ -123,8 +123,10 @@ def test_reads_use_saved_evidence_and_isolate_runs(sessions: sessionmaker[Sessio
     save(metric, run_id=2)
     save({**metric, "name": "checkout_p95_latency_ms", "value": 1500})
     deploy = save(log("Deployed", context={"kind": "deploy", "version": "v2"}))
+    target_deploy = save(log("deploy: orders version v2.3.1"))  # the target's own format
     save(log("Deployed", context={"kind": "deploy", "version": "other"}), run_id=2)
     save(log("Deployed v3"))
+    save(log("redeploy: not a deploy line"))
     save(log("Config", context={"kind": "config", "values": {"pool_size": 10}}))
     config = save(log("Config", context={"kind": "config", "values": {"pool_size": 1}}))
     save(log("Config", context={"kind": "config", "values": {"pool_size": 99}}), run_id=2)
@@ -140,7 +142,7 @@ def test_reads_use_saved_evidence_and_isolate_runs(sessions: sessionmaker[Sessio
     assert datetime.fromisoformat(logs[0]["recorded_at"]) == datetime(2026, 1, 1, tzinfo=UTC)
     assert logs[0]["data"]["message"] == "POOL at 100%_capacity"
     assert [row["id"] for row in tools.read_metrics("checkout_error_rate")] == [metric_id]
-    assert [row["id"] for row in tools.list_deploys()] == [deploy]
+    assert [row["id"] for row in tools.list_deploys()] == [target_deploy, deploy]
     assert tools.list_deploys(service="inventory") == []
     latest = tools.read_config("orders")
     assert latest is not None and latest["id"] == config
