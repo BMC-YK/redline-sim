@@ -203,6 +203,16 @@ def outcome(run_id: int) -> RunStatus | None:
         return None
 
 
+# Raises RecoveryRequired if the slot is held by a run whose cleanup failed.
+# A caller waiting out EnvironmentBusy (e.g. the benchmark runner) uses this
+# to give up instead of retrying against a slot only an operator can free.
+def raise_if_recovery_required() -> None:
+    with SessionLocal() as db:
+        lease = reservation(db)
+        if lease is not None and lease.run_id is not None and lease.phase == "recovery_required":
+            raise RecoveryRequired(lease.run_id)
+
+
 def take_for_recovery(run_id: int, expected_owner: str, new_owner: str) -> None:
     with SessionLocal.begin() as db:
         lock_target_writes(db, run_id)
