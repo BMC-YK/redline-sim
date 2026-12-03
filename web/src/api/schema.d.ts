@@ -262,6 +262,25 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** ConfigSnapshot */
+        ConfigSnapshot: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "config";
+            values: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigValues"];
+        };
+        /** Deployment */
+        Deployment: {
+            /**
+             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+             * @enum {string}
+             */
+            kind: "deploy";
+            /** Version */
+            version: string;
+        };
         /** Log */
         Log: {
             /**
@@ -276,6 +295,8 @@ export interface components {
             level: "debug" | "info" | "warning" | "error";
             /** Message */
             message: string;
+            /** Context */
+            context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
         };
         /** Metric */
         Metric: {
@@ -288,7 +309,7 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "checkout_error_rate" | "checkout_p95_latency_ms";
+            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
             /** Value */
             value: number;
         };
@@ -500,6 +521,36 @@ export interface operations {
                     /** Data */
                     data: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Metric"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Log"];
                     $defs: {
+                        /** ConfigSnapshot */
+                        ConfigSnapshot: {
+                            /**
+                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+                             * @enum {string}
+                             */
+                            kind: "config";
+                            values: paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigValues"];
+                        };
+                        /** ConfigValues */
+                        ConfigValues: {
+                            /** Pool Size */
+                            pool_size?: number;
+                            /** Timeout Ms */
+                            timeout_ms?: number;
+                            /** Fallback Enabled */
+                            fallback_enabled?: boolean;
+                            /** Fallback */
+                            fallback?: boolean;
+                        };
+                        /** Deployment */
+                        Deployment: {
+                            /**
+                             * @description discriminator enum property added by openapi-typescript (enum property replaced by openapi-typescript)
+                             * @enum {string}
+                             */
+                            kind: "deploy";
+                            /** Version */
+                            version: string;
+                        };
                         /** Log */
                         Log: {
                             /**
@@ -514,6 +565,8 @@ export interface operations {
                             level: "debug" | "info" | "warning" | "error";
                             /** Message */
                             message: string;
+                            /** Context */
+                            context?: (paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["Deployment"] | paths["/ingest"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$defs"]["ConfigSnapshot"]) | null;
                         };
                         /** Metric */
                         Metric: {
@@ -526,7 +579,7 @@ export interface operations {
                              * Name
                              * @enum {string}
                              */
-                            name: "checkout_error_rate" | "checkout_p95_latency_ms";
+                            name: "checkout_error_rate" | "checkout_p95_latency_ms" | "request_count" | "error_count" | "memory_mb";
                             /** Value */
                             value: number;
                         };

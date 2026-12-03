@@ -29,6 +29,7 @@ from app.db.models import (
 )
 from app.gate.approval_gate import ApprovalGate
 from app.main import app
+from app.referee.health_probe import HealthReport
 from app.runner import run_lock, runner
 from app.scenarios.curated import import_curated
 from app.target.fake import FakeTargetClient
@@ -75,8 +76,8 @@ class AlwaysHealthy:
     def quiescent(self, run_id: int) -> bool:
         return True
 
-    def baseline(self, run_id: int) -> bool:
-        return True
+    def baseline(self, run_id: int | None) -> HealthReport:
+        return {"checked_at": "2026-12-03T00:00:00+00:00", "healthy": True, "services": {}}
 
 
 class BenchmarkAdapters:
