@@ -6,7 +6,15 @@ from typing import Any
 from app.llm.client import strict_format
 from app.llm.fake_client import FakeLLMClient
 from app.scenarios.spec import AnswerKey
-from app.scribe.scribe import Claim, DecoyNote, Evidence, PostmortemDraft, Scribe, render_markdown
+from app.scribe.scribe import (
+    Claim,
+    DecoyNote,
+    Evidence,
+    PostmortemDraft,
+    Scribe,
+    citation_problems,
+    render_markdown,
+)
 
 
 def evidence(decoys: list[dict[str, Any]] | None = None) -> Evidence:
@@ -126,3 +134,20 @@ def test_draft_sends_the_run_record_and_instructions_to_the_llm() -> None:
         {"kind": "d2_innocent_deploy", "why_misleading": "It was unrelated."}
     ]
     assert [event["id"] for event in sent["events"]] == [11]
+
+
+def test_a_fully_cited_draft_has_no_citation_problems() -> None:
+    claim = Claim(text="Checkout slowed down.", cited_event_ids=[11])
+    good = draft(timeline=[claim], decoys=[DecoyNote(kind="d2_innocent_deploy", claims=[claim])])
+    assert citation_problems(good, {11}) == []
+
+
+def test_uncited_claims_and_unknown_event_ids_are_problems() -> None:
+    problems = citation_problems(
+        draft(summary=[Claim(text="Checkout slowed down.", cited_event_ids=[])]), {11}
+    )
+    assert problems == [
+        "no citation: 'Checkout slowed down.'",
+        "unknown event ids [12]: 'Latency recovered.'",
+        "unknown event ids [13]: 'A storefront deploy happened.'",
+    ]

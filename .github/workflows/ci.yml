@@ -112,7 +112,7 @@ jobs:
         run: RL25_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_scenario_library.py
 
       - name: Scenario runner integration tests
-        run: RUNNER_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_scenario_runner.py tests/integration/test_referee.py
+        run: RUNNER_TEST_DATABASE_URL="$DATABASE_URL" uv run pytest tests/integration/test_scenario_runner.py tests/integration/test_referee.py tests/integration/test_scribe_db.py
 
 
       # Proves downgrade() works and leaves nothing behind (e.g. enum types).

@@ -81,6 +81,26 @@ class PostmortemDraft(BaseModel):
             yield from note.claims
 
 
+class InvalidCitations(Exception):
+    """The draft has a claim with no citation, or cites an event that was not sent."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+def citation_problems(draft: PostmortemDraft, event_ids: set[int]) -> list[str]:
+    """Why the draft's citations can't be trusted; empty when every claim is supported."""
+    problems = []
+    for claim in draft.claims():
+        if not claim.cited_event_ids:
+            problems.append(f"no citation: {claim.text!r}")
+        unknown = sorted(set(claim.cited_event_ids) - event_ids)
+        if unknown:
+            problems.append(f"unknown event ids {unknown}: {claim.text!r}")
+    return problems
+
+
 # ------------------------------------------------------------ evidence
 
 
@@ -382,12 +402,17 @@ class Scribe:
 
     async def write(self, run_id: int) -> int:
         """Write and save the run's postmortem; return its id. Safe to repeat: a run that
-        already has one keeps it (including any human edits) and no LLM call is made."""
+        already has one keeps it (including any human edits) and no LLM call is made.
+        Raises ``InvalidCitations`` (and saves nothing) if a claim is uncited or cites an
+        event that was not in the evidence."""
         existing = await run_in_threadpool(self._existing, run_id)
         if existing is not None:
             return existing
         evidence = await run_in_threadpool(self._gather, run_id)
         draft = await self.draft(evidence)
+        problems = citation_problems(draft, evidence.event_ids)
+        if problems:
+            raise InvalidCitations(problems)
         return await run_in_threadpool(self._save, run_id, render_markdown(evidence, draft))
 
     def _existing(self, run_id: int) -> int | None:

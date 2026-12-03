@@ -36,6 +36,7 @@ from app.scribe.scribe import (
     MAX_EVENTS,
     Claim,
     DecoyNote,
+    InvalidCitations,
     PostmortemDraft,
     RunNotFinished,
     Scribe,
@@ -232,6 +233,19 @@ def test_scribe_saves_postmortem_once_and_cites_events(sessions: sessionmaker[Se
     assert "### Innocent deploy (`d2_innocent_deploy`)" in markdown
     assert "### Slow side endpoint (`d3_slow_side_endpoint`)" in markdown
     assert markdown.count("_No telemetry from this run shows the decoy._") == 2
+
+
+def test_scribe_does_not_save_a_draft_citing_events_it_was_not_given(
+    sessions: sessionmaker[Session],
+) -> None:
+    run_id = make_run(sessions)
+    with sessions.begin() as db:
+        event_id = add_log(db, run_id, "error", "timeout calling inventory", 1)
+    llm = FakeLLMClient([reply(event_id + 1000)])
+    with pytest.raises(InvalidCitations):
+        asyncio.run(Scribe(llm, sessions, model="test-model").write(run_id))
+    with sessions() as db:
+        assert db.scalar(select(func.count()).select_from(Postmortem)) == 0
 
 
 def test_scribe_refuses_a_run_that_is_still_going(sessions: sessionmaker[Session]) -> None:
