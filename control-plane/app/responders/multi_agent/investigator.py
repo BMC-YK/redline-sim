@@ -23,7 +23,7 @@ from app.responders.handoff import (
 from app.responders.tools import ResponderTools
 
 PROMPT = (Path(__file__).parents[1] / "prompts" / "investigator.md").read_text(encoding="utf-8")
-READ_TOOLS = frozenset({"search_logs", "read_metrics", "list_deploys", "read_config"})
+READ_TOOLS = frozenset({"search_logs", "read_metrics", "list_deploys"})
 
 
 class InvestigationAssessment(BaseModel):

@@ -1,6 +1,7 @@
 """Durable reservation and lifecycle state for the shared environment."""
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Literal
 
 from sqlalchemy import select, update
@@ -22,6 +23,7 @@ from app.db.session import SessionLocal
 from app.gate.approval_gate import lock_target_writes
 from app.referee.journal import freeze_cutoff, initialize
 from app.responders.budgets import default_tool_calls_cap
+from app.responders.contracts import ResponderResult
 from app.scenarios.spec import ScenarioDefinition
 
 RESET_OWNER = "environment-reset"
@@ -168,17 +170,22 @@ def require_recovery(run_id: int, owner: str) -> None:
             lease.phase = "recovery_required"
 
 
-def record_diagnosis(run_id: int, owner: str, diagnosis: str) -> None:
-    diagnosis = diagnosis.strip()
-    if not diagnosis:
-        return
+def record_result(run_id: int, owner: str, result: ResponderResult) -> None:
+    """Keep what the responder reported: its diagnosis, tool calls and LLM cost."""
     with SessionLocal.begin() as db:
         lease = owned(db, run_id, owner)
         if lease.phase != "running" or lease.outcome is not None:
             return
         run = db.get(Run, run_id)
-        if run is not None and run.status is RunStatus.running:
-            run.responder_diagnosis = diagnosis
+        if run is None or run.status is not RunStatus.running:
+            return
+        if result.diagnosis and result.diagnosis.strip():
+            run.responder_diagnosis = result.diagnosis.strip()
+        run.responder_tool_calls = result.tool_calls
+        run.responder_cost_usd = sum(
+            (call.estimated_cost_usd for call in result.calls if call.estimated_cost_usd),
+            Decimal(0),
+        )
 
 
 def finish(run_id: int, owner: str) -> None:

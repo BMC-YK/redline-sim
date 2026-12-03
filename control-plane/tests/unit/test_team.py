@@ -128,7 +128,6 @@ def tools(*outcomes: dict[str, Any]) -> AsyncResponderTools:
     sync.search_logs = MagicMock(return_value=[POOL_LOG])  # type: ignore[method-assign]
     sync.read_metrics = MagicMock(return_value=[])  # type: ignore[method-assign]
     sync.list_deploys = MagicMock(return_value=[])  # type: ignore[method-assign]
-    sync.read_config = MagicMock(return_value=None)  # type: ignore[method-assign]
     ids = itertools.count(41)
 
     def submit(command: Command, **_: Any) -> dict[str, Any]:

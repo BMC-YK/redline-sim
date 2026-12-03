@@ -17,6 +17,7 @@ from app.db.models import (
     Score,
 )
 from app.referee.decision_grading import grade_decision, label_decision, suitable_fix
+from app.referee.responder_metrics import fill_responder_metrics
 from app.scenarios.spec import AnswerKey
 
 
@@ -77,6 +78,7 @@ def score_run(db: Session, run_id: int) -> bool:
         score = Score(run_id=run_id)
         db.add(score)
     score.recovered = record.recovered_before_restore
+    fill_responder_metrics(db, score, run, record, expected)
     score.wasted_fixes = known_fixes.count(False) if known_fixes else None
     score.responder_score = (
         (100.0 if record.recovered_before_restore else 0.0)

@@ -28,12 +28,6 @@ class MetricArguments(DeployArguments):
     name: MetricName | None = None
 
 
-class ConfigArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    service: Service
-
-
 def evidence_tools(tools: ResponderTools) -> tuple[AgentTool, ...]:
     """Bind only public evidence reads to the caller's already-scoped run."""
     return (
@@ -48,8 +42,5 @@ def evidence_tools(tools: ResponderTools) -> tuple[AgentTool, ...]:
         ),
         AgentTool.from_sync(
             "list_deploys", "Read saved deployments", DeployArguments, tools.list_deploys
-        ),
-        AgentTool.from_sync(
-            "read_config", "Read the latest saved configuration", ConfigArguments, tools.read_config
         ),
     )

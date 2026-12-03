@@ -196,6 +196,10 @@ class Run(Base):
     started_at: Mapped[datetime] = mapped_column(server_default=func.now())
     ended_at: Mapped[datetime | None]
     responder_diagnosis: Mapped[str | None] = mapped_column(Text)
+    # From the responder's own result, so every strategy reports usage (US-08); the runbook and
+    # single agent journal no agent steps.
+    responder_tool_calls: Mapped[int | None]
+    responder_cost_usd: Mapped[Decimal | None] = mapped_column(MONEY)
 
     spec: Mapped[ScenarioSpec] = relationship(back_populates="runs")
     benchmark: Mapped[Benchmark | None] = relationship(back_populates="runs")
