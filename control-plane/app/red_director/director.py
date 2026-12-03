@@ -1,13 +1,13 @@
 """Build simulator scenarios from an allowlist of curated choices."""
 
 import json
-import os
-from http.client import HTTPException as HTTPTransportError
+from enum import StrEnum
 from itertools import combinations
-from urllib.error import URLError
-from urllib.request import Request, urlopen
+
+from pydantic import BaseModel, ConfigDict, create_model
 
 from app.db.models import Difficulty
+from app.llm.client import LLMClient, LLMError
 from app.scenarios.curated import load_curated
 from app.scenarios.spec import ScenarioDefinition
 
@@ -38,63 +38,41 @@ def scenario_choices(difficulty: Difficulty) -> dict[str, ScenarioDefinition]:
     return choices
 
 
-def choose_with_model(menu: dict[str, str]) -> str:
-    key = os.environ.get("OPENAI_API_KEY")
-    model = os.environ.get("RED_DIRECTOR_MODEL")
-    if not key or not model:
-        raise DirectorUnavailable
+class ScenarioSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    request = Request(
-        "https://api.openai.com/v1/responses",
-        data=json.dumps(
-            {
-                "model": model,
-                "store": False,
-                "input": "Select one approved simulator scenario for a training drill. "
-                + json.dumps(menu),
-                "text": {
-                    "format": {
-                        "type": "json_schema",
-                        "name": "scenario_choice",
-                        "strict": True,
-                        "schema": {
-                            "type": "object",
-                            "properties": {"choice": {"type": "string", "enum": list(menu)}},
-                            "required": ["choice"],
-                            "additionalProperties": False,
-                        },
-                    }
-                },
-                "max_output_tokens": 256,
-            }
-        ).encode(),
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urlopen(request, timeout=20) as response:
-            result = json.load(response)
-        if result["status"] != "completed":
-            raise DirectorFailed
-        for message in result["output"]:
-            for part in message.get("content", []):
-                if part["type"] == "output_text":
-                    selection = json.loads(part["text"])
-                    return selection["choice"]
-    except (URLError, OSError, HTTPTransportError, ValueError, TypeError, KeyError, AttributeError):
-        raise DirectorFailed from None
-    raise DirectorFailed
+    choice: str
 
 
-def generate_scenario(difficulty: Difficulty) -> ScenarioDefinition:
+async def generate_scenario(
+    difficulty: Difficulty, client: LLMClient, model: str
+) -> ScenarioDefinition:
     choices = scenario_choices(difficulty)
-    if not choices:
+    if not choices or not model.strip():
         raise DirectorUnavailable
     menu = {
         key: f"{spec.title}; decoys: {', '.join(decoy.kind for decoy in spec.decoys) or 'none'}"
         for key, spec in choices.items()
     }
-    choice = choose_with_model(menu)
-    if not isinstance(choice, str) or choice not in choices:
+    members = {f"OPTION_{i}": key for i, key in enumerate(menu)}
+    choice_type = StrEnum("MenuChoice", members)  # type: ignore[misc]
+    schema = create_model(
+        "StructuredScenarioSelection", __base__=ScenarioSelection, choice=(choice_type, ...)
+    )
+    try:
+        result = await client.generate_structured(
+            json.dumps(menu),
+            schema,
+            model=model,
+            max_output_tokens=256,
+            instructions="Select one approved simulator scenario for a training drill.",
+        )
+    except LLMError as exc:
+        if exc.kind == "configuration":
+            raise DirectorUnavailable from None
+        raise DirectorFailed from None
+
+    selected = choices.get(result.output.choice)
+    if selected is None:
         raise DirectorFailed
-    return choices[choice]
+    return selected
