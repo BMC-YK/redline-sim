@@ -352,6 +352,8 @@ class RefereeRecord(Base):
     cutoff: Mapped[datetime | None]
     recovered_before_restore: Mapped[bool | None]
     baseline_verified_at: Mapped[datetime | None]
+    # The last post-run health check (app.referee.health_probe.HealthReport), pass or fail.
+    health: Mapped[dict[str, Any] | None]
     scored_at: Mapped[datetime | None]
 
 
