@@ -1,6 +1,12 @@
 import { apiBaseUrl } from "./client";
 
-type Metric = "checkout_error_rate" | "checkout_p95_latency_ms";
+const METRICS = [
+  "checkout_error_rate",
+  "checkout_p95_latency_ms",
+  "memory_mb",
+  "request_count",
+] as const;
+export type Metric = (typeof METRICS)[number];
 type Sample =
   | { kind: "metric"; name: Metric; value: number }
   | { kind: "log"; level: string; message: string };
@@ -24,7 +30,7 @@ function isNumber(value: unknown): value is number {
 }
 
 function isMetric(value: unknown): value is Metric {
-  return value === "checkout_error_rate" || value === "checkout_p95_latency_ms";
+  return METRICS.some((metric) => metric === value);
 }
 
 function isRunEvent(value: unknown): value is RunEvent {

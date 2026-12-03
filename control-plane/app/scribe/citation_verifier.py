@@ -9,7 +9,7 @@
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,16 +17,20 @@ from app.db.models import Telemetry
 
 MAX_ATTEMPTS = 2  # the first draft, plus one regeneration
 
+# Strict so a stray bool (True) or numeric string isn't coerced into an event id.
+EventId = Annotated[int, Field(strict=True, gt=0)]
+
 
 class PostmortemClaim(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-    cited_event_ids: Annotated[list[int], Field(min_length=1)]
+    cited_event_ids: Annotated[list[EventId], Field(min_length=1)]
 
 
 class UncitedClaims(Exception):
-    """Raised when every generation attempt left at least one claim uncited."""
+    """Raised when every generation attempt was rejected: empty, malformed, or
+    with at least one claim uncited."""
 
     def __init__(self, attempts: list[list[str]]) -> None:
         self.attempts = attempts
@@ -52,9 +56,29 @@ def generate_with_citation_check(
 ) -> list[PostmortemClaim]:
     attempts: list[list[str]] = []
     for _ in range(max_attempts):
-        claims = [PostmortemClaim.model_validate(raw) for raw in generate()]
-        uncited = find_uncited_claims(claims, valid_event_ids)
-        if not uncited:
+        claims, problems = _parse_draft(generate())
+        problems += find_uncited_claims(claims, valid_event_ids)
+        if not problems:
             return claims
-        attempts.append(uncited)
+        attempts.append(problems)
     raise UncitedClaims(attempts)
+
+
+# Validates each raw claim on its own, so a malformed claim (missing or empty
+# cited_event_ids, a non-integer id) is reported and triggers a regeneration
+# instead of escaping as a ValidationError. An empty draft is also rejected:
+# a postmortem with no claims has nothing cited.
+def _parse_draft(raw_claims: list[dict[str, Any]]) -> tuple[list[PostmortemClaim], list[str]]:
+    if not raw_claims:
+        return [], ["empty postmortem: no claims"]
+    claims: list[PostmortemClaim] = []
+    problems: list[str] = []
+    for index, raw in enumerate(raw_claims):
+        try:
+            claims.append(PostmortemClaim.model_validate(raw))
+        except ValidationError as error:
+            fields = ", ".join(
+                sorted({str(e["loc"][0]) if e["loc"] else "claim" for e in error.errors()})
+            )
+            problems.append(f"invalid claim {index}: {fields}")
+    return claims, problems

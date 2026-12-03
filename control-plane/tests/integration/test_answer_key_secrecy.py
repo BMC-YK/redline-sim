@@ -141,6 +141,9 @@ class Adapters:
     async def grade(self, run_id: int) -> bool:
         return True
 
+    async def verify_reset(self, run_id: int | None) -> bool:
+        return True
+
     def services(self) -> runner.RunnerServices:
         return runner.RunnerServices(self.gate, self, {Responder.single: self.respond}, self)
 

@@ -4,7 +4,34 @@ Only the Approval Gate holds a TargetClient. Commands receive it as an
 argument to execute(), so nothing else can reach the target directly.
 """
 
-from typing import Any, Protocol
+import os
+from dataclasses import dataclass
+from typing import Any, Protocol, Self
+
+
+@dataclass(frozen=True)
+class TargetConfig:
+    """Where the target app's admin APIs live. deploy.yml sets these on Cloud Run.
+
+    The defaults match target-app/docker-compose.vm.yml on localhost. With no
+    TARGET_ADMIN_TOKEN the target rejects every admin call.
+    """
+
+    storefront_url: str
+    orders_url: str
+    inventory_url: str
+    loadgen_url: str
+    admin_token: str
+
+    @classmethod
+    def from_env(cls) -> Self:
+        return cls(
+            storefront_url=os.environ.get("TARGET_STOREFRONT_URL", "http://localhost:8001"),
+            orders_url=os.environ.get("TARGET_ORDERS_URL", "http://localhost:8002"),
+            inventory_url=os.environ.get("TARGET_INVENTORY_URL", "http://localhost:8003"),
+            loadgen_url=os.environ.get("TARGET_LOADGEN_URL", "http://localhost:8090"),
+            admin_token=os.environ.get("TARGET_ADMIN_TOKEN", ""),
+        )
 
 
 class TargetError(Exception):

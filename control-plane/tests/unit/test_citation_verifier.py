@@ -1,3 +1,6 @@
+from collections.abc import Iterator
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -63,3 +66,45 @@ def test_generate_with_citation_check_raises_after_the_one_regeneration() -> Non
         generate_with_citation_check(always_uncited, {1, 2})
     assert call_count == 2
     assert excinfo.value.attempts == [["bad"], ["bad"]]
+
+
+@pytest.mark.parametrize("bad_id", [True, False, 0, -1, "1", 1.0])
+def test_claim_rejects_non_positive_or_non_integer_event_ids(bad_id: object) -> None:
+    with pytest.raises(ValidationError, match="cited_event_ids"):
+        PostmortemClaim.model_validate({"text": "a", "cited_event_ids": [bad_id]})
+
+
+@pytest.mark.parametrize(
+    "bad_claim",
+    [
+        {"text": "bad"},
+        {"text": "bad", "cited_event_ids": []},
+        {"text": "bad", "cited_event_ids": [True]},
+    ],
+)
+def test_generate_with_citation_check_regenerates_after_an_invalid_claim(
+    bad_claim: dict[str, object],
+) -> None:
+    calls: Iterator[list[dict[str, Any]]] = iter(
+        [[bad_claim], [{"text": "good", "cited_event_ids": [1]}]]
+    )
+    result = generate_with_citation_check(lambda: next(calls), {1, 2})
+    assert [c.text for c in result] == ["good"]
+
+
+def test_generate_with_citation_check_raises_when_claims_stay_invalid() -> None:
+    with pytest.raises(UncitedClaims) as excinfo:
+        generate_with_citation_check(lambda: [{"text": "bad"}], {1, 2})
+    assert excinfo.value.attempts == [["invalid claim 0: cited_event_ids"]] * 2
+
+
+def test_generate_with_citation_check_regenerates_after_an_empty_draft() -> None:
+    calls = iter([[], [{"text": "good", "cited_event_ids": [1]}]])
+    result = generate_with_citation_check(lambda: next(calls), {1, 2})
+    assert [c.text for c in result] == ["good"]
+
+
+def test_generate_with_citation_check_raises_when_every_draft_is_empty() -> None:
+    with pytest.raises(UncitedClaims) as excinfo:
+        generate_with_citation_check(lambda: [], {1, 2})
+    assert excinfo.value.attempts == [["empty postmortem: no claims"]] * 2

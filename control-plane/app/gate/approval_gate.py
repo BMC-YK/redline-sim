@@ -130,11 +130,32 @@ class ApprovalGate:
         )
         item.reverted_at = self.clock.now()
 
-    # System-level reset: revert every knob on the target regardless of which
-    # run (if any) owns the environment. Unlike submit(), this is not scoped
-    # to a run, so it is not logged as an Action.
-    def reset_environment(self) -> None:
+    def reset_environment(self, db: Session, run_id: int | None) -> None:
+        """POST /environment/reset: return every service to baseline, whatever is active.
+
+        The caller must hold the reservation (``run_lock.take_for_reset``), which replaces
+        submit()'s admission check. The reset is logged as a system action of the run it
+        ends; with no run there is no actions row to log it to, so it goes to the log only.
+        On failure the TargetError propagates and the caller's transaction rolls back.
+        """
+        if run_id is None:
+            self.target.send("reset_environment", {})
+            log.info("environment reset with no run active")
+            return
+        action = Action(
+            run_id=run_id,
+            command="reset_environment",
+            settings={},
+            origin=ActionOrigin.system,
+            risk=ActionRisk.high,
+            status=ActionStatus.pending,
+            created_at=self.clock.now(),
+        )
+        db.add(action)
+        db.flush()
         self.target.send("reset_environment", {})
+        action.status = ActionStatus.executed
+        log.info("action %s (reset_environment) executed: run %s ended", action.id, run_id)
 
     # ------------------------------------------------------------ submit
 
