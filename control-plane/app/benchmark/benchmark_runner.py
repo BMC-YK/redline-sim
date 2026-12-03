@@ -32,9 +32,20 @@ def _write_status(benchmark_id: int, status: BenchmarkStatus) -> None:
 
 
 class BenchmarkRunner:
-    def __init__(self, runner: ScenarioRunner, poll_interval: float = 0.25) -> None:
+    def __init__(
+        self,
+        runner: ScenarioRunner,
+        poll_interval: float = 0.25,
+        start_timeout: float | None = None,
+    ) -> None:
         self.runner = runner
         self.poll_interval = poll_interval
+        # Long enough for any one ordinary run to time out and clean up.
+        self.start_timeout = (
+            start_timeout
+            if start_timeout is not None
+            else runner.timeout + 2 * runner.cleanup_timeout
+        )
         self._tasks: set[asyncio.Task[None]] = set()
 
     # Fire-and-forget entry point for the API: tracks the task so it can't be
@@ -74,7 +85,12 @@ class BenchmarkRunner:
         self, spec_id: int, user_id: str, responder: Responder, seed: int, benchmark_id: int
     ) -> int:
         # The single environment slot may briefly belong to an ordinary
-        # training run; wait it out instead of failing the whole sweep.
+        # training run; wait it out instead of failing the whole sweep. Give
+        # up (failing the benchmark via run()) if the slot is stuck in
+        # recovery_required, since only an operator can free it, or if it
+        # stays busy past start_timeout.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.start_timeout
         while True:
             try:
                 return await self.runner.start(
@@ -87,6 +103,11 @@ class BenchmarkRunner:
                     benchmark_id=benchmark_id,
                 )
             except EnvironmentBusy:
+                await run_in_threadpool(run_lock.raise_if_recovery_required)
+                if loop.time() >= deadline:
+                    raise TimeoutError(
+                        f"Environment still busy after {self.start_timeout}s"
+                    ) from None
                 await asyncio.sleep(self.poll_interval)
 
     # RecoveryRequired propagates to run(), which marks the whole benchmark

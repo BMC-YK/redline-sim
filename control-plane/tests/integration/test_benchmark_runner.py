@@ -16,7 +16,17 @@ from app.api.auth import current_user_id
 from app.benchmark import benchmark_runner as benchmark_runner_module
 from app.bus.events import AlertEvent
 from app.commands.base import Command
-from app.db.models import ActionOrigin, ActionRisk, Base, Responder, User
+from app.db.models import (
+    ActionOrigin,
+    ActionRisk,
+    ApprovalPolicy,
+    Base,
+    Responder,
+    Run,
+    RunMode,
+    RunReservation,
+    User,
+)
 from app.gate.approval_gate import ApprovalGate
 from app.main import app
 from app.runner import run_lock, runner
@@ -168,5 +178,59 @@ def test_benchmark_rejects_unvalidated_spec(
             response = client.post("/benchmarks", json=body)
             assert response.status_code == 404
             assert client.get("/benchmarks").json() == []
+    finally:
+        app.dependency_overrides.pop(current_user_id, None)
+
+
+def _occupy_slot(sessions: sessionmaker[Session], spec_id: int, phase: str) -> None:
+    with sessions.begin() as db:
+        run = Run(
+            spec_id=spec_id,
+            created_by="owner",
+            responder=Responder.single,
+            seed=0,
+            mode=RunMode.training,
+            approval_policy=ApprovalPolicy.manual,
+        )
+        db.add(run)
+        db.flush()
+        db.add(RunReservation(slot=1, run_id=run.id, owner="stale", phase=phase))
+
+
+def test_benchmark_fails_when_slot_needs_recovery(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, spec_id = database
+    adapters = BenchmarkAdapters(sessions)
+    monkeypatch.setattr(app.state, "runner_services", adapters.services(), raising=False)
+    _occupy_slot(sessions, spec_id, "recovery_required")
+    app.dependency_overrides[current_user_id] = lambda: "owner"
+    try:
+        with TestClient(app) as client:
+            body = {"spec_ids": [spec_id], "responders": ["single"], "repeats": 1}
+            response = client.post("/benchmarks", json=body)
+            assert response.status_code == 201
+            benchmark = wait_for_status(client, response.json()["id"], "failed")
+            assert benchmark["runs"] == []
+    finally:
+        app.dependency_overrides.pop(current_user_id, None)
+
+
+def test_benchmark_fails_when_slot_stays_busy_past_deadline(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, spec_id = database
+    adapters = BenchmarkAdapters(sessions)
+    monkeypatch.setattr(app.state, "runner_services", adapters.services(), raising=False)
+    _occupy_slot(sessions, spec_id, "running")
+    app.dependency_overrides[current_user_id] = lambda: "owner"
+    try:
+        with TestClient(app) as client:
+            monkeypatch.setattr(app.state.benchmark_runner, "start_timeout", 0.5)
+            body = {"spec_ids": [spec_id], "responders": ["single"], "repeats": 1}
+            response = client.post("/benchmarks", json=body)
+            assert response.status_code == 201
+            benchmark = wait_for_status(client, response.json()["id"], "failed")
+            assert benchmark["runs"] == []
     finally:
         app.dependency_overrides.pop(current_user_id, None)
