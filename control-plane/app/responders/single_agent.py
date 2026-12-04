@@ -6,9 +6,10 @@ from math import isfinite
 from pathlib import Path
 from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.bus.events import MetricName, Service
+from app.bus.events import LogLevel, MetricName, Service
+from app.commands.remediations import REMEDIES
 from app.db.models import ActionStatus
 from app.llm.agent_loop import StepRecorder
 from app.llm.client import CallMetadata, LLMClient, LLMError
@@ -22,36 +23,41 @@ class Choice(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# Shown in the Live Console feed as the agent's own words, so they stay short.
+REASON = "One short first-person sentence (12 words max): what you're checking and why."
+
+
 class SearchLogs(Choice):
     kind: Literal["search_logs"]
-    reason: str  # one sentence on why, shown in the Live Console feed
-    query: str
+    reason: str = Field(description=REASON)
+    query: str = Field(description="Words to look for; a line matches if it has any of them.")
     service: Service | None
+    level: LogLevel | None = Field(description='"error" shows failures; null for every level.')
 
 
 class ReadMetrics(Choice):
     kind: Literal["read_metrics"]
-    reason: str
+    reason: str = Field(description=REASON)
     name: MetricName | None
     service: Service | None
 
 
 class ListDeploys(Choice):
     kind: Literal["list_deploys"]
-    reason: str
+    reason: str = Field(description=REASON)
     service: Service | None
 
 
 class ProposeFix(Choice):
     kind: Literal["propose_fix"]
     command: str
-    reasoning: str
+    reasoning: str = Field(description="Two short sentences max: the evidence and why this fix.")
     cited_event_ids: list[int]
 
 
 class Finish(Choice):
     kind: Literal["finish"]
-    diagnosis: str
+    diagnosis: str = Field(description="Two short sentences max: the most likely cause.")
 
 
 class ResponderDecision(Choice):
@@ -61,6 +67,19 @@ class ResponderDecision(Choice):
 type ReadChoice = SearchLogs | ReadMetrics | ListDeploys
 
 FIXES = frozenset(EXPECTED_FIXES.values())
+# What each fix is for, so the agent can act once evidence matches one (operator knowledge,
+# the same the Remediator gets; not the answer key).
+REMEDIATION_MENU = sorted(
+    (
+        {"command": r.command.name, "fixes": r.indication}
+        for r in REMEDIES
+        if r.command.name in FIXES
+    ),
+    key=lambda item: item["command"],
+)
+# Refused repeats and invalid proposals use a model step but no tool call; these spare steps
+# keep a few of them from ending the run before the tool budget is spent.
+SPARE_STEPS = 4
 PROPOSAL_STATUSES = frozenset(status.value for status in ActionStatus)
 PROMPT = Path(__file__).with_name("prompts") / "single_agent.md"
 
@@ -97,11 +116,12 @@ class SingleAgentResponder:
         history: list[dict[str, Any]] = []
         visible_evidence: set[int] = set()
         proposed_fixes: set[str] = set()
+        reads_done: set[str] = set()
         calls: list[CallMetadata] = []
         tool_calls = 0
         tokens = 0
         journal = StepJournal(self.recorder, tools, "single_agent")
-        for _ in range(self.limits.max_tool_calls + 1):
+        for _ in range(self.limits.max_tool_calls + 1 + SPARE_STEPS):
             remaining_tokens = self.limits.token_budget - tokens
             if remaining_tokens <= 0:
                 return ResponderResult(
@@ -112,7 +132,7 @@ class SingleAgentResponder:
                     json.dumps(
                         {
                             "incident": incident[:4000],
-                            "approved_remediations": sorted(FIXES),
+                            "approved_remediations": REMEDIATION_MENU,
                             "remaining_tool_calls": self.limits.max_tool_calls - tool_calls,
                             "history": history,
                         }
@@ -184,6 +204,17 @@ class SingleAgentResponder:
                     }
                 )
             else:
+                signature = _read_signature(action)
+                if signature in reads_done:
+                    # Same read, same answer: say so without spending a tool call on it.
+                    history.append(
+                        {
+                            "error": "You already made this exact read; its result is above. "
+                            "Read something else or propose a fix."
+                        }
+                    )
+                    continue
+                reads_done.add(signature)
                 tool_calls += 1
                 await journal.record("tool_requested", action.kind, _describe(action))
                 try:
@@ -209,7 +240,11 @@ class SingleAgentResponder:
         match action:
             case SearchLogs():
                 return await tools.search_logs(
-                    action.query[:200], service=action.service, limit=limit
+                    action.query[:200],
+                    service=action.service,
+                    limit=limit,
+                    level=action.level,
+                    match="any",
                 )
             case ReadMetrics():
                 return await tools.read_metrics(action.name, service=action.service, limit=limit)
@@ -282,10 +317,19 @@ def _rationale(action: ReadChoice | ProposeFix | Finish) -> str:
     return text.strip().splitlines()[0][:200] if text.strip() else f"calls {action.kind}"
 
 
+def _read_signature(action: ReadChoice) -> str:
+    """What a read asks for, ignoring its stated reason and the query's case and spacing."""
+    fields = action.model_dump(exclude={"reason"})
+    if isinstance(action, SearchLogs):
+        fields["query"] = " ".join(action.query.lower().split())
+    return json.dumps(fields, sort_keys=True)
+
+
 def _describe(action: ReadChoice) -> str:
     match action:
         case SearchLogs():
-            return f"query={action.query[:100]!r} service={action.service}"
+            level = f" level={action.level}" if action.level else ""
+            return f"query={action.query[:100]!r} service={action.service}{level}"
         case ReadMetrics():
             return f"name={action.name} service={action.service}"
         case ListDeploys():

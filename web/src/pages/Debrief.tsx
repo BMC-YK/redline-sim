@@ -331,7 +331,8 @@ function RunDebrief({ runId, token }: { runId: number; token: string }) {
           Refresh Report
         </button></p>
       )}
-      <PostmortemView runId={runId} token={token} scribeOn={scribeOn} number={next(decoys.length ? 3 : 2)} />
+      <PostmortemView runId={runId} token={token} scribeOn={scribeOn} number={next(decoys.length ? 3 : 2)}
+        startedAt={report.started_at} />
     </>
   );
 }

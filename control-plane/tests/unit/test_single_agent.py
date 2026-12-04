@@ -14,7 +14,7 @@ from app.responders.tools import AsyncResponderTools
 def test_single_agent_investigates_proposes_and_finishes() -> None:
     fake = FakeLLMClient(
         [
-            '{"action":{"kind":"search_logs","reason":"Errors?","query":"pool","service":"orders"}}',
+            '{"action":{"kind":"search_logs","reason":"Errors?","query":"pool","service":"orders","level":null}}',
             '{"action":{"kind":"propose_fix","command":"revert_orders_db_config",'
             '"reasoning":"Pool exhaustion in Orders","cited_event_ids":[7]}}',
             '{"action":{"kind":"finish","diagnosis":"Orders pool exhaustion"}}',
@@ -31,7 +31,9 @@ def test_single_agent_investigates_proposes_and_finishes() -> None:
     assert result.diagnosis == "Orders pool exhaustion"
     assert result.tool_calls == 2
     assert len(result.calls) == 3
-    tools.search_logs.assert_awaited_once_with("pool", service="orders", limit=10)
+    tools.search_logs.assert_awaited_once_with(
+        "pool", service="orders", limit=10, level=None, match="any"
+    )
     tools.propose_fix.assert_awaited_once_with(
         "revert_orders_db_config", reasoning="Pool exhaustion in Orders", cited_event_ids=[7]
     )
@@ -44,9 +46,10 @@ def test_single_agent_rejects_unseen_evidence_and_unapproved_fixes() -> None:
         [
             '{"action":{"kind":"propose_fix","command":"revert_orders_db_config",'
             '"reasoning":"Unseen evidence","cited_event_ids":[99]}}',
-            '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null}}',
+            '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null,"level":null}}',
             '{"action":{"kind":"propose_fix","command":"unexpected",'
             '"reasoning":"Unapproved fix","cited_event_ids":[7]}}',
+            '{"action":{"kind":"finish","diagnosis":"Not enough evidence."}}',
         ]
     )
     tools = AsyncMock()
@@ -57,13 +60,16 @@ def test_single_agent_rejects_unseen_evidence_and_unapproved_fixes() -> None:
 
     result = asyncio.run(responder.respond("Checkout is failing", tools))
 
-    assert result.status == "budget_exhausted"
+    # Both bad proposals were refused without spending a tool call.
+    assert result.status == "finished"
     assert result.tool_calls == 1
     tools.propose_fix.assert_not_awaited()
 
 
 def test_single_agent_enforces_tool_budget() -> None:
-    log_read = '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null}}'
+    log_read = (
+        '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null,"level":null}}'
+    )
     fake = FakeLLMClient([log_read, log_read])
     tools = AsyncMock()
     tools.search_logs.return_value = []
@@ -115,7 +121,7 @@ def test_duplicate_fix_and_metadata_only_evidence_do_not_reach_gate() -> None:
 
     fake = FakeLLMClient(
         [
-            '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null}}',
+            '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null,"level":null}}',
             proposal(8),
             proposal(7),
             proposal(7),
@@ -149,7 +155,9 @@ class RunTools:
 
     run_id = 42
 
-    def search_logs(self, query: str, *, service: object, limit: int) -> list[dict[str, Any]]:
+    def search_logs(
+        self, query: str, *, service: object, limit: int, **_: object
+    ) -> list[dict[str, Any]]:
         return [{"id": 7, "data": {"message": "pool exhausted", "level": "error"}}]
 
     def propose_action(self, command: object, **_: object) -> dict[str, Any]:
@@ -162,7 +170,7 @@ def test_a_runs_model_replies_and_tool_calls_are_journaled_as_agent_steps() -> N
         [
             LLMResult(
                 '{"action":{"kind":"search_logs","reason":"Look for pool exhaustion",'
-                '"query":"pool","service":null}}',
+                '"query":"pool","service":null,"level":null}}',
                 usage,
             ),
             '{"action":{"kind":"propose_fix","command":"revert_orders_db_config",'
@@ -200,9 +208,12 @@ def test_other_tools_are_not_journaled() -> None:
 
 
 def test_the_run_token_budget_stops_the_agent_and_caps_each_reply() -> None:
-    log_read = '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null}}'
+    log_read = (
+        '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null,"level":null}}'
+    )
+    other_read = log_read.replace('"query":""', '"query":"pool"')  # a repeat would be refused
     heavy = CallMetadata("test", attempts=1, input_tokens=80, output_tokens=15)
-    fake = FakeLLMClient([LLMResult(log_read, heavy), LLMResult(log_read, heavy)])
+    fake = FakeLLMClient([LLMResult(log_read, heavy), LLMResult(other_read, heavy)])
     tools = AsyncMock()
     tools.search_logs.return_value = []
     responder = SingleAgentResponder(
@@ -214,3 +225,27 @@ def test_the_run_token_budget_stops_the_agent_and_caps_each_reply() -> None:
     assert (result.status, result.reason) == ("budget_exhausted", "token_budget")
     assert [call.max_output_tokens for call in fake.calls] == [100, 5]
     assert tools.search_logs.await_count == 2
+
+
+def test_repeating_the_same_read_costs_no_tool_call() -> None:
+    shape = '{"action":{"kind":"search_logs","reason":"%s","query":"%s","service":"orders",'
+    read = (shape % ("Scan", "Pool  Error")) + '"level":"error"}}'
+    again = (shape % ("Again", "pool error")) + '"level":"error"}}'  # same read, other words
+    fake = FakeLLMClient([read, again, '{"action":{"kind":"finish","diagnosis":"Orders pool."}}'])
+    tools = AsyncMock()
+    tools.search_logs.return_value = [{"id": 7, "message": "pool exhausted"}]
+    responder = SingleAgentResponder(fake, model="test", max_output_tokens=128)
+    result = asyncio.run(responder.respond("Checkout is failing", tools))
+    assert (result.status, result.tool_calls) == ("finished", 1)
+    assert tools.search_logs.await_count == 1
+    assert (
+        "already made this exact read" in json.loads(fake.calls[-1].prompt)["history"][-1]["error"]
+    )
+
+
+def test_the_agent_sees_what_each_remediation_fixes() -> None:
+    fake = FakeLLMClient(['{"action":{"kind":"finish","diagnosis":"Nothing found."}}'])
+    responder = SingleAgentResponder(fake, model="test", max_output_tokens=128)
+    asyncio.run(responder.respond("Checkout is failing", AsyncMock()))
+    menu = json.loads(fake.calls[0].prompt)["approved_remediations"]
+    assert {"command": "restart_redis", "fixes": "Storefront's Redis cache outage"} in menu

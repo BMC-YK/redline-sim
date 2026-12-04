@@ -32,7 +32,7 @@ from app.db.models import (
     TelemetryKind,
 )
 from app.llm.client import LLMClient
-from app.scenarios.spec import AnswerKey
+from app.scenarios.spec import EXPECTED_FIXES, AnswerKey
 
 PROMPT = Path(__file__).with_name("prompts") / "scribe.md"
 MAX_EVENTS = 200  # distinct events sent to the LLM; repeats of a log line are collapsed
@@ -40,10 +40,10 @@ MAX_STEPS = 100
 NOTABLE_LEVELS = ("warning", "error")
 
 DECOY_TITLES = {
-    "d1_noisy_warnings": "Noisy warnings",
-    "d2_innocent_deploy": "Innocent deploy",
-    "d3_slow_side_endpoint": "Slow side endpoint",
-    "d4_misleading_alert": "Misleading alert",
+    "d1_noisy_warnings": "Noisy Warnings",
+    "d2_innocent_deploy": "Innocent Deploy",
+    "d3_slow_side_endpoint": "Slow Side Endpoint",
+    "d4_misleading_alert": "Misleading Alert",
 }
 
 
@@ -316,55 +316,72 @@ def build_prompt(evidence: Evidence) -> str:
 # ------------------------------------------------------------ markdown
 
 
+# Most items per section: the Debrief shows the answer key, the correct fix and each decoy's
+# explanation above the postmortem, so it stays a short recap rather than a second report.
+MAX_SUMMARY = 2
+MAX_TIMELINE = 5
+MAX_RESPONSE = 3
+MAX_LESSONS = 2
+
+
 def render_markdown(evidence: Evidence, draft: PostmortemDraft) -> str:
-    lines = [
-        f"# Postmortem: {evidence.title}",
-        "",
-        f"Run {evidence.run_id} · responder: {evidence.responder} · mode: {evidence.mode} "
-        f"· outcome: {evidence.status.replace('_', ' ')}",
-        "",
-    ]
+    lines: list[str] = []
 
-    def section(title: str, claims: list[Claim], *, numbered: bool = False) -> None:
+    def section(title: str, entries: list[str], *, numbered: bool = False) -> None:
         lines.extend([f"## {title}", ""])
-        if not claims:
-            lines.append("_No supported findings._")
-        for i, claim in enumerate(claims, start=1):
-            bullet = f"{i}." if numbered else "-"
-            lines.append(f"{bullet} {claim.text.strip()}{_citations(claim)}")
+        if not entries:
+            lines.append("_Nothing the evidence supports._")
+        for i, entry in enumerate(entries, start=1):
+            lines.append(f"{i}. {entry}" if numbered else f"- {entry}")
         lines.append("")
 
-    section("Summary", draft.summary)
-    section("Timeline", draft.timeline, numbered=True)
-    section("Root cause", draft.root_cause)
-    lines.extend([f"**Correct fix:** `{evidence.answer_key.correct_fix}`", ""])
-    section("Response", draft.response)
+    section(
+        "What Happened",
+        [_claim(c) for c in [*draft.summary[:MAX_SUMMARY], *draft.root_cause[:1]]],
+    )
+    section("Timeline", [_claim(c) for c in draft.timeline[:MAX_TIMELINE]], numbered=True)
 
-    lines.extend(["## Decoys", ""])
-    if not evidence.decoys:
-        lines.extend(["This scenario had no decoys.", ""])
+    response = [_claim(c) for c in draft.response[:MAX_RESPONSE]]
     notes = {note.kind: note for note in draft.decoys}
-    for decoy in evidence.decoys:
+    for decoy in evidence.decoys:  # only decoys the scenario really had
         kind = str(decoy["kind"])
-        lines.extend([f"### {DECOY_TITLES.get(kind, kind)} (`{kind}`)", ""])
-        explanation = evidence.answer_key.decoy_explanations.get(kind)
-        if explanation:
-            lines.extend([f"**Why it was a red herring:** {explanation}", ""])
         note = notes.get(kind)
-        if note is None or not note.claims:
-            lines.append("_No telemetry from this run shows the decoy._")
-        else:
-            lines.extend(f"- {claim.text.strip()}{_citations(claim)}" for claim in note.claims)
-        lines.append("")
+        if note is not None and note.claims:
+            response.append(f"**{DECOY_TITLES.get(kind, 'Decoy')}:** {_claim(note.claims[0])}")
+    section("How the Response Went", response)
 
-    lines.extend(["## Follow-ups", ""])
-    follow_ups = [item.strip() for item in draft.follow_ups if item.strip()]
-    if follow_ups:
-        lines.extend(f"- {item}" for item in follow_ups)
-    else:
-        lines.append("_None._")
-    lines.append("")
+    lessons = [_plain(item.strip()) for item in draft.follow_ups if item.strip()]
+    section("Lessons", lessons[:MAX_LESSONS])
     return "\n".join(lines)
+
+
+_SMALL_WORDS = frozenset({"a", "an", "and", "for", "in", "of", "on", "or", "the", "to", "with"})
+
+
+def _title(command: str) -> str:
+    """ "disable_leak_and_restart" -> "Disable Leak and Restart" (Title Case, as the console)."""
+    words = command.split("_")
+    return " ".join(
+        word.upper() if word == "db" else word if i and word in _SMALL_WORDS else word.capitalize()
+        for i, word in enumerate(words)
+    )
+
+
+# Internal names never reach the trainee: decoy kinds and command names read as plain words.
+_INTERNAL_NAMES = {
+    **DECOY_TITLES,
+    **{name: _title(name) for name in EXPECTED_FIXES.values()},
+}
+
+
+def _plain(text: str) -> str:
+    for name, words in _INTERNAL_NAMES.items():
+        text = text.replace(f"`{name}`", words).replace(name, words)
+    return text
+
+
+def _claim(claim: Claim) -> str:
+    return f"{_plain(claim.text.strip())}{_citations(claim)}"
 
 
 def _citations(claim: Claim) -> str:

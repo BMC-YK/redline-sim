@@ -65,6 +65,7 @@ export default function ActivityFeed({ items, startedAt, status, agents }: Props
                 {item.count > 1 && <em className="feed-count"> × {item.count}</em>}
               </span>
               <b>{item.title}</b>
+              {item.note && <p className="feed-note">{item.note}</p>}
               <p className={item.mono ? "mono" : undefined}>{item.body}</p>
             </div>
           </li>

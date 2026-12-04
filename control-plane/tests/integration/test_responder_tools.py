@@ -39,7 +39,7 @@ from app.llm.client import CallMetadata, LLMResult
 from app.llm.fake_client import FakeLLMClient
 from app.llm.step_recorder import DatabaseStepRecorder
 from app.main import app
-from app.responders.tools import ResponderTools
+from app.responders.tools import ResponderTools, search_terms
 from app.scenarios.curated import import_curated
 from app.target.client import TargetError
 from app.target.fake import FakeTargetClient
@@ -191,6 +191,26 @@ def test_reads_use_saved_evidence_and_isolate_runs(sessions: sessionmaker[Sessio
     assert target.received == []
     with sessions() as db:
         assert db.scalars(select(Action)).first() is None
+
+
+def test_agents_find_lines_with_any_of_their_words(sessions: sessionmaker[Session]) -> None:
+    """Runs 30 and 31: an agent's "checkout error OR timeout" matched nothing as a phrase."""
+    tools = ResponderTools(1, ApprovalGate(FakeTargetClient()), sessions)
+    pool = save(log("orders: QueuePool limit reached", level="error"))
+    calls = save(log("error calling orders /orders", level="error"), service="storefront")
+    save(log("checkout ok", level="info"))
+    query = "QueuePool OR calling AND timeout"
+    assert tools.search_logs(query) == []  # the runbook's exact-phrase default
+    found = tools.search_logs(query, match="any")
+    assert {row["id"] for row in found} == {pool, calls}
+    assert [row["id"] for row in tools.search_logs(query, match="any", service="orders")] == [pool]
+    assert len(tools.search_logs("or and a", match="any")) == 3  # nothing to match: every line
+    assert search_terms("Checkout ERROR OR exception; a db/pool") == [
+        "checkout",
+        "error",
+        "exception",
+        "db/pool",
+    ]
 
 
 def test_invalid_read_arguments_are_rejected(sessions: sessionmaker[Session]) -> None:

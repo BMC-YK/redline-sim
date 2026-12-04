@@ -1156,6 +1156,7 @@ fieldset:disabled .mode-list label { cursor: not-allowed; }
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.feed-item p.feed-note { color: #4b4641; }
 .feed-item p.mono {
   padding: 0.4375rem;
   background: #f2f0ec;

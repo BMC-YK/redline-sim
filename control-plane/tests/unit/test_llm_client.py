@@ -96,6 +96,7 @@ async def client_for(
     *,
     retry: RetryPolicy | None = None,
     rates: ModelRates | None = None,
+    reasoning_effort: str | None = None,
 ) -> AsyncIterator[OpenAILLMClient]:
     async with AsyncOpenAI(
         api_key="placeholder",
@@ -107,6 +108,7 @@ async def client_for(
             sdk=sdk,
             retry=retry or RetryPolicy(),
             rates={"test-snapshot": rates or ModelRates(Decimal("2"), Decimal("1"), Decimal("4"))},
+            reasoning_effort=reasoning_effort,
         )
         yield client
         await client.aclose()
@@ -151,6 +153,22 @@ def test_text_and_structured_request_and_usage(caplog: pytest.LogCaptureFixture)
     assert schema["strict"] is True and schema["type"] == "json_schema"
     assert schema["schema"]["$defs"]["Detail"]["required"] == ["note"]
     assert "private" not in caplog.text
+    assert all("reasoning" not in body for body in payloads)  # unset: never sent
+
+
+def test_reasoning_effort_is_sent_only_when_configured() -> None:
+    bodies: list[dict[str, Any]] = []
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        return response("ok")
+
+    async def verify() -> None:
+        async with client_for(handle, reasoning_effort="low") as client:
+            await client.generate_text("prompt", model="test", max_output_tokens=90)
+
+    asyncio.run(verify())
+    assert bodies[0]["reasoning"] == {"effort": "low"}
 
 
 @pytest.mark.parametrize(

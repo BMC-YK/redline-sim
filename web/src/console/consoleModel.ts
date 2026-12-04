@@ -131,6 +131,7 @@ export type FeedItem = {
   count: number; // > 1 for grouped log lines
   eventIds: number[]; // telemetry ids this item shows, for citations
   level?: string;
+  note?: string; // an agent's own words for a tool call, shown above it
 };
 
 export const FEED_LIMIT = 150;
@@ -150,10 +151,12 @@ export function agentName(agent: string): string {
 /** "revert_orders_db_config" -> "Revert Orders DB Config". */
 export function commandTitle(command: string): string {
   const upper = new Set(["db", "api", "id"]);
+  const small = new Set(["a", "an", "and", "for", "in", "of", "on", "or", "the", "to", "with"]);
   return command
     .split("_")
     .filter(Boolean)
-    .map((word) => (upper.has(word) ? word.toUpperCase() : capitalize(word)))
+    .map((word, index) => (upper.has(word) ? word.toUpperCase()
+      : index > 0 && small.has(word) ? word : capitalize(word)))
     .join(" ");
 }
 
@@ -169,7 +172,7 @@ export function metricLabel(metric: Metric | string): string {
   return metric in METRIC_LABELS ? METRIC_LABELS[metric as Metric] : metric;
 }
 
-function formatAny(metric: Metric, value: number): string {
+export function formatAny(metric: Metric, value: number): string {
   return (HEALTH_METRICS as readonly string[]).includes(metric)
     ? formatMetric(metric as HealthMetric, value)
     : String(value);
@@ -195,6 +198,7 @@ export function capitalize(text: string): string {
 export function buildFeed(events: readonly RunEvent[]): FeedItem[] {
   const items: FeedItem[] = [];
   const openCalls = new Map<string, FeedItem>();
+  const thoughts = new Map<string, FeedItem>(); // an agent's last words, if a tool call may follow
   const logGroups = new Map<string, FeedItem>();
 
   for (const event of events) {
@@ -212,7 +216,7 @@ export function buildFeed(events: readonly RunEvent[]): FeedItem[] {
         eventIds: [event.telemetry_id],
       });
     } else if (event.type === "agent-step") {
-      addStep(event, at, items, openCalls);
+      addStep(event, at, items, openCalls, thoughts);
     } else if (event.type === "gate") {
       const reason = event.stage === "proposed" ? event.reasoning : event.reason;
       items.push({
@@ -260,10 +264,16 @@ function addStep(
   at: number,
   items: FeedItem[],
   openCalls: Map<string, FeedItem>,
+  thoughts: Map<string, FeedItem>,
 ): void {
   const who = agentName(event.agent);
   const summary = event.summary?.trim() ?? "";
+  // An agent says why, then calls a tool: show both as one item, its words above the call,
+  // so the feed doesn't read like every thought is said twice.
+  const thought = thoughts.get(event.agent);
+  thoughts.delete(event.agent);
   if (event.phase === "tool_requested") {
+    if (thought) items.splice(items.indexOf(thought), 1);
     const item: FeedItem = {
       key: `step-${event.step_id}`,
       kind: "tool",
@@ -273,6 +283,7 @@ function addStep(
       mono: true,
       count: 1,
       eventIds: [],
+      ...(thought ? { note: thought.body } : {}),
     };
     openCalls.set(event.agent, item);
     items.push(item);
@@ -283,7 +294,7 @@ function addStep(
       openCalls.delete(event.agent);
     }
   } else if (summary && !/^calls? /.test(summary) && summary !== event.tool) {
-    items.push({
+    const item: FeedItem = {
       key: `step-${event.step_id}`,
       kind: "agent",
       at,
@@ -293,7 +304,10 @@ function addStep(
       mono: false,
       count: 1,
       eventIds: [],
-    });
+    };
+    items.push(item);
+    // An AI agent's words may introduce its next tool call (the runbook's rule steps never do).
+    if (event.tool === "model") thoughts.set(event.agent, item);
   }
 }
 

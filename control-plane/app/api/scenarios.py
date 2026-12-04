@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import current_user_id
-from app.config import LLM_MODEL_RATES
+from app.config import LLM_MODEL_RATES, LLM_REASONING_EFFORT
 from app.db.models import Difficulty, ScenarioSpec, SpecSource
 from app.db.session import get_db
 from app.llm.client import LLMClient, OpenAILLMClient
@@ -48,7 +48,11 @@ async def get_director_client() -> AsyncIterator[LLMClient]:
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not key:
         raise HTTPException(503, "Scenario generation is unavailable")
-    client = OpenAILLMClient(api_key=key, rates=LLM_MODEL_RATES)
+    # Same reasoning effort as the responders; its own default timeouts keep generation
+    # inside NFR-18's 20 s.
+    client = OpenAILLMClient(
+        api_key=key, rates=LLM_MODEL_RATES, reasoning_effort=LLM_REASONING_EFFORT
+    )
     try:
         yield client
     finally:

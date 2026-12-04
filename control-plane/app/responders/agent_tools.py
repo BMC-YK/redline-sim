@@ -1,5 +1,6 @@
 """Explicit evidence-read bindings for the reusable agent loop."""
 
+from functools import partial
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,7 +33,12 @@ def evidence_tools(tools: ResponderTools) -> tuple[AgentTool, ...]:
     """Bind only public evidence reads to the caller's already-scoped run."""
     return (
         AgentTool.from_sync(
-            "search_logs", "Search saved logs with evidence IDs", LogArguments, tools.search_logs
+            "search_logs",
+            "Search this run's log lines, newest first, with evidence IDs. A line matches if it "
+            "contains ANY word of query (case-insensitive); an empty query returns the newest "
+            "lines. Narrow with service and level (level=error finds failures fast).",
+            LogArguments,
+            partial(tools.search_logs, match="any"),
         ),
         AgentTool.from_sync(
             "read_metrics",

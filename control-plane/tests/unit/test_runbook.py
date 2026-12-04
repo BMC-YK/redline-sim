@@ -38,8 +38,15 @@ class FakeTools:
         return row_id
 
     async def search_logs(
-        self, query: str, *, service: str | None, limit: int
+        self,
+        query: str,
+        *,
+        service: str | None,
+        limit: int,
+        level: str | None = None,
+        match: str = "phrase",
     ) -> Sequence[dict[str, Any]]:
+        assert match == "phrase"  # the runbook's clues are exact phrases
         self.searches += 1
         found = [
             row
@@ -208,7 +215,9 @@ class _QuietRun:
 
     run_id = 7
 
-    def search_logs(self, query: str, *, service: object, limit: int) -> list[dict[str, Any]]:
+    def search_logs(
+        self, query: str, *, service: object, limit: int, **_: object
+    ) -> list[dict[str, Any]]:
         return []
 
 

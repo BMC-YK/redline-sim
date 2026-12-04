@@ -1,8 +1,9 @@
 """Run-scoped evidence reads and action proposals for responders."""
 
 import asyncio
+import re
 from collections.abc import Sequence
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, validate_call
 from sqlalchemy import or_, select
@@ -18,6 +19,22 @@ from app.gate.approval_gate import ApprovalGate
 
 Limit = Annotated[int, Field(strict=True, ge=1, le=500)]
 DEPLOY_PREFIX = "deploy: "
+# "phrase": the whole query must appear in the line (the runbook's exact clues).
+# "any": a line matches if it contains any of the query's words. AI agents write queries like
+# "checkout error OR exception", which as a phrase matches nothing, so they search this way.
+LogMatch = Literal["phrase", "any"]
+MAX_SEARCH_TERMS = 8
+SEARCH_OPERATORS = frozenset({"or", "and", "not"})
+
+
+def search_terms(query: str) -> list[str]:
+    """The words a query looks for: no search operators or one- and two-letter words."""
+    terms: list[str] = []
+    for word in re.findall(r"[\w./:-]+", query.lower()):
+        word = word.strip("./:-")
+        if len(word) >= 3 and word not in SEARCH_OPERATORS and word not in terms:
+            terms.append(word)
+    return terms[:MAX_SEARCH_TERMS]
 
 
 class ResponderTools:
@@ -39,8 +56,15 @@ class ResponderTools:
         service: Service | None = None,
         level: LogLevel | None = None,
         limit: Limit = 100,
+        match: LogMatch = "phrase",
     ) -> list[dict[str, Any]]:
-        filters = [Telemetry.data["message"].astext.icontains(query, autoescape=True)]
+        message = Telemetry.data["message"].astext
+        filters: list[ColumnElement[bool]] = []
+        terms = search_terms(query) if match == "any" else []
+        if terms:
+            filters.append(or_(*(message.icontains(term, autoescape=True) for term in terms)))
+        elif match == "phrase":
+            filters.append(message.icontains(query, autoescape=True))
         if level is not None:
             filters.append(Telemetry.data["level"].astext == level)
         return self._read(TelemetryKind.log, service, limit, *filters)
@@ -166,9 +190,17 @@ class AsyncResponderTools:
         self.tools = tools
 
     async def search_logs(
-        self, query: str, *, service: Service | None, limit: int
+        self,
+        query: str,
+        *,
+        service: Service | None,
+        limit: int,
+        level: LogLevel | None = None,
+        match: LogMatch = "phrase",
     ) -> Sequence[dict[str, Any]]:
-        return await asyncio.to_thread(self.tools.search_logs, query, service=service, limit=limit)
+        return await asyncio.to_thread(
+            self.tools.search_logs, query, service=service, level=level, limit=limit, match=match
+        )
 
     async def read_metrics(
         self, name: MetricName | None, *, service: Service | None, limit: int

@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from app.bus.events import MetricName, Service
+from app.bus.events import LogLevel, MetricName, Service
 from app.llm.client import CallMetadata
 
 
@@ -12,8 +12,17 @@ class ResponderTools(Protocol):
     """Run-scoped tools. Implementations must remove secrets from free-text fields."""
 
     async def search_logs(
-        self, query: str, *, service: Service | None, limit: int
-    ) -> Sequence[dict[str, Any]]: ...
+        self,
+        query: str,
+        *,
+        service: Service | None,
+        limit: int,
+        level: LogLevel | None = None,
+        match: Literal["phrase", "any"] = "phrase",
+    ) -> Sequence[dict[str, Any]]:
+        """Log lines, newest first. "phrase" (the runbook) needs the whole query in the line;
+        "any" (AI agents) matches a line containing any of its words."""
+        ...
 
     async def read_metrics(
         self, name: MetricName | None, *, service: Service | None, limit: int

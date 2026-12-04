@@ -9,11 +9,18 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
-from app.config import AI_RESPONDERS_ENABLED, LLM_MODEL_RATES, RUNBOOK_STEP_SECONDS
+from app.config import (
+    AI_RESPONDERS_ENABLED,
+    LLM_ATTEMPT_TIMEOUT_SECONDS,
+    LLM_MODEL_RATES,
+    LLM_REASONING_EFFORT,
+    LLM_TOTAL_TIMEOUT_SECONDS,
+    RUNBOOK_STEP_SECONDS,
+)
 from app.db.models import Responder, Run, Telemetry
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate
-from app.llm.client import OpenAILLMClient
+from app.llm.client import OpenAILLMClient, RetryPolicy
 from app.referee.referee import JournalReferee
 from app.responders.base import ResponderStrategy
 from app.responders.budgets import ToolCallBudget
@@ -119,7 +126,15 @@ async def production_services() -> AsyncIterator[RunnerServices | None]:
         key = os.environ.get("OPENAI_API_KEY", "").strip()
         if key and AI_RESPONDERS_ENABLED:
             model = os.environ.get("OPENAI_RESPONDER_MODEL", "").strip() or DEFAULT_MODEL
-            llm = OpenAILLMClient(api_key=key, rates=LLM_MODEL_RATES)
+            llm = OpenAILLMClient(
+                api_key=key,
+                rates=LLM_MODEL_RATES,
+                retry=RetryPolicy(
+                    attempt_timeout=LLM_ATTEMPT_TIMEOUT_SECONDS,
+                    total_timeout=LLM_TOTAL_TIMEOUT_SECONDS,
+                ),
+                reasoning_effort=LLM_REASONING_EFFORT,
+            )
             stack.push_async_callback(llm.aclose)
             single = SingleAgentResponder(llm, model=model, max_output_tokens=1024)
             team = TeamResponder(llm, model=model, recovered=probe.recovered)
