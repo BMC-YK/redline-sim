@@ -1,7 +1,7 @@
 import asyncio
 import os
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from typing import Any
 from uuid import uuid4
@@ -26,6 +26,7 @@ from app.db.models import (
     Decision,
     RefereeRecord,
     Responder,
+    Run,
     RunMutation,
     RunStatus,
     ScenarioSpec,
@@ -220,6 +221,10 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
     with sessions.begin() as db:
         row = db.get(ScenarioSpec, spec)
         assert row is not None
+        expected_scenario = {"title": row.title, "difficulty": row.difficulty.value}
+        run = db.get(Run, run_id)
+        assert run is not None
+        run.tool_calls_cap = 15
         row.answer_key = {**row.answer_key, "correct_fix": "restart_redis"}
         for command, verdict in (
             ("enable_orders_timeout_fallback", Verdict.deny),
@@ -243,7 +248,7 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
                     action_id=action.id,
                     created_by=None if verdict is Verdict.timeout else "owner",
                     verdict=verdict,
-                    shown_at=now,
+                    shown_at=now - timedelta(seconds=5),
                     decided_at=now,
                 )
             )
@@ -264,6 +269,7 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
         pending = client.get(path)
         assert pending.status_code == 200
         assert pending.json()["grading_pending"] is True
+        assert pending.json()["trainee_score"] is None
         assert all(row["correct"] is None for row in pending.json()["trainee_decisions"])
 
         assert asyncio.run(referee.grade(run_id))
@@ -271,11 +277,24 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
         assert finished.status_code == 200
         report = finished.json()
         assert report["grading_pending"] is False
+        assert report["scenario"] == expected_scenario
+        assert report["cause_chain"] == []
+        assert report["tool_calls_cap"] == 15
+        assert datetime.fromisoformat(report["started_at"]) <= datetime.fromisoformat(
+            report["ended_at"]
+        )
+        assert report["trainee_score"] == pytest.approx(100 / 3)
+        assert report["metrics"]["responder_score"] == 0
         assert report["answer_key"]["correct_fix"] == "enable_orders_timeout_fallback"
         assert "d2_innocent_deploy" in report["answer_key"]["decoy_explanations"]
         decisions = report["trainee_decisions"]
         assert [item["correct"] for item in decisions] == [False, True, None]
         assert [item["verdict"] for item in decisions] == ["deny", "deny", "approve"]
+        assert all(
+            datetime.fromisoformat(item["decided_at"]) - datetime.fromisoformat(item["shown_at"])
+            == timedelta(seconds=5)
+            for item in decisions
+        )
         assert [item["grade_reason"] for item in decisions] == [
             "You denied the fix expected by the answer key.",
             "You denied a fix that did not match the answer key.",

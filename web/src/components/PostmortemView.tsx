@@ -136,12 +136,21 @@ export default function PostmortemView({ runId, token }: { runId: number; token:
   const citation = postmortem?.citations.find(({ id }) => id === citationId);
   return (
     <section className="launcher-panel debrief-section" aria-labelledby="postmortem-heading">
-      <h2 id="postmortem-heading">Postmortem</h2>
+      <div className="postmortem-heading">
+        <h2 id="postmortem-heading"><span className="debrief-section-number" aria-hidden="true">06</span>Postmortem draft</h2>
+        {postmortem && draft === undefined && (
+          <button className="postmortem-edit" type="button" onClick={() => {
+            setSaved(false);
+            setDraft(postmortem.markdown);
+          }}>Edit draft</button>
+        )}
+      </div>
+      {!!postmortem?.citations.length && <p className="postmortem-subtitle">Citations link to recorded evidence</p>}
       {loadError && <p role="alert">Couldn’t load the postmortem.</p>}
       {postmortem === undefined && !loadError && <p role="status">Loading postmortem…</p>}
       {postmortem === null && !loadError && <p>No postmortem has been generated yet.</p>}
       {(loadError || postmortem === null) && (
-        <button type="button" onClick={() => setAttempt((n) => n + 1)}>Refresh postmortem</button>
+        <button className="secondary" type="button" onClick={() => setAttempt((n) => n + 1)}>Refresh postmortem</button>
       )}
 
       {postmortem && (draft !== undefined ? (
@@ -151,10 +160,10 @@ export default function PostmortemView({ runId, token }: { runId: number; token:
             <textarea rows={12} value={draft} disabled={saving}
               onChange={({ target }) => setDraft(target.value)} />
           </label>
-          <button type="submit" disabled={saving || !draft.trim()}>
+          <button className="primary" type="submit" disabled={saving || !draft.trim()}>
             {saving ? "Saving…" : "Save"}
           </button>{" "}
-          <button type="button" disabled={saving} onClick={() => {
+          <button className="secondary" type="button" disabled={saving} onClick={() => {
             setDraft(undefined);
             setSaveError(undefined);
           }}>Cancel</button>
@@ -192,10 +201,6 @@ export default function PostmortemView({ runId, token }: { runId: number; token:
               <p>{citation.summary}</p>
             </section>
           )}
-          <button type="button" onClick={() => {
-            setSaved(false);
-            setDraft(postmortem.markdown);
-          }}>Edit postmortem</button>
         </>
       ))}
     </section>

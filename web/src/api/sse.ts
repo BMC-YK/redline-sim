@@ -12,8 +12,8 @@ type Sample =
   | { kind: "log"; level: string; message: string };
 
 export type RunEvent =
-  | { type: "telemetry"; service: string; id: number; data: Sample }
-  | { type: "alert"; service: string; telemetry_id: number; metric: Metric; value: number; threshold: number };
+  | { type: "telemetry"; service: string; id: number; recorded_at?: unknown; data: Sample }
+  | { type: "alert"; service: string; telemetry_id: number; recorded_at?: unknown; metric: Metric; value: number; threshold: number };
 
 export class StreamError extends Error {
   constructor(readonly retryable: boolean) {
