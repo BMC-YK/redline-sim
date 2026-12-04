@@ -223,7 +223,12 @@ export function buildFeed(events: readonly RunEvent[]): FeedItem[] {
         key: `gate-${event.action_id}-${event.stage}`,
         kind: "gate",
         at,
-        title: `${commandTitle(event.command)} ${GATE_TITLES[event.stage]}`,
+        // The Gate runs an agent's low-risk command at once (FR-30 holds only high risk), so
+        // its proposal isn't a request: saying so keeps it from looking like a missed approval.
+        title: `${commandTitle(event.command)} ${
+          event.stage === "proposed" && event.risk === "low"
+            ? "ran without approval (low risk)"
+            : GATE_TITLES[event.stage]}`,
         body: reason ? `${event.command} · ${reason}` : event.command,
         mono: !reason,
         count: 1,
@@ -349,7 +354,7 @@ const LOOP_PHASES = new Set(["started", "model_requested", "stopped"]);
  *  no target (the summary is just the phase), so they show nothing. */
 function handoffLine(phase: string, who: string, target: string): string | null {
   if (phase === "handoff") {
-    if (target === "none") return `${who} couldn't confirm a cause`;
+    if (target === "none") return `${who} hasn't found the cause yet`;
     return AGENT_NAMES[target] ? `${who} handed off to ${agentName(target)}` : null;
   }
   // The Remediator's result: a proposal already shows as its own tool call.

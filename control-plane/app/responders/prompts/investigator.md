@@ -25,6 +25,13 @@ explaining its relationship to the incident.
 A resolved investigation is handed to Remediator for independent validation and
 Approval Gate submission; it does not authorize any action itself.
 
+The handoff's evidence holds the events the First Responder read: start from them rather
+than reading them again. Start your own reads with service_overview: one read shows every
+service's metric ranges against thresholds, sharp drops (restarts), log counts and most
+repeated errors. fix_catalog in run_context lists the failure types the approved fixes
+address. Treat them as hypotheses to test against the evidence, not as answers: name the
+ones that could fit, then read to tell them apart before you conclude.
+
 Aim to resolve within four reads. Checkout errors often start downstream: Storefront calls
 Orders, Orders calls Inventory, and Storefront caches products in Redis.
 In affected_services, name the service where the cause starts. Services that call it are
@@ -41,3 +48,8 @@ If run_context has previous_attempts, fixes were already tried this run: denied 
 timed out (with the trainee's reason when given), or executed while the system
 stayed unhealthy. Treat them as evidence that the earlier diagnosis was wrong or
 incomplete: weigh the reason, look again, and consider other causes and decoys.
+
+If run_context has earlier_looks, you already investigated this run without finding a supported
+cause. Their evidence was read this run, so you may cite those ids without reading them again.
+Answer their open_questions: read what they didn't (other services, metrics, deploys, error
+logs), and don't repeat their reads.

@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from collections import Counter
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
@@ -35,6 +36,23 @@ def search_terms(query: str) -> list[str]:
         if len(word) >= 3 and word not in SEARCH_OPERATORS and word not in terms:
             terms.append(word)
     return terms[:MAX_SEARCH_TERMS]
+
+
+# The overview reads a run's whole history; a 5-minute run is a few thousand rows.
+OVERVIEW_ROWS = 20_000
+TOP_MESSAGES = 3
+
+
+def _event(row: Telemetry) -> dict[str, Any]:
+    return TelemetryEvent.model_validate(
+        {
+            "id": row.id,
+            "run_id": row.run_id,
+            "service": row.service,
+            "recorded_at": row.recorded_at,
+            "data": {**row.data, "kind": row.kind.value},
+        }
+    ).model_dump(mode="json")
 
 
 class ResponderTools:
@@ -110,18 +128,88 @@ class ResponderTools:
             query = query.where(Telemetry.service == service)
         query = query.order_by(Telemetry.recorded_at.desc(), Telemetry.id.desc()).limit(limit)
         with self.sessions() as db:
-            return [
-                TelemetryEvent.model_validate(
-                    {
-                        "id": row.id,
-                        "run_id": row.run_id,
-                        "service": row.service,
-                        "recorded_at": row.recorded_at,
-                        "data": {**row.data, "kind": row.kind.value},
+            return [_event(row) for row in db.scalars(query)]
+
+    @validate_call
+    def service_overview(self, *, service: Service | None = None) -> dict[str, Any]:
+        """Each service at a glance, from this run's saved telemetry: every metric's first,
+        lowest, highest and latest value against its alert threshold, how often it fell
+        sharply (a restart), log counts by level, and its most repeated errors and warnings.
+        ``events`` holds the rows behind those numbers, so they can be cited."""
+        query = select(Telemetry).where(
+            Telemetry.run_id == self.run_id,
+            Telemetry.kind.in_((TelemetryKind.metric, TelemetryKind.log)),
+        )
+        if service is not None:
+            query = query.where(Telemetry.service == service)
+        query = query.order_by(Telemetry.recorded_at, Telemetry.id).limit(OVERVIEW_ROWS)
+        with self.sessions() as db:
+            rows = list(db.scalars(query))
+        services: dict[str, dict[str, Any]] = {}
+        metrics: dict[tuple[str, str], dict[str, Any]] = {}
+        messages: dict[str, Counter[tuple[str, str]]] = {}
+        latest_message: dict[tuple[str, str, str], Telemetry] = {}
+        by_id = {row.id: row for row in rows}
+        for row in rows:
+            summary = services.setdefault(
+                row.service, {"service": row.service, "metrics": [], "logs": {}}
+            )
+            if row.kind is TelemetryKind.metric:
+                name, value = row.data.get("name"), row.data.get("value")
+                if not isinstance(name, str) or not isinstance(value, int | float):
+                    continue
+                metric = metrics.get((row.service, name))
+                if metric is None:
+                    metric = metrics[(row.service, name)] = {
+                        "name": name,
+                        "first": value,
+                        "min": value,
+                        "max": value,
+                        "latest": value,
+                        "threshold": None,
+                        "samples": 0,
+                        "above_threshold": 0,
+                        "sharp_drops": 0,
+                        "peak_id": row.id,
+                        "latest_id": row.id,
                     }
-                ).model_dump(mode="json")
-                for row in db.scalars(query)
-            ]
+                    summary["metrics"].append(metric)
+                elif value < metric["latest"] / 2:
+                    metric["sharp_drops"] += 1
+                if value > metric["max"]:
+                    metric["peak_id"] = row.id
+                metric["min"] = min(metric["min"], value)
+                metric["max"] = max(metric["max"], value)
+                metric["latest"], metric["latest_id"] = value, row.id
+                metric["samples"] += 1
+                if row.alert_threshold is not None:
+                    metric["threshold"] = row.alert_threshold
+                    metric["above_threshold"] += value > row.alert_threshold
+            else:
+                level = str(row.data.get("level", "info"))
+                summary["logs"][level] = summary["logs"].get(level, 0) + 1
+                if level in ("error", "warning"):
+                    message = str(row.data.get("message", ""))
+                    messages.setdefault(row.service, Counter())[(level, message)] += 1
+                    latest_message[(row.service, level, message)] = row
+        cited: set[int] = set()
+        for summary in services.values():
+            for metric in summary["metrics"]:
+                for key in ("first", "min", "max", "latest"):
+                    metric[key] = round(metric[key], 2)
+                cited |= {metric["peak_id"], metric["latest_id"]}
+            top = messages.get(summary["service"], Counter()).most_common(TOP_MESSAGES)
+            summary["top_messages"] = []
+            for (level, message), count in top:
+                latest = latest_message[(summary["service"], level, message)]
+                summary["top_messages"].append(
+                    {"level": level, "message": message, "count": count, "latest_id": latest.id}
+                )
+                cited.add(latest.id)
+        return {
+            "services": sorted(services.values(), key=lambda s: str(s["service"])),
+            "events": [_event(by_id[event_id]) for event_id in sorted(cited)],
+        }
 
     def propose_action(
         self,

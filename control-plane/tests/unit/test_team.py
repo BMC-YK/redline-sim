@@ -272,7 +272,8 @@ def test_an_undecided_fix_counts_as_timed_out() -> None:
     pending = {"status": "pending", "verdict": None, "reason": None}
     scoped = tools(*[pending] * 100)
     result, client = run(
-        [TRIAGE_READ, TRIAGE, investigation(), propose(), SUMMARY, INCONCLUSIVE], scoped
+        [TRIAGE_READ, TRIAGE, investigation(), propose(), SUMMARY, INCONCLUSIVE, INCONCLUSIVE],
+        scoped,
     )
     assert first_context(client, 5)["previous_attempts"][0]["outcome"] == "timed_out"
     assert result.status == "finished"
@@ -292,18 +293,35 @@ def test_each_cycle_gets_its_own_tool_allowance() -> None:
     assert sum(TOOL_CALLS.values()) == 10
     reads = [("search_logs", {"query": "pool"})] * 3
     journal = Journal()
-    result, _ = run([reply("", *reads), INCONCLUSIVE], tools(), journal=journal)
-    # Triage asked for 3 reads but has 2; the Investigator still gets the handoff.
+    result, _ = run(
+        [reply("", *reads), TRIAGE, *[INCONCLUSIVE] * MAX_CYCLES], tools(), journal=journal
+    )
+    # Triage asked for 3 reads but has 2; it still gives its assessment, then hands off.
     assert result.tool_calls == TOOL_CALLS["first_responder"]
-    assert (result.status, result.reason) == ("budget_exhausted", "tool_call_limit")
+    assert (result.status, result.reason) == ("finished", None)
     assert journal.agents() == ["first_responder", "investigator"]
 
 
-def test_an_inconclusive_investigation_proposes_nothing() -> None:
+def test_an_investigation_that_stays_inconclusive_looks_again_then_proposes_nothing() -> None:
     scoped = tools()
-    result, _ = run([TRIAGE, INCONCLUSIVE], scoped)
+    result, client = run([TRIAGE, *[INCONCLUSIVE] * MAX_CYCLES], scoped)
     assert (result.diagnosis, result.status) == (None, "finished")
     assert proposed(scoped) == []
+    assert len(client.calls) == 1 + MAX_CYCLES  # one look per cycle, then it ends
+    assert [len(first_context(client, n).get("earlier_looks", [])) for n in (1, 2, 3)] == [0, 1, 2]
+
+
+def test_an_inconclusive_look_goes_back_to_the_investigator_with_its_open_questions() -> None:
+    """Like a failed fix: no supported cause sends the team back instead of ending the run."""
+    scoped = tools(EXECUTED)
+    result, client = run(
+        [TRIAGE_READ, TRIAGE, INCONCLUSIVE, investigation(), propose(), SUMMARY], scoped
+    )
+    look = first_context(client, 3)["earlier_looks"][0]
+    assert look["open_questions"][0] == "Need more logs"
+    assert look["reasoning"] == "Not enough evidence."
+    assert proposed(scoped) == ["revert_orders_db_config"]
+    assert result.status == "finished" and result.diagnosis
 
 
 def test_no_alerts_means_no_model_calls() -> None:
@@ -314,7 +332,7 @@ def test_no_alerts_means_no_model_calls() -> None:
 
 def test_a_model_failure_is_reported_with_its_usage() -> None:
     failed = CallMetadata("test", attempts=3, input_tokens=40)
-    result, _ = run([LLMError("deadline", failed), INCONCLUSIVE], tools())
+    result, _ = run([LLMError("deadline", failed), *[INCONCLUSIVE] * MAX_CYCLES], tools())
     assert (result.status, result.reason) == ("failed", "llm_error")
     assert result.calls[0] == failed
 

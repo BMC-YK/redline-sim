@@ -1,7 +1,7 @@
 """Typed incident handoffs shared by responder specialists."""
 
 from collections.abc import Mapping
-from typing import Literal, NotRequired, Protocol, TypedDict
+from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +29,9 @@ class IncidentHandoff(BaseModel):
     routing_reason: str
     loop_id: str | None
     stop_reason: StopReason | None
+    # The events triage read (TelemetryEvent JSON), so the Investigator starts from them
+    # instead of spending reads to find them again.
+    evidence: tuple[dict[str, Any], ...] = ()
 
 
 class HandoffHandler(Protocol):
@@ -79,6 +82,15 @@ class InvestigationHandoff(BaseModel):
 
 class InvestigationHandler(Protocol):
     async def handle_investigation(self, handoff: InvestigationHandoff) -> None: ...
+
+
+class EarlierLook(TypedDict):
+    """An investigation earlier this run that found no supported cause. The next one starts
+    from what it read and what it still had open, instead of from scratch."""
+
+    reasoning: str
+    open_questions: list[str]
+    evidence: list[dict[str, Any]]  # the events it read (TelemetryEvent JSON); citable again
 
 
 class Attempt(TypedDict):

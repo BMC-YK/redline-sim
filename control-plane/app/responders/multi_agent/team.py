@@ -29,7 +29,7 @@ from app.llm.step_recorder import DatabaseStepRecorder
 from app.responders.alerts import AlertSource, DatabaseAlertSource
 from app.responders.budgets import MAX_CYCLES, TOOL_CALLS, team_tool_calls_cap
 from app.responders.contracts import ResponderResult, ResponderTools
-from app.responders.handoff import Attempt
+from app.responders.handoff import Attempt, EarlierLook
 from app.responders.multi_agent.first_responder import FirstResponder
 from app.responders.multi_agent.investigator import Investigator
 from app.responders.multi_agent.remediator import Remediator
@@ -43,6 +43,7 @@ from app.responders.tools import ResponderTools as RunTools
 TOKEN_BUDGET = 100_000
 DECISION_WAIT_S = APPROVAL_TIMEOUT_SECONDS + 5  # the Gate auto-denies after 20 s
 DECISION_POLL_S = 1.0
+_NO_RETRY = frozenset({"llm_error", "timeout", "usage_unavailable"})
 
 
 class TeamResponder:
@@ -105,13 +106,28 @@ class TeamResponder:
             if triage.recipient is None:  # no alerts, or the run already ended
                 return result(None)
             attempts: list[Attempt] = []
-            for _ in range(MAX_CYCLES):
-                investigation = await Investigator(
-                    client, recorder, run_tools, **options("investigator")
-                ).run(triage, attempts)
+            looks: list[EarlierLook] = []
+            for cycle in range(MAX_CYCLES):
+                investigator = Investigator(client, recorder, run_tools, **options("investigator"))
+                investigation = await investigator.run(triage, attempts, looks)
                 stops.append(investigation.stop_reason)
-                if investigation.recipient is None:  # inconclusive: nothing to propose
-                    return result(diagnosis)
+                if investigation.recipient is None:
+                    # No supported cause yet: look again, starting from what was read and what
+                    # is still open, like a failed fix sends the team back. A broken model call
+                    # or the time limit ends it; so does the last cycle.
+                    if cycle == MAX_CYCLES - 1 or investigation.stop_reason in _NO_RETRY:
+                        return result(diagnosis)
+                    looks.append(
+                        {
+                            "reasoning": investigation.reasoning,
+                            "open_questions": list(investigation.unresolved_questions),
+                            "evidence": [
+                                event.model_dump(mode="json")
+                                for event in investigator.evidence_read
+                            ],
+                        }
+                    )
+                    continue
                 diagnosis = " ".join(c.description for c in investigation.root_causes)[:1000]
                 remediation = await Remediator(
                     client, recorder, run_tools, **options("remediator")

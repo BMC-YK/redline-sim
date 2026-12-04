@@ -113,7 +113,7 @@ def test_multiple_rounds_and_tools_record_before_execution() -> None:
     assert sum(s.metadata is not None for s in journal.steps) == 3
 
 
-def test_tool_limit_stops_mid_batch_at_exactly_ten() -> None:
+def test_tool_limit_stops_mid_batch_at_exactly_ten_then_asks_for_a_final_answer() -> None:
     executed: list[str] = []
 
     def search(query: str) -> str:
@@ -121,14 +121,29 @@ def test_tool_limit_stops_mid_batch_at_exactly_ten() -> None:
         return "ok"
 
     tool = AgentTool.from_sync("search", "Search", Arguments, search)
-    client = FakeLLMClient([reply(*[("search", '{"query":"pool"}')] * 11)])
+    client = FakeLLMClient(
+        [reply(*[("search", '{"query":"pool"}')] * 11), reply(message="The pool is full.")]
+    )
     journal = Journal()
     result = asyncio.run(AgentLoop(client, journal).run(config(tool)))
-    assert result.stop_reason == "tool_limit" and result.tool_calls == 10
-    assert len(executed) == 10 and len(client.calls) == 1
+    # Runs 54 to 57: triage always used its reads and never got to say what it found.
+    assert result.stop_reason == "completed" and result.message == "The pool is full."
+    assert result.tool_calls == 10 and len(executed) == 10 and len(client.calls) == 2
+    sent = json.loads(client.calls[1].prompt)["conversation"]
+    assert sent[-2]["result"] == {"error": "Skipped: no tool calls remain"}
+    assert sent[-1]["content"].startswith("No tool calls remain.")
     # Tool steps carry the tool's name and a one-line result for the timeline.
     returned = [s for s in journal.steps if s.phase == "tool_returned"]
     assert {(s.tool, s.summary) for s in returned} == {("search", "ok")}
+
+
+def test_asking_for_tools_after_the_limit_stops_without_running_them() -> None:
+    executed: list[str] = []
+    tool = AgentTool.from_sync("search", "Search", Arguments, lambda query: executed.append(query))
+    more = reply(*[("search", '{"query":"pool"}')] * 11)
+    client = FakeLLMClient([more, more])
+    result = asyncio.run(AgentLoop(client, Journal()).run(config(tool)))
+    assert result.stop_reason == "tool_limit" and len(executed) == 10 and len(client.calls) == 2
 
 
 def test_invalid_calls_return_errors_and_count_toward_limit() -> None:

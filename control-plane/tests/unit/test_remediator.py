@@ -137,6 +137,7 @@ def test_proposal_uses_real_responder_tools_and_gate_without_direct_mutation() -
         mode="json"
     )
     assert {t["name"] for t in prompt["tools"]} == {
+        "service_overview",
         "search_logs",
         "read_metrics",
         "list_deploys",
@@ -233,7 +234,8 @@ def test_limits_without_sleeping(stop: str) -> None:
             return super()._next(call)
 
     calls = [{"name": "execute_command", "arguments": "{}"}] * 16
-    client = TimedClient([reply(*calls) if stop == "tool_limit" else reply(proposal())])
+    # tool_limit: the wrap-up call asks for tools again.
+    client = TimedClient([reply(*calls)] * 2 if stop == "tool_limit" else [reply(proposal())])
     agent = make(
         client, Journal(), clock=clock, token_budget=12 if stop == "token_budget" else 1000
     )

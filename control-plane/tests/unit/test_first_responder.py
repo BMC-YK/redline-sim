@@ -136,7 +136,11 @@ def test_reads_alerts_scopes_context_and_delegates_to_investigator() -> None:
     context = json.loads(client.calls[0].prompt)["conversation"][0]["content"]
     assert context["run_id"] == 7 and len(context["alerts"]) == 1
     definitions = json.loads(client.calls[0].prompt)["tools"]
-    assert {tool["name"] for tool in definitions} == {"search_logs", "read_metrics"}
+    assert {tool["name"] for tool in definitions} == {
+        "service_overview",
+        "search_logs",
+        "read_metrics",
+    }
     assert journal.steps[0].agent == "first_responder"
 
 
@@ -157,6 +161,24 @@ def test_read_evidence_joins_the_handoff_to_the_investigator() -> None:
     assert result.recipient == "investigator" and result.evidence_ids == (1, 2)
     assert handler.received == [result]
     assert result.loop_id is not None and result.stop_reason == "completed"
+    # The events themselves travel too, so the Investigator doesn't read them again.
+    assert [event["id"] for event in result.evidence] == [2]
+    assert result.evidence[0]["data"]["message"] == "Pool exhausted"
+
+
+def test_an_overviews_events_count_as_read_evidence() -> None:
+    client = FakeLLMClient(
+        [
+            reply(calls=[{"name": "service_overview", "arguments": "{}"}]),
+            reply(assessment(evidence_ids=[1, 5])),
+        ]
+    )
+    agent = make(client, Alerts(alert()), Journal())
+    agent.tools.service_overview = MagicMock(  # type: ignore[method-assign]
+        return_value={"services": [], "events": [evidence(5)]}
+    )
+    result = asyncio.run(agent.run(7))
+    assert result.status == "ready" and result.evidence_ids == (1, 5)
 
 
 def test_triage_cannot_skip_the_investigator() -> None:
@@ -235,7 +257,7 @@ def test_early_stops_preserve_alerts_and_loop_id(stop: str) -> None:
     handler = SpecialistHandler(journal)
     result = asyncio.run(
         make(
-            TimedClient([response]),
+            TimedClient([response, response] if stop == "tool_limit" else [response]),
             Alerts(alert()),
             journal,
             clock=clock,

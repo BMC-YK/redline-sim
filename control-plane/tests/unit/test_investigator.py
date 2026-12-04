@@ -176,6 +176,7 @@ def test_reads_diagnoses_and_dispatches_persisted_handoff() -> None:
     prompt = json.loads(client.calls[0].prompt)
     assert prompt["conversation"][0]["content"]["handoff"] == handoff().model_dump(mode="json")
     assert {t["name"] for t in prompt["tools"]} == {
+        "service_overview",
         "search_logs",
         "read_metrics",
         "list_deploys",
@@ -250,7 +251,7 @@ def test_early_limits_and_model_errors(stop: str) -> None:
     journal = Journal()
     remediator = Remediator(journal)
     agent = make(
-        TimedClient([response]),
+        TimedClient([response, response] if stop == "tool_limit" else [response]),
         journal,
         clock=clock,
         remediator=remediator,
@@ -380,6 +381,38 @@ def test_an_older_triage_citation_is_accepted_without_rereading_it() -> None:
     assert result.status == "resolved"
     assert result.root_causes[0].evidence_ids == (99, 5)
     assert 99 in result.evidence_ids
+
+
+def test_triages_events_can_be_cited_and_the_fix_catalog_is_sent() -> None:
+    """The Investigator starts from what triage read, and gets the failure types the approved
+    fixes address (the single agent always had them)."""
+    pool = event(42, {"kind": "log", "level": "error", "message": "QueuePool limit reached"})
+    cause = {
+        "description": "Pool reduced to one connection",
+        "affected_services": ["orders"],
+        "evidence_ids": [42],
+    }
+    client = FakeLLMClient([reply(assessment(root_causes=[cause]))])  # no reads at all
+    result = asyncio.run(make(client, Journal()).run(handoff(evidence=[pool])))
+    assert result.status == "resolved" and result.root_causes[0].evidence_ids == (42,)
+    context = json.loads(client.calls[0].prompt)["conversation"][0]["content"]
+    assert context["handoff"]["evidence"][0]["id"] == 42
+    catalog = {item["command"] for item in context["fix_catalog"]}
+    assert {"revert_orders_db_config", "disable_leak_and_restart"} <= catalog
+    assert "true_cause" not in json.dumps(context)  # operator knowledge, not the answer key
+
+
+def test_an_earlier_looks_events_can_be_cited_without_reading_them_again() -> None:
+    oom = event(77, {"kind": "log", "level": "error", "message": "out of memory"})
+    cause = {
+        "description": "Memory leak",
+        "affected_services": ["orders"],
+        "evidence_ids": [77],
+    }
+    look = {"reasoning": "Not sure yet.", "open_questions": ["Restarts?"], "evidence": [oom]}
+    client = FakeLLMClient([reply(assessment(root_causes=[cause]))])
+    result = asyncio.run(make(client, Journal()).run(handoff(), (), [look]))  # type: ignore[list-item]
+    assert result.status == "resolved" and result.root_causes[0].evidence_ids == (77,)
 
 
 def test_an_id_neither_read_nor_verified_by_triage_is_still_rejected() -> None:

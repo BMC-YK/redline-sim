@@ -223,7 +223,8 @@ export default function Launcher() {
         </div>
         <div>
           <Link className="secondary" to="/runs"><Icon name="history" /> Run History</Link>
-          <Link className="secondary" to="/benchmark"><Icon name="lab" /> Benchmark</Link>
+          {/* Hidden until the Benchmark screen is built (RL-56, RL-60, RL-61):
+          <Link className="secondary" to="/benchmark"><Icon name="lab" /> Benchmark</Link> */}
         </div>
       </div>
       {isLauncherPreview && <p className="launcher-note">Preview data. Start and Reset are simulated.</p>}

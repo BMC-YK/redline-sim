@@ -10,11 +10,11 @@ from typing import Any, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.bus.events import LogLevel, MetricName, Service
-from app.commands.remediations import REMEDIES
 from app.db.models import ActionStatus
 from app.llm.agent_loop import StepRecorder
 from app.llm.client import CallMetadata, LLMClient, LLMError
 from app.llm.step_recorder import DatabaseStepRecorder
+from app.responders.agent_tools import FIX_CATALOG
 from app.responders.contracts import ResponderLimits, ResponderResult, ResponderTools
 from app.responders.journal import StepJournal
 from app.scenarios.spec import EXPECTED_FIXES
@@ -70,14 +70,7 @@ type ReadChoice = SearchLogs | ReadMetrics | ListDeploys
 FIXES = frozenset(EXPECTED_FIXES.values())
 # What each fix is for, so the agent can act once evidence matches one (operator knowledge,
 # the same the Remediator gets; not the answer key).
-REMEDIATION_MENU = sorted(
-    (
-        {"command": r.command.name, "fixes": r.indication}
-        for r in REMEDIES
-        if r.command.name in FIXES
-    ),
-    key=lambda item: item["command"],
-)
+REMEDIATION_MENU = FIX_CATALOG
 # Refused repeats and invalid proposals use a model step but no tool call; these spare steps
 # keep a few of them from ending the run before the tool budget is spent.
 SPARE_STEPS = 4
