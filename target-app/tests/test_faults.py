@@ -15,6 +15,7 @@ from fastapi import FastAPI
 import services.inventory.main as inventory_main
 from services.common.db import DbConfig
 from services.common.runtime import CommonConfig, ServiceRuntime
+from services.inventory.crash_loop import CrashLoop
 from services.orders.main import OrdersConfig
 from services.orders.main import create_app as create_orders
 from tests.helpers import ADMIN_HEADERS, client_for, sqlite_url
@@ -84,21 +85,49 @@ async def test_f3_leaks_until_disable_leak_and_restart(
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    leaked: list[bytes] = inventory_app.state.leaked
+    crash: CrashLoop = inventory_app.state.crash_loop
+    telemetry = inventory_app.state.runtime.telemetry
     # Resident memory comes from /proc on Linux; pretend it's above 80 % of 256 MB.
     monkeypatch.setattr(inventory_main, "memory_mb", lambda: 220.0)
     await inject(inventory, "f3", "f3_crash_loop", {"leak_kib_per_request": 4})
     with caplog.at_level(logging.WARNING):
         for _ in range(3):
             await inventory.get("/stock/SKU-1001")
-    assert len(leaked) == 3 and len(leaked[0]) == 4 * 1024
+    assert crash.leaked_mb == pytest.approx(3 * 4 / 1024)
+    assert telemetry.extra_memory_mb() == crash.leaked_mb  # the leak shows in reported memory
     assert caplog.text.count("memory usage high: 220 MB of 256 MB") == 1  # once per window
 
     response = await fix(inventory, "disable_leak_and_restart", "action-3")
     assert (response.status_code, response.json()["status"]) == (202, "restarting")
     assert restarts == ["inventory"]
     await inventory.get("/stock/SKU-1001")
-    assert leaked == []  # leak path off (a real restart frees the memory anyway)
+    assert crash.leaked_mb == 0  # leak path off
+
+
+async def test_f3_crash_is_simulated_and_the_admin_api_stays_up(
+    inventory_app: FastAPI,
+    inventory: httpx.AsyncClient,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At the limit the service "dies": shopper requests get a fast 503 while it "boots",
+    but the process, its telemetry and the admin API never go down."""
+    clock = [0.0]
+    crash: CrashLoop = inventory_app.state.crash_loop
+    monkeypatch.setattr(crash, "clock", lambda: clock[0])
+    monkeypatch.setattr(inventory_main, "memory_mb", lambda: 240.0)
+    await inject(inventory, "f3", "f3_crash_loop", {"leak_kib_per_request": 8192})
+    with caplog.at_level(logging.INFO):
+        assert (await inventory.get("/stock/SKU-1001")).status_code == 200  # 248 MB
+        assert (await inventory.get("/stock/SKU-1001")).status_code == 503  # 256 MB: killed
+        assert "out of memory: 256 MB of 256 MB; process killed, restarting" in caplog.text
+        assert crash.leaked_mb == 0  # a fresh process
+        clock[0] = crash.restart_s - 0.1
+        assert (await inventory.post("/reserve", json=BASKET)).status_code == 503
+        assert (await fix(inventory, "disable_leak_and_restart", "action-9")).status_code == 202
+        clock[0] = 2 * crash.restart_s  # the fix's own restart is over too
+        assert (await inventory.get("/stock/SKU-1001")).status_code == 200
+    assert caplog.text.count("inventory ready") >= 1
 
 
 async def test_f4_delays_reserve_and_stock(inventory: httpx.AsyncClient) -> None:

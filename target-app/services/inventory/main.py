@@ -6,9 +6,10 @@ Endpoints:
     POST /reserve        atomically decrement stock for every line, or nothing (409 / 404)
     GET  /health         Postgres health
 
-Knobs: F3 (crash loop) leaks memory on every request until the 256 MB limit kills the
-container; F4 (slow dependency) delays ``/reserve`` and ``/stock``. Fix:
-``disable_leak_and_restart`` (persisted, then the service exits so Docker restarts it).
+Knobs: F3 (crash loop) leaks memory on every request until the 256 MB limit "kills" the
+service; the crash and its restart are simulated in-process (``crash_loop.py``), so telemetry
+and the admin API never go down. F4 (slow dependency) delays ``/reserve`` and ``/stock``.
+Fix: ``disable_leak_and_restart`` (persisted, then a simulated restart).
 """
 
 from __future__ import annotations
@@ -30,13 +31,14 @@ from services.common.db import DbConfig, make_engine
 from services.common.errors import install_db_error_handler
 from services.common.health import build_health, postgres_check
 from services.common.knobs import FixSpec
-from services.common.runtime import CommonConfig, ServiceRuntime, exit_process
+from services.common.runtime import CommonConfig, ServiceRuntime
 from services.common.telemetry import memory_mb
+from services.inventory.crash_loop import CrashLoop
 
 SERVICE = "inventory"
 logger = logging.getLogger(SERVICE)
 
-MEMORY_LIMIT_MB = 256  # mem_limit in docker-compose.vm.yml
+MEMORY_LIMIT_MB = 256  # the simulated limit (also mem_limit in docker-compose.vm.yml)
 MEMORY_WARN_FRACTION = 0.8
 DISABLE_LEAK = "disable_leak_and_restart"
 
@@ -120,19 +122,21 @@ class ReserveResponse(BaseModel):
 
 
 def create_app(
-    config: InventoryConfig | None = None, *, restart: Callable[[], None] = exit_process
+    config: InventoryConfig | None = None, *, restart: Callable[[], None] | None = None
 ) -> FastAPI:
     cfg = config or InventoryConfig.from_env()
+    crash = CrashLoop(MEMORY_LIMIT_MB)
     runtime = ServiceRuntime(
         SERVICE,
         cfg.common,
         checkout_route=("POST", "/reserve"),
         kinds=("f3_crash_loop", "f4_slow_dependency"),
         fixes={DISABLE_LEAK: FixSpec(reversible=False, restarts=True)},
-        restart=restart,
+        restart=restart or crash.restart,
     )
+    # The leak shows in the memory the service reports, like a real one would.
+    runtime.telemetry.extra_memory_mb = lambda: crash.leaked_mb
     knobs = runtime.knobs
-    leaked: list[bytes] = []
     last_memory_warning = [float("-inf")]  # monotonic time; the first warning is never held back
     engine = make_engine(cfg.db)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -166,10 +170,14 @@ def create_app(
 
     async def knob_effects(slow: bool) -> None:
         """F3 leaks on every shopper request; F4 delays /reserve and /stock."""
+        if crash.down():
+            raise HTTPException(503, detail={"error": "restarting"})
         leak = knobs.active("f3_crash_loop")
         if leak is not None and not knobs.fixed(DISABLE_LEAK):
-            leaked.append(b"" * (leak["leak_kib_per_request"] * 1024))
-            used = memory_mb()
+            resident = memory_mb()
+            if crash.leak(leak["leak_kib_per_request"], resident):
+                raise HTTPException(503, detail={"error": "restarting"})  # this request "died"
+            used = resident + crash.leaked_mb
             now = time.monotonic()
             if (
                 used > MEMORY_LIMIT_MB * MEMORY_WARN_FRACTION
@@ -177,13 +185,13 @@ def create_app(
             ):
                 last_memory_warning[0] = now
                 logger.warning(f"memory usage high: {used:.0f} MB of {MEMORY_LIMIT_MB} MB")
-        elif leaked:
-            leaked.clear()
+        else:
+            crash.free()
         delay = knobs.active("f4_slow_dependency")
         if slow and delay is not None:
             await asyncio.sleep(delay["delay_ms"] / 1000)
 
-    app.state.leaked = leaked
+    app.state.crash_loop = crash
 
     @app.get("/products")
     async def list_products() -> list[ProductOut]:

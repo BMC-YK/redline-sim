@@ -147,6 +147,8 @@ class Telemetry:
         # The service's step in a checkout, e.g. ("POST", "/reserve"); only it feeds checkout_*.
         self.checkout_route = checkout_route
         self.samples: deque[_Sample] = deque(maxlen=SAMPLE_BUFFER_MAX)
+        # Simulated memory on top of the process's own (Inventory's F3 leak).
+        self.extra_memory_mb: Callable[[], float] = lambda: 0.0
         self.logs = _LogBuffer()
         self._client = httpx.AsyncClient(timeout=SEND_TIMEOUT_S)
         self._task: asyncio.Task[None] | None = None
@@ -178,7 +180,8 @@ class Telemetry:
         # During a run these go out every second even when the window had no requests (a count
         # of 0), so a service that stops getting traffic shows that instead of going silent.
         if count or self.run_context.run_id is not None:
-            metrics.update(request_count=count, error_count=errors, memory_mb=memory_mb())
+            memory = round(memory_mb() + self.extra_memory_mb(), 2)
+            metrics.update(request_count=count, error_count=errors, memory_mb=memory)
         data: list[dict[str, Any]] = [
             {"kind": "metric", "name": n, "value": v} for n, v in metrics.items()
         ]
