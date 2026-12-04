@@ -79,7 +79,7 @@ export default function SignIn() {
               )}
               {status === "loading" && "Checking sign-in…"}
               {status === "ready" && busy && (stale ? "Signing out…" : "Signing in…")}
-              {status === "ready" && !busy && (stale ? "Sign out" : "Continue with Google")}
+              {status === "ready" && !busy && (stale ? "Sign Out" : "Continue with Google")}
             </button>
           )}
           {stale && (

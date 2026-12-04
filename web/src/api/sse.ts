@@ -5,15 +5,34 @@ const METRICS = [
   "checkout_p95_latency_ms",
   "memory_mb",
   "request_count",
+  "error_count",
 ] as const;
 export type Metric = (typeof METRICS)[number];
 type Sample =
   | { kind: "metric"; name: Metric; value: number }
   | { kind: "log"; level: string; message: string };
 
-export type RunEvent =
-  | { type: "telemetry"; service: string; id: number; data: Sample }
-  | { type: "alert"; service: string; telemetry_id: number; metric: Metric; value: number; threshold: number };
+export type TelemetryEvent = {
+  type: "telemetry"; service: string; id: number; recorded_at: string; data: Sample;
+};
+export type AlertEvent = {
+  type: "alert"; service: string; telemetry_id: number; metric: Metric; value: number;
+  threshold: number; recorded_at: string; message: string | null;
+};
+export type AgentStepEvent = {
+  type: "agent-step"; step_id: number; agent: string; phase: string; tool: string;
+  summary: string | null; recorded_at: string;
+};
+export type GateStage = "proposed" | "approve" | "deny" | "timeout" | "auto_approve";
+export type GateEvent = {
+  type: "gate"; action_id: number; stage: GateStage; command: string; risk: string;
+  reasoning: string | null; reason: string | null; recorded_at: string;
+};
+export type RunEvent = TelemetryEvent | AlertEvent | AgentStepEvent | GateEvent;
+
+const STAGES: readonly GateStage[] = ["proposed", "approve", "deny", "timeout", "auto_approve"];
+// run:telemetry:alert:step:action:decision (see control-plane app/api/events_sse.py).
+const EVENT_ID = /^[0-9]+:[0-9]+:[01]:[0-9]+:[0-9]+:[0-9]+$/;
 
 export class StreamError extends Error {
   constructor(readonly retryable: boolean) {
@@ -29,20 +48,40 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+function isText(value: unknown): value is string {
+  return typeof value === "string";
+}
+
+function isOptionalText(value: unknown): value is string | null | undefined {
+  return value === null || value === undefined || typeof value === "string";
+}
+
 function isMetric(value: unknown): value is Metric {
   return METRICS.some((metric) => metric === value);
 }
 
 function isRunEvent(value: unknown): value is RunEvent {
-  if (!isRecord(value) || typeof value.service !== "string") return false;
-  if (value.type === "alert") {
-    return isNumber(value.telemetry_id) && isMetric(value.metric) &&
-      isNumber(value.value) && isNumber(value.threshold);
+  if (!isRecord(value) || !isText(value.recorded_at)) return false;
+  switch (value.type) {
+    case "alert":
+      return isText(value.service) && isNumber(value.telemetry_id) && isMetric(value.metric) &&
+        isNumber(value.value) && isNumber(value.threshold) && isOptionalText(value.message);
+    case "agent-step":
+      return isNumber(value.step_id) && isText(value.agent) && isText(value.phase) &&
+        isText(value.tool) && isOptionalText(value.summary);
+    case "gate":
+      return isNumber(value.action_id) && STAGES.some((stage) => stage === value.stage) &&
+        isText(value.command) && isText(value.risk) && isOptionalText(value.reasoning) &&
+        isOptionalText(value.reason);
+    case "telemetry": {
+      if (!isText(value.service) || !isNumber(value.id) || !isRecord(value.data)) return false;
+      const data = value.data;
+      return (data.kind === "metric" && isMetric(data.name) && isNumber(data.value)) ||
+        (data.kind === "log" && isText(data.level) && isText(data.message));
+    }
+    default:
+      return false;
   }
-  if (value.type !== "telemetry" || !isNumber(value.id) || !isRecord(value.data)) return false;
-  const data = value.data;
-  return (data.kind === "metric" && isMetric(data.name) && isNumber(data.value)) ||
-    (data.kind === "log" && typeof data.level === "string" && typeof data.message === "string");
 }
 
 export async function readRunEvents(
@@ -131,7 +170,7 @@ async function readStream(
             if (type === "caught-up") onCaughtUp();
             let event: unknown;
             try { event = JSON.parse(data); } catch { event = null; }
-            if (isRunEvent(event) && event.type === type && /^[0-9]+:[0-9]+:[01]$/.test(id)) {
+            if (isRunEvent(event) && event.type === type && EVENT_ID.test(id)) {
               onEvent(event, id);
             }
           }

@@ -456,7 +456,7 @@ Example metric body for an active run:
 
 Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. A service's `memory_mb` alerts above 200 MB (`MEMORY_THRESHOLD_MB`), so F3's leak alerts before the crashes start. An alert fires strictly above the threshold and re-arms at or below it. Its threshold is stored atomically with the triggering telemetry.
 
-`GET /runs/{id}/events` sends stored telemetry and alerts to the authenticated run owner before switching to live delivery. Reconnect with the last processed frame ID in `Last-Event-ID`; cursors belong to one run and distinguish telemetry from its alert. The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record.
+`GET /runs/{id}/events` sends stored telemetry, alerts, agent steps (`agent-step`: agent, phase, tool and one-line summary) and gate events (`gate`: an agent's proposed fix, then its approve, deny, timeout or auto-approve decision) to the authenticated run owner before switching to live delivery. Scenario (system) commands are never sent, since they name the fault, and neither is whether a decision was correct (FR-13). Reconnect with the last processed frame ID in `Last-Event-ID`. A frame ID is `run:telemetry:alert:step:action:decision`, one position per source; the older `run:telemetry:alert` form still resumes. Agent steps and gate events are read from PostgreSQL, so streams check for new rows every second (US-03 asks for 2 s). The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record.
 
 The stream checks run status on idle heartbeats (every 15 seconds) and sends `run-ended` after delivering the remaining frames. A reconnect can therefore recover events missed just before a run finished. The server closes blocked sends after 10 seconds, and Live Console reconnects after 35 seconds without stream bytes.
 
@@ -465,6 +465,19 @@ To run the PostgreSQL telemetry tests, point `TELEMETRY_TEST_DATABASE_URL` at a 
 
 The FastAPI server that runs on Cloud Run and orchestrates every drill. It serves the REST API and the live SSE stream, receives telemetry from the target app, and hosts the in-process Event Bus. Inside it, the Runner starts and stops runs, the Approval Gate is the only code allowed to change the target, and the Referee holds the answer key, grades responders and trainees, and guarantees cleanup. It also contains the three responders (runbook bot, single agent, 3-agent team), the Red Director and its validator, the Scribe that writes postmortems, the benchmark runner, and the database models and migrations.
 
+
+### Healthy lead-in and runbook approvals
+
+A run starts shopper traffic on the healthy store and waits `FAULT_LEAD_IN_SECONDS` (default 10)
+before injecting the fault, so the Live Console shows a normal baseline first. The lead-in counts
+toward the run's 5-minute cap. Progress (`injected_at`) and scoring measure time to detect and
+time to mitigate from the injection (US-18). Stopping during the lead-in injects nothing.
+
+Runbook runs use the `auto` approval policy: the Gate approves their high-risk fixes at once, as
+in benchmark mode, so the trainee sees no approval card. `POST /runs` sets it from the responder.
+The runbook journals its log searches, the matched rule and its proposal as agent steps (agent
+`runbook`), so its work shows in the console feed. `GET /runs/{id}` also returns the scenario
+title, the responder and the alert thresholds.
 
 ### Progress tool-call budgets
 

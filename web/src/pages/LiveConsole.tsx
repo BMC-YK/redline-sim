@@ -1,74 +1,137 @@
-import { useContext, useState } from "react";
-import { useParams } from "react-router";
+import { useContext, useMemo, useState } from "react";
+import { Link, useParams } from "react-router";
+import { isLauncherPreview } from "../api/client";
 import { FirebaseSession } from "../auth/firebase";
-import HealthTiles from "../components/HealthTiles";
-import RunControls from "../components/RunControls";
-import RunBudgets from "../components/RunBudgets";
-import { useRunEvents } from "../hooks/useRunEvents";
+import { formatDuration } from "../components/budgetMath";
+import ActivityFeed from "../components/console/ActivityFeed";
+import ApprovalPanel from "../components/console/ApprovalPanel";
+import ServicePanel from "../components/console/ServicePanel";
+import Icon from "../components/Icon";
+import { agentBars, buildFeed, type Responder, type Thresholds } from "../console/consoleModel";
 import { usePendingActions } from "../hooks/usePendingActions";
-import EvidenceCard from "../components/EvidenceCard";
+import { useRunEvents } from "../hooks/useRunEvents";
+import { useRunProgress } from "../hooks/useRunProgress";
+import { useRunState } from "../hooks/useRunState";
 
-const connectionLabels = {
-  connecting: "Connecting to the live stream…",
-  live: "Connected to the live stream.",
-  reconnecting: "Reconnecting to the live stream…",
-  unavailable: "The live stream is unavailable.",
-  ended: "This run has ended.",
+const PHASES: Record<string, string> = {
+  starting: "Starting",
+  running: "Running",
+  stopping: "Stopping",
+  cleaning: "Restoring the Environment",
+  recovery_required: "Recovery Required",
+  stopped: "Stopped",
+  recovered: "Recovered",
+  unresolved: "Unresolved",
+  timed_out: "Timed Out",
 };
 
-function EventFeed({ runId, token }: { runId: string; token: string }) {
-  const { events, connection, gap, latestMetrics } = useRunEvents(runId, token);
-  const { actions, error, complete } = usePendingActions(runId, token, connection === "ended");
-  const [dismissed, setDismissed] = useState<number>();
+const STREAM: Record<string, string> = {
+  connecting: "Connecting to the live stream…",
+  live: "Live",
+  reconnecting: "Reconnecting… missed events will replay",
+  unavailable: "The live stream is unavailable",
+  ended: "This run has ended",
+};
+
+function Console({ runId, token }: { runId: string; token: string }) {
+  const { run, phase, loadFailed, stopState, canStop, stop } = useRunState(runId, token);
+  const { progress, elapsed, error: progressError } = useRunProgress(runId, token);
+  const { events, steps, connection, gap, latestMetrics, history } = useRunEvents(runId, token);
+  const ended = connection === "ended" || (run !== undefined && run.status !== "running");
+  const { actions, error: approvalsError, complete } = usePendingActions(runId, token, ended);
   const [notice, setNotice] = useState("");
-  const action = actions[0];
+
+  const responder = run?.responder as Responder | undefined;
+  const feed = useMemo(() => buildFeed(events), [events]);
+  const agents = useMemo(
+    () => (responder ? agentBars(responder, steps, actions.length > 0, ended) : []),
+    [responder, steps, actions.length, ended],
+  );
+  const startedAt = progress ? Date.parse(progress.started_at) : NaN;
+  const cap = progress?.time_cap_seconds ?? null;
+  const released = run !== undefined && run.status !== "running" && run.phase === run.status;
+  const stopping = stopState === "accepted" || stopState === "requesting";
+  const phaseLabel = loadFailed ? "Status Unavailable"
+    : !phase ? "Loading…"
+    : stopping && (phase === "starting" || phase === "running") ? "Stopping"
+    : PHASES[phase] ?? phase;
 
   return (
-    <>
-      <RunControls runId={runId} token={token} />
-      <RunBudgets runId={runId} token={token} />
-      <HealthTiles metrics={latestMetrics} stale={connection !== "live" || gap} />
-      <section aria-label="Pending approvals">
-        <p role="status">{notice}</p>
-        {error && <p role="status">Pending approvals could not be refreshed. Retrying…</p>}
-        {action && <button type="button" onClick={() => setDismissed(undefined)}>
-          Review pending action #{action.id}{actions.length > 1 ? ` (${actions.length} waiting)` : ""}
-        </button>}
-      </section>
-      {action && dismissed !== action.id && <EvidenceCard key={action.id} action={action}
-        token={token} events={events} unavailable={error} onDismiss={() => setDismissed(action.id)}
-        onDecision={(id, message) => { complete(id); setNotice(message); }} />}
-      <section aria-labelledby="run-events-heading">
-      <h2 id="run-events-heading">Run events</h2>
-      <p role="status">{connectionLabels[connection]}</p>
-      {gap && <p>Replaying missed events when the stream reconnects.</p>}
-      <ol>
-        {events.map((event) => (
-          <li key={event.type === "alert" ? `alert-${event.telemetry_id}` : `sample-${event.id}`}>
-            <strong>{event.service}</strong>{" "}
-            {event.type === "alert"
-              ? `Alert: ${event.metric} is ${event.value}, above ${event.threshold}`
-              : event.data.kind === "metric"
-                ? `${event.data.name}: ${event.data.value}`
-                : `${event.data.level}: ${event.data.message}`}
-          </li>
-        ))}
-      </ol>
-      </section>
-    </>
+    <div className="console-page ds">
+      <div className="console-bar">
+        <div>
+          <span className="incident-id mono">RUN #{runId}</span>
+          <h1>{run?.title ?? "Loading the scenario…"}</h1>
+          <span className={`run-phase ${phase ?? ""}`}>{phaseLabel}</span>
+        </div>
+        <div className="console-controls">
+          <span className="elapsed">
+            <small>Elapsed</small>
+            <b className="mono" role="timer">
+              {formatDuration(elapsed)}{cap ? ` / ${formatDuration(cap)}` : ""}
+            </b>
+          </span>
+          {released ? (
+            <Link className="primary console-action" to={`/runs/${runId}/debrief`}>
+              Open Debrief <Icon name="arrow" />
+            </Link>
+          ) : (
+            <button type="button" className="console-action" aria-disabled={!canStop} onClick={() => void stop()}>
+              <Icon name="stop" /> {stopping ? "Stopping…" : "Stop Run"}
+            </button>
+          )}
+        </div>
+      </div>
+      {(stopState === "failed" && canStop) || progressError ? (
+        <p className="console-warning" role="alert">
+          {stopState === "failed" ? "Couldn’t confirm the stop request. Try again." : "Timing updates are unavailable. Showing the last snapshot."}
+        </p>
+      ) : null}
+      <div className="console-grid">
+        <ServicePanel
+          latest={latestMetrics}
+          history={history}
+          thresholds={(run?.alert_thresholds ?? {}) as Thresholds}
+          stale={connection !== "live" || gap}
+          responder={responder}
+          toolCalls={{ used: progress?.tool_calls_used, cap: progress?.tool_calls_cap }}
+          cost={progress?.cost_usd}
+          detection={progress?.detection_seconds}
+          mitigation={progress?.mitigation_seconds}
+        />
+        <ActivityFeed items={feed} startedAt={startedAt} status={STREAM[connection] ?? ""} agents={agents} />
+        <ApprovalPanel
+          action={actions[0]}
+          waiting={actions.length}
+          token={token}
+          events={events}
+          startedAt={startedAt}
+          unavailable={approvalsError}
+          autoApprove={responder === "runbook"}
+          ended={ended}
+          notice={notice}
+          onDecision={(id, message) => { complete(id); setNotice(message); }}
+        />
+      </div>
+    </div>
   );
 }
 
 export default function LiveConsole() {
   const { runId } = useParams();
   const session = useContext(FirebaseSession);
+  // Preview mode has no sign-in; its fake API ignores the token.
+  const token = isLauncherPreview ? "preview" : session?.token;
 
-  return (
-    <>
-      <h1>Live Console</h1>
-      {runId && session
-        ? <EventFeed key={`${runId}:${session.uid}`} runId={runId} token={session.token} />
-        : <p>Sign in to view live run events.</p>}
-    </>
-  );
+  if (!runId || !token) {
+    return (
+      <div className="ds page-title">
+        <div>
+          <h1>Live Console</h1>
+          <p>Your session couldn’t be refreshed. Sign out and sign in again.</p>
+        </div>
+      </div>
+    );
+  }
+  return <Console key={`${runId}:${session?.uid ?? "preview"}`} runId={runId} token={token} />;
 }

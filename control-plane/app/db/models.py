@@ -294,6 +294,7 @@ class AgentStep(Base):
     tokens_in: Mapped[int] = mapped_column(default=0)
     tokens_out: Mapped[int] = mapped_column(default=0)
     cost: Mapped[Decimal] = mapped_column(MONEY, default=Decimal(0))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     run: Mapped[Run] = relationship(back_populates="agent_steps")
 

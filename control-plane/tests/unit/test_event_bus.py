@@ -85,7 +85,9 @@ def test_sse_heartbeat_delivery_and_disconnect(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(events_sse, "owned_run_status", lambda *_: RunStatus.running)
     pending: list[tuple[events_sse.Cursor, TelemetryEvent]] = []
     monkeypatch.setattr(
-        events_sse, "replay_batch", lambda _run_id, cursor: pending if cursor == (0, 0) else []
+        events_sse,
+        "replay_batch",
+        lambda _run_id, cursor: pending if cursor == events_sse.START else [],
     )
 
     async def verify() -> None:
@@ -94,9 +96,9 @@ def test_sse_heartbeat_delivery_and_disconnect(monkeypatch: pytest.MonkeyPatch) 
         assert await anext(frames) == ": connected\n\n"
         assert (await anext(frames)).startswith("event: caught-up")
         assert await anext(frames) == ": heartbeat\n\n"
-        pending.append(((7, 0), sample(0.1)))
+        pending.append(((7, 0, 0, 0, 0), sample(0.1)))
         bus.publish(sample(0.1))
-        assert (await anext(frames)).startswith("id: 1:7:0\nevent: telemetry\ndata:")
+        assert (await anext(frames)).startswith("id: 1:7:0:0:0:0\nevent: telemetry\ndata:")
         bus.close()
         with pytest.raises(StopAsyncIteration):
             await anext(frames)

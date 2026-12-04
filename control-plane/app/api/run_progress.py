@@ -9,7 +9,16 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.auth import current_user_id
-from app.db.models import AgentStep, RefereeRecord, Run, RunReservation, RunStatus, Score, Telemetry
+from app.db.models import (
+    AgentStep,
+    RefereeRecord,
+    Run,
+    RunMutation,
+    RunReservation,
+    RunStatus,
+    Score,
+    Telemetry,
+)
 from app.db.session import get_db
 
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -20,6 +29,8 @@ class RunProgress(BaseModel):
     status: RunStatus
     server_time: datetime
     started_at: datetime
+    # When the fault was injected, after the healthy lead-in. Incident timers start here (US-18).
+    injected_at: datetime | None = None
     execution_ended_at: datetime | None
     detection_seconds: float | None
     mitigation_seconds: float | None
@@ -45,17 +56,24 @@ def progress(
     score = db.scalar(select(Score).where(Score.run_id == run_id))
     record = db.get(RefereeRecord, run_id)
     end = (record.cutoff if record else None) or run.ended_at
+    injected = db.scalar(
+        select(func.min(RunMutation.applied_at)).where(
+            RunMutation.run_id == run_id, RunMutation.command == "inject_fault"
+        )
+    )
+    # Scoring measures from injection too (app/referee/responder_metrics.py).
+    start = injected or run.started_at
     detected = db.scalar(
         select(func.min(Telemetry.recorded_at)).where(
             Telemetry.run_id == run_id,
             Telemetry.alert_threshold.is_not(None),
-            Telemetry.recorded_at >= run.started_at,
+            Telemetry.recorded_at >= start,
             *([Telemetry.recorded_at <= end] if end else []),
         )
     )
     detection = score.time_to_detect_s if score else None
     if detection is None and detected is not None:
-        detection = max(0.0, (detected - run.started_at).total_seconds())
+        detection = max(0.0, (detected - start).total_seconds())
     mitigation = score.time_to_mitigate_s if score else None
     # Recovery was checked before cleanup. The cutoff is the recorded boundary;
     # cleanup completion is not an incident mitigation timestamp.
@@ -65,7 +83,7 @@ def progress(
         and record.recovered_before_restore
         and record.cutoff is not None
     ):
-        mitigation = max(0.0, (record.cutoff - run.started_at).total_seconds())
+        mitigation = max(0.0, (record.cutoff - start).total_seconds())
     steps = db.scalar(select(func.count()).select_from(AgentStep).where(AgentStep.run_id == run_id))
     calls = score.tool_calls if score else None
     cost = score.cost_usd if score else None
@@ -92,6 +110,7 @@ def progress(
         status=run.status,
         server_time=datetime.now(UTC),
         started_at=run.started_at,
+        injected_at=injected,
         execution_ended_at=end,
         detection_seconds=detection,
         mitigation_seconds=mitigation,

@@ -14,24 +14,46 @@ from app.api.auth import current_user_id
 from app.api.ingest import TelemetryRuntime
 from app.bus.alert_detector import build_alert
 from app.bus.event_bus import EventBus
-from app.bus.events import Event, TelemetryEvent
-from app.db.models import Run, RunStatus, Telemetry
+from app.bus.events import AgentStepEvent, Event, GateEvent, TelemetryEvent
+from app.db.models import Action, ActionOrigin, AgentStep, Decision, Run, RunStatus, Telemetry
 from app.db.session import SessionLocal
 
 router = APIRouter(tags=["telemetry"])
 HEARTBEAT_SECONDS = 15
+# Agent steps and gate events are read from the database, not published on the bus, so an
+# idle stream also checks for new rows this often (US-03: a step shows within 2 s).
+POLL_SECONDS = 1.0
 SEND_TIMEOUT_SECONDS = 10
 REPLAY_BATCH_SIZE = 128
-type Cursor = tuple[int, int]
+# (telemetry id, 0 = sample / 1 = its alert, agent step id, action id, decision id).
+# Each source is replayed in id order; the browser orders the feed by time.
+type Cursor = tuple[int, int, int, int, int]
+START: Cursor = (0, 0, 0, 0, 0)
+_ID = r"(0|[1-9][0-9]{0,18})"
+
+
+def format_cursor(run_id: int, cursor: Cursor) -> str:
+    return ":".join(str(part) for part in (run_id, *cursor))
 
 
 def parse_cursor(run_id: int, value: str | None) -> Cursor:
     if value is None:
-        return 0, 0
-    match = re.fullmatch(r"([1-9][0-9]{0,9}):([1-9][0-9]{0,18}):([01])", value)
-    if match is None or int(match[1]) != run_id or int(match[2]) > 2**63 - 1:
+        return START
+    # The three-part form is the one used before agent steps and gate events were streamed.
+    match = re.fullmatch(rf"([1-9][0-9]{{0,9}}):{_ID}:([01])(?::{_ID}:{_ID}:{_ID})?", value)
+    if match is None or int(match[1]) != run_id:
         raise HTTPException(400, "Invalid Last-Event-ID")
-    cursor = int(match[2]), int(match[3])
+    cursor: Cursor = (
+        int(match[2]),
+        int(match[3]),
+        int(match[4] or 0),
+        int(match[5] or 0),
+        int(match[6] or 0),
+    )
+    if any(part > 2**63 - 1 for part in cursor) or cursor[:2] == (0, 1):
+        raise HTTPException(400, "Invalid Last-Event-ID")
+    if cursor[0] == 0:
+        return cursor  # agent or gate events arrived before any telemetry
     with SessionLocal() as db:
         row = db.get(Telemetry, cursor[0])
         if row is None or row.run_id != run_id or (cursor[1] and row.alert_threshold is None):
@@ -40,14 +62,16 @@ def parse_cursor(run_id: int, value: str | None) -> Cursor:
 
 
 def replay_batch(run_id: int, cursor: Cursor) -> list[tuple[Cursor, Event]]:
+    """The next events after ``cursor``, from one source at a time so the cursor only grows."""
+    telemetry_id, part, step_id, action_id, decision_id = cursor
+    events: list[tuple[Cursor, Event]] = []
     with SessionLocal() as db:
         rows = db.scalars(
             select(Telemetry)
-            .where(Telemetry.run_id == run_id, Telemetry.id >= cursor[0])
+            .where(Telemetry.run_id == run_id, Telemetry.id >= telemetry_id)
             .order_by(Telemetry.id)
             .limit(REPLAY_BATCH_SIZE)
         )
-        events: list[tuple[Cursor, Event]] = []
         for row in rows:
             event = TelemetryEvent.model_validate(
                 {
@@ -58,11 +82,90 @@ def replay_batch(run_id: int, cursor: Cursor) -> list[tuple[Cursor, Event]]:
                     "data": {**row.data, "kind": row.kind.value},
                 }
             )
-            if (row.id, 0) > cursor:
-                events.append(((row.id, 0), event))
-            if row.alert_threshold is not None and (row.id, 1) > cursor:
-                events.append(((row.id, 1), build_alert(event, row.alert_threshold)))
-        return events
+            rest = (step_id, action_id, decision_id)
+            if (row.id, 0) > (telemetry_id, part):
+                events.append(((row.id, 0, *rest), event))
+            if row.alert_threshold is not None and (row.id, 1) > (telemetry_id, part):
+                events.append(((row.id, 1, *rest), build_alert(event, row.alert_threshold)))
+        if events:
+            return events
+
+        for step in db.scalars(
+            select(AgentStep)
+            .where(AgentStep.run_id == run_id, AgentStep.id > step_id)
+            .order_by(AgentStep.id)
+            .limit(REPLAY_BATCH_SIZE)
+        ):
+            events.append(
+                (
+                    (telemetry_id, part, step.id, action_id, decision_id),
+                    AgentStepEvent(
+                        run_id=run_id,
+                        step_id=step.id,
+                        agent=step.agent,
+                        phase=str(step.args.get("phase", "")),
+                        tool=step.tool,
+                        summary=step.result_summary,
+                        recorded_at=step.created_at,
+                    ),
+                )
+            )
+        if events:
+            return events
+
+        for action in db.scalars(
+            select(Action)
+            .where(
+                Action.run_id == run_id,
+                Action.origin == ActionOrigin.agent,
+                Action.id > action_id,
+            )
+            .order_by(Action.id)
+            .limit(REPLAY_BATCH_SIZE)
+        ):
+            events.append(
+                (
+                    (telemetry_id, part, step_id, action.id, decision_id),
+                    GateEvent(
+                        run_id=run_id,
+                        action_id=action.id,
+                        stage="proposed",
+                        command=action.command,
+                        risk=action.risk.value,
+                        reasoning=action.reasoning,
+                        recorded_at=action.created_at,
+                    ),
+                )
+            )
+        if events:
+            return events
+
+        for decision, action in db.execute(
+            select(Decision, Action)
+            .join(Action, Action.id == Decision.action_id)
+            .where(
+                Decision.run_id == run_id,
+                Action.origin == ActionOrigin.agent,
+                Decision.id > decision_id,
+            )
+            .order_by(Decision.id)
+            .limit(REPLAY_BATCH_SIZE)
+        ):
+            events.append(
+                (
+                    (telemetry_id, part, step_id, action_id, decision.id),
+                    GateEvent(
+                        run_id=run_id,
+                        action_id=action.id,
+                        stage=decision.verdict.value,
+                        command=action.command,
+                        risk=action.risk.value,
+                        reason=decision.reason,
+                        recorded_at=decision.decided_at or decision.shown_at,
+                    ),
+                )
+            )
+    return events
 
 
 def owned_run_status(run_id: int, user_id: str) -> RunStatus | None:
@@ -96,11 +199,12 @@ async def stream(
     bus: EventBus,
     run_id: int,
     user_id: str,
-    cursor: Cursor = (0, 0),
+    cursor: Cursor = START,
     *,
     ended: bool = False,
 ) -> AsyncGenerator[str, None]:
     caught_up = False
+    idle = 0.0
     # Subscribe before reading. Notifications wake the stream, and the database
     # supplies ordered frames for both replay and live delivery.
     with bus.subscribe(run_id) as queue:
@@ -110,7 +214,7 @@ async def stream(
             if batch:
                 for cursor, event in batch:
                     yield (
-                        f"id: {run_id}:{cursor[0]}:{cursor[1]}\n"
+                        f"id: {format_cursor(run_id, cursor)}\n"
                         f"event: {event.type}\ndata: {event.model_dump_json()}\n\n"
                     )
                 continue
@@ -121,8 +225,15 @@ async def stream(
                 caught_up = True
                 yield "event: caught-up\ndata: {}\n\n"
             try:
-                notification = await asyncio.wait_for(queue.get(), HEARTBEAT_SECONDS)
+                notification = await asyncio.wait_for(
+                    queue.get(), min(POLL_SECONDS, HEARTBEAT_SECONDS)
+                )
+                idle = 0.0
             except TimeoutError:
+                idle += min(POLL_SECONDS, HEARTBEAT_SECONDS)
+                if idle < HEARTBEAT_SECONDS:
+                    continue
+                idle = 0.0
                 status = await run_in_threadpool(owned_run_status, run_id, user_id)
                 if status is None:
                     return

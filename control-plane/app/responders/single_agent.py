@@ -5,17 +5,16 @@ from collections.abc import Sequence
 from math import isfinite
 from pathlib import Path
 from typing import Any, Literal, get_args
-from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
 from app.bus.events import MetricName, Service
 from app.db.models import ActionStatus
-from app.llm.agent_loop import StepRecorder, StepState
+from app.llm.agent_loop import StepRecorder
 from app.llm.client import CallMetadata, LLMClient, LLMError
 from app.llm.step_recorder import DatabaseStepRecorder
 from app.responders.contracts import ResponderLimits, ResponderResult, ResponderTools
-from app.responders.tools import AsyncResponderTools
+from app.responders.journal import StepJournal
 from app.scenarios.spec import EXPECTED_FIXES
 
 
@@ -98,7 +97,7 @@ class SingleAgentResponder:
         calls: list[CallMetadata] = []
         tool_calls = 0
         tokens = 0
-        journal = _Journal(self.recorder, tools)
+        journal = StepJournal(self.recorder, tools, "single_agent")
         for _ in range(self.limits.max_tool_calls + 1):
             remaining_tokens = self.limits.token_budget - tokens
             if remaining_tokens <= 0:
@@ -127,7 +126,7 @@ class SingleAgentResponder:
             calls.append(result.metadata)
             tokens += _tokens(result.metadata)
             action = result.output.action
-            await journal.record("model_returned", "model", action.kind, result.metadata)
+            await journal.record("model_returned", "model", _rationale(action), result.metadata)
             if isinstance(action, Finish):
                 diagnosis = action.diagnosis.strip()
                 if diagnosis:
@@ -268,6 +267,18 @@ def _tokens(metadata: CallMetadata) -> int:
     return sum(n for n in counts if type(n) is int and n >= 0)
 
 
+def _rationale(action: ReadChoice | ProposeFix | Finish) -> str:
+    """One line for the Live Console feed: the agent's own words where it gave any."""
+    match action:
+        case ProposeFix():
+            text = action.reasoning
+        case Finish():
+            text = action.diagnosis
+        case _:
+            return f"calls {action.kind}"
+    return text.strip().splitlines()[0][:200] if text.strip() else action.kind
+
+
 def _describe(action: ReadChoice) -> str:
     match action:
         case SearchLogs():
@@ -276,35 +287,3 @@ def _describe(action: ReadChoice) -> str:
             return f"name={action.name} service={action.service}"
         case ListDeploys():
             return f"service={action.service}"
-
-
-class _Journal:
-    """Writes each model reply and tool call as an agent step (FR-08), like the team does.
-
-    Only a real run's tools carry a run id; with other tools nothing is journaled."""
-
-    def __init__(self, recorder: StepRecorder, tools: ResponderTools) -> None:
-        self.recorder = recorder
-        self.run_id = tools.tools.run_id if isinstance(tools, AsyncResponderTools) else None
-        self.loop_id = uuid4().hex
-        self.sequence = 0
-
-    async def record(
-        self, phase: str, tool: str, summary: str, metadata: CallMetadata | None = None
-    ) -> None:
-        if self.run_id is None:
-            return
-        self.sequence += 1
-        await self.recorder.record(
-            StepState(
-                self.run_id,
-                "single_agent",
-                self.loop_id,
-                self.sequence,
-                phase,
-                json.dumps({"summary": summary}),
-                metadata,
-                tool,
-                summary,
-            )
-        )

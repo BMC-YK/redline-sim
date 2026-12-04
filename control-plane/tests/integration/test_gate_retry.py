@@ -166,3 +166,18 @@ def test_cancel_pending_records_overdue_actions_as_timeouts(db: Session) -> None
     decision = db.scalars(select(m.Decision).where(m.Decision.action_id == overdue.id)).one()
     assert decision.verdict is m.Verdict.timeout
     assert decision.decided_at == datetime(2026, 1, 1, 0, 0, 20, tzinfo=UTC)
+
+
+def test_an_auto_approval_policy_runs_high_risk_fixes_without_a_human(db: Session) -> None:
+    """The runbook bot's training runs use the auto policy: no approval card, no timeout."""
+    target = FakeTargetClient()
+    gate = ApprovalGate(target=target, timeout=timedelta(hours=1))
+    run = make_training_run(db)
+    run.approval_policy = m.ApprovalPolicy.auto
+    db.flush()
+
+    action = gate.submit(db, run.id, RetryRollback(version="v3"), m.ActionOrigin.agent)
+
+    assert action.status is m.ActionStatus.executed
+    assert action.decision is not None and action.decision.verdict is m.Verdict.auto_approve
+    assert target.received == [("retry_test_rollback", {"version": "v3"})]

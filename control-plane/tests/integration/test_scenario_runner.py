@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app import main as app_main
 from app.api import auth
 from app.api.auth import current_user_id
 from app.api.run_progress import progress
@@ -641,3 +642,40 @@ def test_run_history_filters_only_the_owners_finished_runs(
         assert [item["id"] for item in other["scenarios"]] == [spec_id]
         monkeypatch.delitem(app.dependency_overrides, current_user_id)
         assert client.get("/runs").status_code == 401
+
+
+def test_runbook_runs_auto_approve_after_a_healthy_lead_in(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fault waits for the lead-in, and the runbook's fixes need no human (no card)."""
+    sessions, spec_id = database
+    adapters = Adapters()
+    gate = ApprovalGate(adapters.target)
+
+    async def propose(run_id: int) -> None:
+        with sessions.begin() as db:
+            gate.submit(db, run_id, RevertOrdersDbConfig(), ActionOrigin.agent)
+        adapters.respond_started.set()
+
+    services = runner.RunnerServices(gate, adapters, {Responder.runbook: propose}, adapters)
+    monkeypatch.setattr(app.state, "runner_services", services, raising=False)
+    monkeypatch.setattr(app_main, "FAULT_LEAD_IN_SECONDS", 0.5)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    with TestClient(app) as client:
+        response = client.post("/runs", json={**start_body(spec_id), "responder": "runbook"})
+        assert response.status_code == 201
+        run_id = response.json()["id"]
+        state = client.get(f"/runs/{run_id}").json()
+        assert (state["title"], state["responder"]) == ("Checkout Errors Spike", "runbook")
+        assert state["alert_thresholds"]["checkout_error_rate"] == 0.05
+        assert adapters.respond_started.wait(5)
+        with sessions() as db:
+            timing = progress(run_id, "owner", db, Response())
+            assert timing.injected_at is not None
+            assert timing.injected_at - timing.started_at >= timedelta(seconds=0.5)
+            run = db.get(Run, run_id)
+            assert run is not None and run.approval_policy is ApprovalPolicy.auto
+            action = db.scalars(
+                select(Action).where(Action.run_id == run_id, Action.origin == ActionOrigin.agent)
+            ).one()
+            assert action.status is ActionStatus.executed

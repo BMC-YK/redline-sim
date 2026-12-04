@@ -1,6 +1,8 @@
 import asyncio
+import json
 import os
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -14,8 +16,14 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 from app.api import events_sse, ingest
 from app.api.auth import current_user_id
 from app.db.models import (
+    Action,
+    ActionOrigin,
+    ActionRisk,
+    ActionStatus,
+    AgentStep,
     ApprovalPolicy,
     Base,
+    Decision,
     Difficulty,
     Responder,
     Run,
@@ -25,6 +33,7 @@ from app.db.models import (
     SpecSource,
     Telemetry,
     User,
+    Verdict,
 )
 from app.main import app
 
@@ -203,12 +212,13 @@ def test_reconnect_replays_alert_after_its_sample_without_duplicates(
         with TestClient(app) as client:
             response = client.get("/runs/1/events", headers={"Last-Event-ID": f"1:{ids[0]}:0"})
             assert response.status_code == 200
+            # The three-part ID from before agent and gate events were streamed still resumes.
             assert [line for line in response.text.splitlines() if line.startswith("id:")] == [
-                f"id: 1:{ids[0]}:1",
-                f"id: 1:{ids[1]}:0",
-                f"id: 1:{ids[2]}:0",
-                f"id: 1:{ids[3]}:0",
-                f"id: 1:{ids[3]}:1",
+                f"id: 1:{ids[0]}:1:0:0:0",
+                f"id: 1:{ids[1]}:0:0:0:0",
+                f"id: 1:{ids[2]}:0:0:0:0",
+                f"id: 1:{ids[3]}:0:0:0:0",
+                f"id: 1:{ids[3]}:1:0:0:0",
             ]
             assert response.text.count("event: alert") == 2
             assert response.text.endswith("event: run-ended\ndata: {}\n\n")
@@ -261,3 +271,69 @@ def test_an_invalid_memory_threshold_is_rejected(
     monkeypatch.setenv("MEMORY_THRESHOLD_MB", value)
     with pytest.raises(ValueError, match="memory alert threshold"):
         ingest.TelemetryRuntime()
+
+
+def test_stream_sends_agent_steps_and_gate_events_but_never_scenario_commands(
+    database: sessionmaker[Session],
+) -> None:
+    now = datetime.now(UTC)
+    with database.begin() as db:
+        db.add(
+            AgentStep(
+                run_id=2,
+                step_number=1,
+                agent="single_agent",
+                tool="search_logs",
+                args={"phase": "tool_requested", "state": {"secret": "conversation"}},
+                result_summary="query='pool' service=orders",
+            )
+        )
+        injected = Action(
+            run_id=2,
+            command="inject_fault",
+            origin=ActionOrigin.system,
+            risk=ActionRisk.high,
+            status=ActionStatus.executed,
+        )
+        proposed = Action(
+            run_id=2,
+            command="revert_orders_db_config",
+            origin=ActionOrigin.agent,
+            risk=ActionRisk.high,
+            reasoning="Pool exhaustion",
+            status=ActionStatus.denied,
+        )
+        db.add_all([injected, proposed])
+        db.flush()
+        db.add(
+            Decision(
+                action_id=proposed.id,
+                run_id=2,
+                created_by="owner",
+                verdict=Verdict.deny,
+                reason="Check the decoy first",
+                shown_at=now,
+                decided_at=now,
+                correct=False,
+            )
+        )
+        proposed_id = proposed.id
+
+    app.dependency_overrides[current_user_id] = lambda: "owner"
+    try:
+        with TestClient(app) as client:
+            text = client.get("/runs/2/events").text
+    finally:
+        app.dependency_overrides.pop(current_user_id)
+
+    frames = [frame for frame in text.split("\n\n") if frame.startswith("id:")]
+    kinds = [frame.splitlines()[1] for frame in frames]
+    assert kinds == ["event: agent-step", "event: gate", "event: gate"]
+    step, proposal, decision = (json.loads(frame.splitlines()[2][6:]) for frame in frames)
+    assert step["summary"] == "query='pool' service=orders" and step["phase"] == "tool_requested"
+    assert proposal["stage"] == "proposed" and proposal["action_id"] == proposed_id
+    assert decision["stage"] == "deny" and decision["reason"] == "Check the decoy first"
+    # Scenario commands name the fault, and grading is answer-key data (FR-13).
+    assert "inject_fault" not in text and "correct" not in text and "conversation" not in text
+    # The last ID carries every source's position, so a reconnect resumes after all three.
+    assert frames[-1].splitlines()[0].startswith("id: 2:0:0:")

@@ -29,6 +29,10 @@ class AlertDetector:
     def __init__(self, thresholds: Mapping[MetricName, float]) -> None:
         self._thresholds = thresholds
 
+    @property
+    def thresholds(self) -> Mapping[MetricName, float]:
+        return self._thresholds
+
     def observe(self, event: TelemetryEvent, previous_value: float | None) -> AlertEvent | None:
         metric = event.data
         if not isinstance(metric, Metric):

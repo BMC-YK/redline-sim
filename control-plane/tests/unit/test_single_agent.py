@@ -171,13 +171,13 @@ def test_a_runs_model_replies_and_tool_calls_are_journaled_as_agent_steps() -> N
     assert result.status == "finished"
     steps = [(s.phase, s.tool, s.summary) for s in recorder.steps]
     assert steps == [
-        ("model_returned", "model", "search_logs"),
+        ("model_returned", "model", "calls search_logs"),
         ("tool_requested", "search_logs", "query='pool' service=None"),
         ("tool_returned", "search_logs", "1 events"),
-        ("model_returned", "model", "propose_fix"),
+        ("model_returned", "model", "Pool exhaustion"),
         ("tool_requested", "propose_fix", "revert_orders_db_config"),
         ("tool_returned", "propose_fix", "pending"),
-        ("model_returned", "model", "finish"),
+        ("model_returned", "model", "Orders pool exhaustion"),
     ]
     assert {s.run_id for s in recorder.steps} == {42}
     assert [s.sequence for s in recorder.steps] == list(range(1, 8))

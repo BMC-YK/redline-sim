@@ -130,7 +130,14 @@ def state(run_id: int, user_id: str, owner: str, *, stop: bool = False) -> dict[
                 if lease.owner == owner:
                     lease.phase = "stopping"
             phase = lease.phase if lease.owner == owner else "recovery_required"
-        return {"id": run.id, "status": run.status, "phase": phase, "deadline": deadline}
+        return {
+            "id": run.id,
+            "status": run.status,
+            "phase": phase,
+            "deadline": deadline,
+            "title": run.spec.title,
+            "responder": run.responder,
+        }
 
 
 def owned(db: Session, run_id: int, owner: str) -> RunReservation:

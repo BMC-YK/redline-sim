@@ -42,13 +42,16 @@ def test_progress_uses_recorded_timestamps_and_usage() -> None:
     db.scalar.side_effect = [
         RunReservation(deadline=start + timedelta(seconds=300)),
         None,
-        start + timedelta(seconds=12),
+        start + timedelta(seconds=10),  # the fault is injected after the lead-in
+        start + timedelta(seconds=22),
         3,
         2,
         Decimal("0.0142"),
     ]
     result = progress(7, "owner", db, Response())
-    assert result.detection_seconds == 12 and result.mitigation_seconds == 90
+    # Incident timers count from injection (US-18); the time cap counts from the run start.
+    assert result.injected_at == start + timedelta(seconds=10)
+    assert result.detection_seconds == 12 and result.mitigation_seconds == 80
     assert result.execution_ended_at == record.cutoff and result.time_cap_seconds == 300
     assert result.tool_calls_used == 2 and result.cost_usd == 0.0142
     assert result.tool_calls_cap is None and result.cost_cap_usd is None
@@ -69,7 +72,7 @@ def test_missing_usage_and_failed_recovery_remain_unknown() -> None:
             run_id=7, cutoff=start + timedelta(seconds=100), recovered_before_restore=False
         ),
     ]
-    db.scalar.side_effect = [None, None, None, 0]
+    db.scalar.side_effect = [None, None, None, None, 0]
     result = progress(7, "owner", db, Response())
     assert result.mitigation_seconds is None and result.detection_seconds is None
     assert result.tool_calls_used is None and result.cost_usd is None
@@ -93,6 +96,7 @@ def test_final_score_takes_precedence() -> None:
     db.scalar.side_effect = [
         None,
         Score(time_to_detect_s=3, time_to_mitigate_s=80, tool_calls=7, cost_usd=Decimal("0.15")),
+        None,
         None,
         0,
     ]
@@ -164,7 +168,7 @@ async def test_runner_snapshots_cap_and_progress_preserves_it(
     strategy.limits = ResponderLimits(max_tool_calls=99)
     db = MagicMock()
     db.get.side_effect = [run, None]
-    db.scalar.side_effect = [None, None, None, 0]
+    db.scalar.side_effect = [None, None, None, None, 0]
     result = progress(7, "owner", db, Response())
     assert result.tool_calls_cap == cap
     assert result.cost_cap_usd is None
