@@ -414,6 +414,11 @@ export interface components {
              * Format: date-time
              */
             ended_at: string;
+            difficulty: components["schemas"]["Difficulty"];
+            /** Responder Score */
+            responder_score: number | null;
+            /** Trainee Score */
+            trainee_score: number | null;
         };
         /** HistoryScenario */
         HistoryScenario: {
@@ -421,6 +426,21 @@ export interface components {
             id: number;
             /** Title */
             title: string;
+        };
+        /** HistorySummary */
+        HistorySummary: {
+            /** Total */
+            total: number;
+            /** Training */
+            training: number;
+            /** Benchmark */
+            benchmark: number;
+            /** Recovered */
+            recovered: number;
+            /** Average Trainee Score */
+            average_trainee_score: number | null;
+            /** Average Mitigation Seconds */
+            average_mitigation_seconds: number | null;
         };
         /** Log */
         Log: {
@@ -559,6 +579,7 @@ export interface components {
             scenarios: components["schemas"]["HistoryScenario"][];
             /** Has More */
             has_more: boolean;
+            summary: components["schemas"]["HistorySummary"];
         };
         /** RunId */
         RunId: {

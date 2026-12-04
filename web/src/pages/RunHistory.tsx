@@ -3,6 +3,8 @@ import { Link } from "react-router";
 import { api } from "../api/client";
 import type { components } from "../api/schema";
 import { FirebaseSession } from "../auth/firebase";
+import Icon from "../components/Icon";
+import "./RunHistory.css";
 
 type History = components["schemas"]["RunHistory"];
 type Responder = components["schemas"]["Responder"];
@@ -10,11 +12,52 @@ type Mode = components["schemas"]["RunMode"];
 
 const pageSize = 25;
 const responders: Record<Responder, string> = {
-  runbook: "Runbook",
+  runbook: "Runbook bot",
   single: "Single agent",
-  multi: "Multi-agent",
+  multi: "3-agent team",
 };
 const modes: Record<Mode, string> = { training: "Training", benchmark: "Benchmark" };
+const modeFilters = [
+  { value: "", label: "All runs", count: "total" },
+  { value: "training", label: "Training", count: "training" },
+  { value: "benchmark", label: "Benchmark", count: "benchmark" },
+] as const;
+const scoreFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const percentFormat = new Intl.NumberFormat(undefined, { style: "percent" });
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+
+function scoreLabel(score: number | null | undefined) {
+  return score == null ? "—" : scoreFormat.format(score);
+}
+
+function durationLabel(seconds: number | null | undefined) {
+  if (seconds == null) return "—";
+  const total = Math.round(seconds);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function HistorySummary({ summary }: { summary?: History["summary"] }) {
+  return (
+    <dl className="history-summary" aria-label="All completed runs summary">
+      <div><dt>Runs</dt><dd>{summary?.total ?? "—"}</dd><dd>All completed runs</dd></div>
+      <div>
+        <dt>Recovered</dt>
+        <dd>{summary?.total ? percentFormat.format(summary.recovered / summary.total) : "—"}</dd>
+        <dd>{summary ? `${summary.recovered} of ${summary.total} runs` : "All completed runs"}</dd>
+      </div>
+      <div>
+        <dt>Avg trainee score</dt>
+        <dd>{scoreLabel(summary?.average_trainee_score)}</dd><dd>Training runs only</dd>
+      </div>
+      <div>
+        <dt>Avg time to mitigate</dt>
+        <dd className="mono">{durationLabel(summary?.average_mitigation_seconds)}</dd>
+        <dd>Across recovered runs</dd>
+      </div>
+    </dl>
+  );
+}
 
 function HistoryWorkspace({ token }: { token: string }) {
   const [scenario, setScenario] = useState("");
@@ -24,6 +67,7 @@ function HistoryWorkspace({ token }: { token: string }) {
   const [attempt, setAttempt] = useState(0);
   const [history, setHistory] = useState<History>();
   const [options, setOptions] = useState<History["scenarios"]>([]);
+  const [summary, setSummary] = useState<History["summary"]>();
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -57,6 +101,7 @@ function HistoryWorkspace({ token }: { token: string }) {
         }
         setHistory(data);
         setOptions(data.scenarios);
+        setSummary(data.summary);
       } catch {
         if (!controller.signal.aborted) setError("Couldn’t load run history.");
       }
@@ -67,73 +112,81 @@ function HistoryWorkspace({ token }: { token: string }) {
   }, [token, scenario, responder, mode, page, attempt]);
 
   return (
-    <section className="launcher-panel" aria-label="Completed runs">
-      <div className="history-filters" aria-label="Run history filters">
-        <label>
-          Scenario
-          <select value={scenario} onChange={({ target }) => {
+    <section aria-label="Completed runs">
+      <HistorySummary summary={summary} />
+      <div className="history-toolbar">
+        <div className="history-modes" role="group" aria-label="Run mode">
+          {modeFilters.map(({ value, label, count }) => (
+            <button key={value} type="button" aria-pressed={mode === value} onClick={() => {
+              setMode(value);
+              setPage(0);
+            }}>
+              {label}{summary && <span>{summary[count]}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="history-selects" role="group" aria-label="Run history filters">
+          <select aria-label="Scenario" value={scenario} onChange={({ target }) => {
             setScenario(target.value);
             setPage(0);
           }}>
-            <option value="">All scenarios</option>
+            <option value="">Scenario</option>
             {options.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
           </select>
-        </label>
-        <label>
-          Responder
-          <select value={responder} onChange={({ target }) => {
+          <select aria-label="Responder" value={responder} onChange={({ target }) => {
             setResponder(target.value as Responder | "");
             setPage(0);
           }}>
-            <option value="">All responders</option>
+            <option value="">Responder</option>
             {Object.entries(responders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
-        </label>
-        <label>
-          Mode
-          <select value={mode} onChange={({ target }) => {
-            setMode(target.value as Mode | "");
-            setPage(0);
-          }}>
-            <option value="">All modes</option>
-            {Object.entries(modes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
-        </label>
+        </div>
       </div>
 
       {error ? (
-        <>
+        <div className="history-message">
           <p role="alert">{error}</p>
-          <button type="button" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
-        </>
-      ) : !history ? <p role="status">Loading run history…</p> : (
+          <button className="secondary" type="button" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
+          {page > 0 && (
+            <button className="secondary" type="button" onClick={() => setPage((n) => n - 1)}>
+              Previous page
+            </button>
+          )}
+        </div>
+      ) : !history ? <p className="history-message" role="status">Loading run history…</p> : (
         <>
           {history.runs.length === 0 ? (
-            <p>{scenario || responder || mode
+            <p className="history-message">{scenario || responder || mode
               ? "No completed runs match these filters."
               : "You haven’t completed any runs yet."}</p>
           ) : (
-            <div className="history-table">
+            <div className="history-results" role="region" aria-label="Run history table" tabIndex={0}>
               <table aria-label="Completed run history">
                 <thead>
                   <tr>
+                    <th scope="col">Date</th>
                     <th scope="col">Scenario</th>
+                    <th scope="col">Level</th>
                     <th scope="col">Responder</th>
                     <th scope="col">Mode</th>
                     <th scope="col">Outcome</th>
-                    <th scope="col">Finished</th>
-                    <th scope="col">Debrief</th>
+                    <th scope="col">Agents score</th>
+                    <th scope="col">Your score</th>
+                    <th scope="col">Open</th>
                   </tr>
                 </thead>
                 <tbody>
                   {history.runs.map((run) => (
                     <tr key={run.id}>
-                      <td>{run.scenario.title}</td>
+                      <td className="mono history-date"><time dateTime={run.ended_at}>{dateFormat.format(new Date(run.ended_at))}</time></td>
+                      <th scope="row">{run.scenario.title}</th>
+                      <td><span className={`difficulty ${run.difficulty}`}>{run.difficulty}</span></td>
                       <td>{responders[run.responder]}</td>
-                      <td>{modes[run.mode]}</td>
-                      <td>{run.status.replaceAll("_", " ")}</td>
-                      <td><time dateTime={run.ended_at}>{new Date(run.ended_at).toLocaleString()}</time></td>
-                      <td><Link to={`/runs/${run.id}/debrief`}>Run #{run.id}</Link></td>
+                      <td><span className="history-mode" data-mode={run.mode}>{modes[run.mode]}</span></td>
+                      <td><span className="history-outcome" data-outcome={run.status}>{run.status.replaceAll("_", " ")}</span></td>
+                      <td className="history-score">{scoreLabel(run.responder_score)}</td>
+                      <td className="history-score">{scoreLabel(run.trainee_score)}</td>
+                      <td><Link to={`/runs/${run.id}/debrief`} aria-label={`Open debrief for run ${run.id}`}>Open <Icon name="arrow" /></Link></td>
                     </tr>
                   ))}
                 </tbody>
@@ -142,11 +195,11 @@ function HistoryWorkspace({ token }: { token: string }) {
           )}
           {(page > 0 || history.has_more) && (
             <div className="history-pagination">
-              <button type="button" disabled={page === 0} onClick={() => setPage((n) => n - 1)}>
+              <button className="secondary" type="button" disabled={page === 0} onClick={() => setPage((n) => n - 1)}>
                 Previous
               </button>
               <span aria-live="polite">Page {page + 1}</span>
-              <button type="button" disabled={!history.has_more} onClick={() => setPage((n) => n + 1)}>
+              <button className="secondary" type="button" disabled={!history.has_more} onClick={() => setPage((n) => n + 1)}>
                 Next
               </button>
             </div>
@@ -160,11 +213,18 @@ function HistoryWorkspace({ token }: { token: string }) {
 export default function RunHistory() {
   const session = useContext(FirebaseSession);
   return (
-    <>
-      <h1>Run History</h1>
+    <section className="ds history-page">
+      <div className="page-title">
+        <div>
+          <span className="eyebrow">PERFORMANCE ARCHIVE</span>
+          <h1>Run history</h1>
+          <p>Review decisions, track improvement, and revisit every incident.</p>
+        </div>
+        <Link className="secondary" to="/"><span aria-hidden="true">←</span> Back to launcher</Link>
+      </div>
       {session ? <HistoryWorkspace key={session.uid} token={session.token} /> : (
         <p><Link to="/sign-in">Sign in</Link> to see your completed runs.</p>
       )}
-    </>
+    </section>
   );
 }
