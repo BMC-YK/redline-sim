@@ -1,6 +1,7 @@
 """Single-agent baseline for investigating a simulated incident."""
 
 import json
+import logging
 from collections.abc import Sequence
 from math import isfinite
 from pathlib import Path
@@ -80,6 +81,7 @@ REMEDIATION_MENU = sorted(
 # Refused repeats and invalid proposals use a model step but no tool call; these spare steps
 # keep a few of them from ending the run before the tool budget is spent.
 SPARE_STEPS = 4
+log = logging.getLogger(__name__)
 PROPOSAL_STATUSES = frozenset(status.value for status in ActionStatus)
 PROMPT = Path(__file__).with_name("prompts") / "single_agent.md"
 
@@ -189,6 +191,7 @@ class SingleAgentResponder:
                         cited_event_ids=ids,
                     )
                 except Exception:
+                    log.exception("Single agent %s failed", action.kind)
                     await journal.record("tool_returned", action.kind, "error")
                     return ResponderResult(None, tool_calls, tuple(calls), "failed", "tool_error")
                 await journal.record("tool_returned", action.kind, str(status))
@@ -221,6 +224,7 @@ class SingleAgentResponder:
                     rows = await self._read(action, tools)
                     evidence = self._evidence(action, rows, visible_evidence)
                 except Exception:
+                    log.exception("Single agent %s failed", action.kind)
                     await journal.record("tool_returned", action.kind, "error")
                     return ResponderResult(None, tool_calls, tuple(calls), "failed", "tool_error")
                 await journal.record("tool_returned", action.kind, f"{len(evidence)} events")

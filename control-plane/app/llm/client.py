@@ -400,18 +400,30 @@ class OpenAILLMClient:
     def _parse_structured[T: BaseModel](
         parts: list[str], metadata: CallMetadata, schema: type[T]
     ) -> T:
-        # Usually one part. If a model splits its reply, the answer is the last part that fits
-        # the schema (or all of them joined); the reply's text is never logged.
-        candidates = [*reversed(parts), "".join(parts)] if len(parts) > 1 else parts
+        # Usually one part. GPT-5 models can split a reply into a "commentary" message and a
+        # "final_answer" message, and an agent's tool request can sit in the commentary with a
+        # final answer written as if the tool had already returned. The first part that fits the
+        # schema is the decision made first, so it wins; the rest is dropped. Then all parts
+        # joined, in case one reply was split mid-text. The reply's text is never logged.
+        candidates = [*parts, "".join(parts)] if len(parts) > 1 else parts
         problem = "no text"
-        for candidate in candidates:
+        for index, candidate in enumerate(candidates):
             if not candidate.strip():
                 continue
             try:
-                return schema.model_validate_json(candidate, strict=True)
+                output = schema.model_validate_json(candidate, strict=True)
             except ValidationError as error:
                 first = error.errors()[0]
                 problem = f"{first['type']} at {'.'.join(map(str, first['loc'])) or 'root'}"
+                continue
+            if len(parts) > 1:
+                log.warning(
+                    "LLM reply came in %d parts; used part %d for %s",
+                    len(parts),
+                    index + 1,
+                    schema.__name__,
+                )
+            return output
         log.warning(
             "LLM reply did not match %s: parts=%d problem=%s output_tokens=%s",
             schema.__name__,
@@ -425,8 +437,7 @@ class OpenAILLMClient:
     def _completed_text(response: Response, metadata: CallMetadata) -> list[str]:
         parts: list[str] = []
         for item in response.output:
-            # GPT-5 models may send a "commentary" preamble before the "final_answer" message.
-            if item.type != "message" or getattr(item, "phase", None) == "commentary":
+            if item.type != "message":
                 continue
             for content in item.content:
                 if content.type == "refusal":
