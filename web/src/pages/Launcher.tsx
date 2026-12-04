@@ -4,6 +4,7 @@ import { isLauncherPreview } from "../api/client";
 import {
   LauncherRequestError,
   findActiveRun,
+  listResponders,
   listScenarios,
   resetEnvironment,
   startRun,
@@ -57,6 +58,8 @@ export default function Launcher() {
   const [showAll, setShowAll] = useState(false);
   const [scenarioId, setScenarioId] = useState<number | null>(null);
   const [responder, setResponder] = useState<Responder>("multi");
+  // Unknown until loaded; then only these can start a run (the rest need an OpenAI key).
+  const [available, setAvailable] = useState<Responder[] | null>(null);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
   const pending = useRef<AbortController | null>(null);
@@ -94,6 +97,21 @@ export default function Launcher() {
       controller.abort();
     };
   }, [loadAttempt, userId, canRun]);
+
+  useEffect(() => {
+    if (!canRun) return;
+    const controller = new AbortController();
+    void listResponders(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]), tokenRef.current)
+      .then((values) => {
+        setAvailable(values);
+        setResponder((current) =>
+          values.includes(current) ? current : responders.find(({ value }) => values.includes(value))?.value ?? current);
+      })
+      .catch(() => {
+        // Leave every option enabled; the server still refuses a responder it can't run.
+      });
+    return () => controller.abort();
+  }, [userId, canRun]);
 
   useEffect(() => {
     setOperation(null);
@@ -250,23 +268,30 @@ export default function Launcher() {
           <fieldset disabled={busy}>
             <legend><h3>Responder Mode</h3></legend>
             <div className="mode-list">
-              {responders.map(({ value, title, detail, tag }) => (
-                <label key={value} className={responder === value ? "active" : undefined}>
+              {responders.map(({ value, title, detail, tag }) => {
+                const off = available !== null && !available.includes(value);
+                return (
+                <label
+                  key={value}
+                  className={[responder === value ? "active" : "", off ? "unavailable" : ""].join(" ").trim() || undefined}
+                >
                   <input
                     className="visually-hidden"
                     type="radio"
                     name="responder"
                     checked={responder === value}
+                    disabled={off}
                     onChange={() => setResponder(value)}
                   />
                   <span className="mode-radio" aria-hidden="true"><i /></span>
                   <span>
                     <b>{title}</b>
-                    <small>{detail}</small>
+                    <small>{off ? "Unavailable: needs an OpenAI key" : detail}</small>
                   </span>
                   <em aria-hidden="true">{tag}</em>
                 </label>
-              ))}
+                );
+              })}
             </div>
           </fieldset>
           <dl className="config-details">
@@ -289,7 +314,7 @@ export default function Launcher() {
           <button
             type="button"
             className="primary start-button"
-            disabled={!canRun || scenarioId === null}
+            disabled={!canRun || scenarioId === null || (available !== null && !available.includes(responder))}
             aria-disabled={busy}
             onClick={() => void perform("start")}
           >

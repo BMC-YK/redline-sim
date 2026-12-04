@@ -643,6 +643,10 @@ fieldset:disabled .mode-list label { cursor: not-allowed; }
   cursor: pointer;
 }
 .mode-list label:last-child { border-bottom: 0; }
+.mode-list label.unavailable {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 .mode-list label.active {
   background: #fbf7f4;
   box-shadow: inset 0.125rem 0 var(--red);

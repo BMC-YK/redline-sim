@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
-from app.config import LLM_MODEL_RATES
+from app.config import AI_RESPONDERS_ENABLED, LLM_MODEL_RATES, RUNBOOK_STEP_SECONDS
 from app.db.models import Responder, Run, Telemetry
 from app.db.session import SessionLocal
 from app.gate.approval_gate import ApprovalGate
@@ -111,13 +111,13 @@ async def production_services() -> AsyncIterator[RunnerServices | None]:
         probe = TargetHealthProbe(config, writes_settled=target.writes_settled)
         stack.callback(probe.close)
         gate = ApprovalGate(target)
-        runbook = RunbookResponder()
+        runbook = RunbookResponder(step_delay=RUNBOOK_STEP_SECONDS)
         responders = {Responder.runbook: _bind_responder(runbook, gate)}
         budgets: dict[Responder, ToolCallBudget] = {Responder.runbook: runbook}
         postmortem: Callable[[int], Awaitable[object]] | None = None
 
         key = os.environ.get("OPENAI_API_KEY", "").strip()
-        if key:
+        if key and AI_RESPONDERS_ENABLED:
             model = os.environ.get("OPENAI_RESPONDER_MODEL", "").strip() or DEFAULT_MODEL
             llm = OpenAILLMClient(api_key=key, rates=LLM_MODEL_RATES)
             stack.push_async_callback(llm.aclose)

@@ -6,6 +6,7 @@ F5 has no rule on purpose, so benchmarks show a fault the runbook cannot handle.
 phrases are the target's (target-app/README.md, "Knob").
 """
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -81,10 +82,16 @@ class _Budget:
 
 class RunbookResponder:
     def __init__(
-        self, limits: ResponderLimits | None = None, recorder: StepRecorder | None = None
+        self,
+        limits: ResponderLimits | None = None,
+        recorder: StepRecorder | None = None,
+        step_delay: float = 0.0,
     ) -> None:
         self.limits = limits or ResponderLimits()
         self.recorder = recorder or DatabaseStepRecorder()
+        # A pause before each step, like an operator working down a checklist. Without it the
+        # whole runbook lands in the Live Console within a second. The same every run (NFR-07).
+        self.step_delay = step_delay
 
     @property
     def max_tool_calls(self) -> int:
@@ -97,6 +104,7 @@ class RunbookResponder:
             for rule in RULES:
                 evidence = await self._match(rule, tools, calls, journal)
                 if evidence:
+                    await asyncio.sleep(self.step_delay)
                     await journal.record("model_returned", "rule", rule.diagnosis)
                     if not await self._propose(rule, evidence, tools, calls, journal):
                         # The diagnosis still stands; only sending the fix failed.
@@ -133,10 +141,15 @@ class RunbookResponder:
                         return [deploy["id"], error["id"]]
         return []
 
-    @staticmethod
     async def _search(
-        tools: ResponderTools, journal: StepJournal, phrase: str, service: Service, limit: int
+        self,
+        tools: ResponderTools,
+        journal: StepJournal,
+        phrase: str,
+        service: Service,
+        limit: int,
     ) -> Sequence[dict[str, Any]]:
+        await asyncio.sleep(self.step_delay)
         await journal.record("tool_requested", "search_logs", f"query={phrase!r} service={service}")
         rows = await tools.search_logs(phrase, service=service, limit=limit)
         await journal.record("tool_returned", "search_logs", f"{len(rows)} events")
@@ -152,6 +165,7 @@ class RunbookResponder:
     ) -> bool:
         for _ in range(MAX_PROPOSALS):
             calls.spend()
+            await asyncio.sleep(self.step_delay)
             await journal.record("tool_requested", "propose_fix", rule.fix)
             status = await tools.propose_fix(
                 rule.fix, reasoning=rule.diagnosis, cited_event_ids=list(evidence)

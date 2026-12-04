@@ -12,6 +12,7 @@ from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from app.bus.event_bus import EventBus
+from app.bus.events import Event
 from app.commands.base import Command
 from app.db.models import (
     Action,
@@ -31,6 +32,7 @@ from app.responders.contracts import ResponderResult
 from app.runner import run_lock
 
 log = logging.getLogger(__name__)
+RUNNER_QUEUE_CAPACITY = 4096
 
 
 class RunnerUnavailable(Exception):
@@ -86,9 +88,11 @@ class ScenarioRunner:
         cleanup_timeout: float = 30,
         poll_interval: float = 0.25,
         lead_in: float = 0.0,
+        settle: float = 0.0,
     ) -> None:
         self.bus = bus
         self.lead_in = lead_in
+        self.settle = settle
         self.services = services
         if services is not None:
             services.gate.require_reservation = True
@@ -181,9 +185,11 @@ class ScenarioRunner:
     ) -> RunStatus:
         if self._closing or await run_in_threadpool(run_lock.stopping, run_id, self.owner):
             return RunStatus.stopped
-        with self.bus.subscribe(run_id) as events:
+        # The runner must never be dropped as a slow subscriber: it only reads while it waits.
+        with self.bus.subscribe(run_id, capacity=RUNNER_QUEUE_CAPACITY) as events:
             await services.traffic.start(run_id)
-            if not await self._lead_in(run_id):
+            held: list[Event] = []
+            if not await self._lead_in(run_id, events, held):
                 return RunStatus.stopped
             for sequence in range(command_count):
                 if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
@@ -192,7 +198,7 @@ class ScenarioRunner:
                     return RunStatus.stopped
             if await run_in_threadpool(run_lock.stopping, run_id, self.owner, running=True):
                 return RunStatus.stopped
-            while (event := await events.get()) is not None:
+            while (event := held.pop(0) if held else await events.get()) is not None:
                 if event.type == "alert":
                     if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
                         return RunStatus.stopped
@@ -204,11 +210,13 @@ class ScenarioRunner:
                     # undecided past its 20 s is denied here (there is no background timer).
                     while await run_in_threadpool(self._has_pending_actions, run_id, services.gate):
                         await asyncio.sleep(self.poll_interval)
-                    return (
-                        RunStatus.recovered
-                        if await services.referee.recovered(run_id)
-                        else RunStatus.unresolved
-                    )
+                    if not await services.referee.recovered(run_id):
+                        return RunStatus.unresolved
+                    # Keep traffic on a little longer so the console's readings settle back to
+                    # baseline before the run ends. Scoring times mitigation from the fix itself.
+                    await self._pause(run_id, self.settle)
+                    return RunStatus.recovered
+            log.warning("Run %s lost its event subscription before the first alert", run_id)
             return RunStatus.unresolved
 
     @staticmethod
@@ -325,15 +333,48 @@ class ScenarioRunner:
             # A missing postmortem never affects the run's outcome or the environment lock.
             log.exception("Postmortem for run %s was not written", run_id)
 
-    async def _lead_in(self, run_id: int) -> bool:
-        """Let traffic run on the healthy store first. False if the run was stopped meanwhile."""
+    async def _lead_in(
+        self, run_id: int, events: "asyncio.Queue[Event | None]", held: list[Event]
+    ) -> bool:
+        """Let traffic run on the healthy store first. False if the run was stopped meanwhile.
+
+        Keeps reading the bus while it waits: at one telemetry window a second, an unread
+        subscription fills up within the lead-in and the bus drops it as a slow subscriber,
+        which used to end the run unresolved right after injection. Alerts are kept for later.
+        """
         loop = asyncio.get_running_loop()
         until = loop.time() + self.lead_in
+        next_check = loop.time() + self.poll_interval
+        while (left := until - loop.time()) > 0:
+            batch: list[Event | None] = []
+            try:
+                batch.append(await asyncio.wait_for(events.get(), min(self.poll_interval, left)))
+            except TimeoutError:
+                pass
+            # Drain everything already queued in one go.
+            while not events.empty():
+                batch.append(events.get_nowait())
+            for event in batch:
+                if event is None:
+                    log.warning("Run %s lost its event subscription during the lead-in", run_id)
+                    return False
+                if event.type == "alert":
+                    held.append(event)
+            # Check for a stop on a timer, not per event: telemetry rarely pauses.
+            if loop.time() >= next_check:
+                next_check = loop.time() + self.poll_interval
+                if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
+                    return False
+        return True
+
+    async def _pause(self, run_id: int, seconds: float) -> None:
+        """Wait, ending early if the run is stopped."""
+        loop = asyncio.get_running_loop()
+        until = loop.time() + seconds
         while (left := until - loop.time()) > 0:
             await asyncio.sleep(min(self.poll_interval, left))
             if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
-                return False
-        return True
+                return
 
     def _inject(self, run_id: int, sequence: int, gate: ApprovalGate) -> bool:
         with SessionLocal.begin() as db:

@@ -470,13 +470,20 @@ The FastAPI server that runs on Cloud Run and orchestrates every drill. It serve
 
 A run starts shopper traffic on the healthy store and waits `FAULT_LEAD_IN_SECONDS` (default 10)
 before injecting the fault, so the Live Console shows a normal baseline first. The lead-in counts
-toward the run's 5-minute cap. Progress (`injected_at`) and scoring measure time to detect and
+toward the run's 5-minute cap. The runner keeps reading the event bus during the lead-in, so a full
+second-by-second telemetry stream can't get it dropped as a slow subscriber. After a confirmed
+recovery, traffic keeps running for `RECOVERY_SETTLE_SECONDS` (default 10) so readings settle
+back to baseline before the run ends; time to mitigate is still measured from the fix.
+
+`GET /runs/responders` lists the responders this deployment can run. The single agent, the team
+and the Scribe need `OPENAI_API_KEY`; `AI_RESPONDERS_ENABLED=false` keeps them off even when the
+key holds a value. Progress (`injected_at`) and scoring measure time to detect and
 time to mitigate from the injection (US-18). Stopping during the lead-in injects nothing.
 
 Runbook runs use the `auto` approval policy: the Gate approves their high-risk fixes at once, as
 in benchmark mode, so the trainee sees no approval card. `POST /runs` sets it from the responder.
 The runbook journals its log searches, the matched rule and its proposal as agent steps (agent
-`runbook`), so its work shows in the console feed. `GET /runs/{id}` also returns the scenario
+`runbook`), so its work shows in the console feed. It pauses `RUNBOOK_STEP_SECONDS` (default 2) before each step, like an operator working a checklist, so its steps unfold in the feed rather than landing within a second. `GET /runs/{id}` also returns the scenario
 title, the responder and the alert thresholds.
 
 ### Progress tool-call budgets
