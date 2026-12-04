@@ -1,5 +1,5 @@
 slug: orders-db-pool-v1
-title: Orders database connection failure
+title: Checkout Errors Spike
 difficulty: easy
 learning_goal: Recognize connection-pool exhaustion in Orders.
 fault:

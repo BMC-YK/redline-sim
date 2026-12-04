@@ -51,6 +51,11 @@ def load_curated(directory: Path = SPEC_DIRECTORY) -> list[CuratedScenario]:
     return list(specs.values())
 
 
+# A title only names the scenario. Renaming one keeps its ID, and past runs keep their
+# fault and answer key, so it can change in place. Any other change needs a new key.
+DISPLAY_FIELDS = ("title",)
+
+
 def import_curated(db: Session, directory: Path = SPEC_DIRECTORY) -> dict[str, int]:
     specs = load_curated(directory)
     ids: dict[str, int] = {}
@@ -69,10 +74,16 @@ def import_curated(db: Session, directory: Path = SPEC_DIRECTORY) -> dict[str, i
                 ids[spec.slug] = new_id
                 continue
             existing = db.scalars(
-                select(ScenarioSpec).where(ScenarioSpec.curated_key == spec.slug)
+                select(ScenarioSpec).where(ScenarioSpec.curated_key == spec.slug).with_for_update()
             ).one()
-            if any(getattr(existing, name) != value for name, value in values.items()):
+            if any(
+                getattr(existing, name) != value
+                for name, value in values.items()
+                if name not in DISPLAY_FIELDS
+            ):
                 raise CuratedImportError(f"{spec.slug!r} has changed. Use a new curated key.")
+            for name in DISPLAY_FIELDS:
+                setattr(existing, name, values[name])
             ids[spec.slug] = existing.id
     return ids
 

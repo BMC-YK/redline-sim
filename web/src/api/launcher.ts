@@ -1,7 +1,5 @@
 import { apiBaseUrl } from "./client";
 
-// TODO(RL-32): When the Launcher routes land in OpenAPI, regenerate the API
-// types, replace these provisional shapes, and verify auth and reset completion.
 const difficulties = ["easy", "medium", "hard"] as const;
 type Difficulty = (typeof difficulties)[number];
 export type Responder = "single" | "multi" | "runbook";
@@ -54,8 +52,12 @@ async function request(path: string, options: RequestInit): Promise<Response> {
   return response;
 }
 
-export async function listScenarios(signal: AbortSignal): Promise<Scenario[]> {
-  const response = await request("/scenarios", { signal });
+function bearer(token?: string): Record<string, string> {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export async function listScenarios(signal: AbortSignal, token?: string): Promise<Scenario[]> {
+  const response = await request("/scenarios", { headers: bearer(token), redirect: "error", signal });
   const data: unknown = await response.json();
   if (!Array.isArray(data) || !data.every(isScenario)) {
     throw new Error("Invalid scenario list");
@@ -67,10 +69,7 @@ export async function startRun(body: StartRun, signal: AbortSignal, token?: stri
   const response = await request("/runs", {
     method: "POST",
     redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
+    headers: { "Content-Type": "application/json", ...bearer(token) },
     body: JSON.stringify(body),
     signal,
   });
@@ -81,9 +80,9 @@ export async function startRun(body: StartRun, signal: AbortSignal, token?: stri
   return data.id;
 }
 
-export async function findActiveRun(token: string, signal: AbortSignal): Promise<number | null> {
+export async function findActiveRun(signal: AbortSignal, token?: string): Promise<number | null> {
   const response = await request("/runs/active", {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: bearer(token),
     redirect: "error",
     signal,
   });
@@ -95,12 +94,22 @@ export async function findActiveRun(token: string, signal: AbortSignal): Promise
   return data.id;
 }
 
+// Asks the runner to stop. The run stays active while it cleans up.
+export async function stopRun(runId: number, signal: AbortSignal, token?: string): Promise<void> {
+  await request(`/runs/${runId}/stop`, {
+    method: "POST",
+    redirect: "error",
+    signal,
+    headers: bearer(token),
+  });
+}
+
 export async function resetEnvironment(signal: AbortSignal, token?: string): Promise<void> {
   const response = await request("/environment/reset", {
     method: "POST",
     redirect: "error",
     signal,
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    headers: bearer(token),
   });
   if (response.status !== 204) {
     throw new Error("Reset completion not confirmed");

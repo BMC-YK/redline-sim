@@ -436,11 +436,11 @@ uv run alembic upgrade head
 uv run python -m app.scenarios.curated
 ```
 
-The importer validates the YAML files as a batch before writing. Each YAML slug identifies an immutable definition. Re-importing identical content preserves the ID. Use a new key for revised content so historical runs retain their original answer keys. Removing a YAML file leaves its database row in place.
+The importer validates the YAML files as a batch before writing. Each YAML slug identifies an immutable definition. Re-importing identical content preserves the ID. A changed title is updated in place, keeping the ID. Use a new key for any other revision so historical runs retain their original answer keys. Removing a YAML file leaves its database row in place.
 
 After curated scenarios have been imported, Alembic blocks downgrading the curated-key migration. Dropping the keys would leave the rows in place and cause the next import to create duplicates.
 
-`GET /scenarios` lists validated scenarios as an array of ID, title, and difficulty. The public endpoint returns no private spec fields.
+`GET /scenarios` requires a signed-in user. It lists validated scenarios as an array of ID, title, and difficulty. It returns no private spec fields.
 
 The Factory builds `inject_fault` and `inject_decoy` commands for the Scenario Runner to submit with system origin through the Approval Gate. Each command carries its `kind` and the settings for that kind. These names and settings are provisional until the target admin contract is implemented. The Factory does not call the target.
 

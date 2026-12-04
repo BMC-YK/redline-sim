@@ -1,6 +1,8 @@
 # Redline Sim web console
 
-The React and TypeScript SPA opens on Launcher and checks whether the control plane is reachable. It also routes to Sign-In, Run History, Live Console, Debrief, and Benchmark.
+The React and TypeScript SPA opens on the Launcher and also routes to Run History, Live Console, Debrief, and Benchmark. Every page except Sign-In requires Google sign-in: signed-out visitors are sent to Sign-In, which returns them to the page they asked for. Screens after the Launcher, and the Firebase SDK, load as separate chunks.
+
+The Launcher and Sign-In follow the Figma design (`docs/Redline Figma UI.zip`). Its tokens and styles live in `src/theme.css` and apply under the `.ds` class, so screens not yet redesigned keep their old styles from `src/styles.css`.
 
 ## Local development
 
@@ -21,7 +23,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. Launcher calls `GET /api/health`. The development proxy forwards it to `GET /health` on port 8000. Stop the control plane to see the failure state, then restart it and choose Retry.
+Open the URL printed by Vite. The development proxy forwards `/api/*` to the control plane on port 8000. Without the Firebase settings below, the app shows Sign-In with "Sign-in is unavailable".
 
 ### Google sign-in
 
@@ -29,8 +31,8 @@ Enable the Google sign-in provider in Firebase Authentication and authorize the 
 (`localhost` for local development). Add the public Firebase web configuration to `web/.env.local`
 as `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, and `VITE_FIREBASE_PROJECT_ID`.
 Run the local control plane with `FIREBASE_PROJECT_ID` set to that same project and Application
-Default Credentials available to the server process. Open **Sign-In** and use **Sign in with
-Google**, then open **Run History** to check your session.
+Default Credentials available to the server process. Open the app, which redirects to Sign-In,
+and use **Continue with Google**. Sign out from the account menu in the top bar.
 
 The deployed frontend reads Firebase Hosting's same-origin `/__/firebase/init.json`. The Cloud
 Run workflow supplies the project ID and Cloud Run provides credentials through its service
@@ -39,7 +41,7 @@ testing production sign-in.
 
 ### Launcher preview
 
-From `web/`, run `npm run dev:preview` to try the Launcher without a control plane. This opt-in Vite development mode serves fixture scenarios and simulates Start and Reset on the same origin, regardless of `VITE_API_BASE_URL`. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
+From `web/`, run `npm run dev:preview` to try the Launcher without a control plane or sign-in. This opt-in Vite development mode skips the sign-in requirement, serves fixture scenarios, and simulates Start and Reset on the same origin, regardless of `VITE_API_BASE_URL`. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
 
 ## API types and build
 
@@ -115,15 +117,15 @@ server; subsequent polls reconcile status, and the Gate rejects repeated decisio
 There is no frontend test runner, linter, or formatter configured in package.json.
 Verification uses `npm run typecheck` and `npm run build`. No dependencies were added.
 
-The Launcher uses the following provisional contract while the backend routes are being implemented:
+Every Launcher request sends the Firebase ID token as a bearer token:
 
 | Request | Expected data |
 | --- | --- |
 | `GET /scenarios` | A JSON array with positive integer `id`, string `title`, and `difficulty` of `easy`, `medium`, or `hard`. |
-| `POST /runs` | Sends `spec_id`, `responder`, `mode: "training"`, `approval_policy: "manual"`, and an integer `seed`. Expects a JSON object with a positive integer `id`. |
+| `POST /runs` | Sends `spec_id`, `responder`, `mode: "training"`, `approval_policy: "manual"`, and an integer `seed`. Expects a JSON object with a positive integer `id`. On `409`, the Launcher asks `GET /runs/active` and reopens the user's own active run if there is one. |
+| `GET /runs/active` | Checked on load, then every few seconds while a run is active. While the user has an active run, the Launcher shows it with **Open** and **Stop run** and disables Start and Reset. This guard is temporary, until the Live Console redesign locks navigation during a run. |
+| `POST /runs/{run_id}/stop` | Sent by **Stop run**. The run stays active while it cleans up. |
 | `POST /environment/reset` | Sends an empty request and expects `204 No Content` to confirm completion. |
-
-The shell's local control plane currently implements `/health`. Once the routes are in OpenAPI, regenerate the schema, confirm the Firebase authentication requirements and reset completion semantics, and verify all three calls against the backend. The server should omit answer keys from the scenario list.
 
 With the control plane running on port 8000, run `npm run generate:api` from `web/` and commit the updated `src/api/schema.d.ts`. Run `npm run check:api` to check the generated types against the live OpenAPI schema. A clean `npm ci` and `npm run build` use the committed types and can run with the control plane offline.
 

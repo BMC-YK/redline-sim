@@ -10,7 +10,7 @@ type Snapshot = { data: components["schemas"]["RunProgress"]; received: number }
 export default function RunBudgets({ runId, token }: { runId: string; token: string }) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState(false);
-  const [now, setNow] = useState(performance.now);
+  const [now, setNow] = useState(() => performance.now());
 
   useEffect(() => {
     const controller = new AbortController();

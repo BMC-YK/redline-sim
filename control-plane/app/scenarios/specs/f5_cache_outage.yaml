@@ -1,5 +1,5 @@
 slug: cache-outage-v1
-title: Redis cache outage
+title: Everything Is Slow
 difficulty: hard
 learning_goal: Diagnose a cache outage without conflating it with a slow dependency.
 fault:
