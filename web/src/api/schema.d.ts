@@ -142,6 +142,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/responders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Available Responders
+         * @description The responders that can start a run here. The AI ones need a working OpenAI key.
+         */
+        get: operations["available_responders_runs_responders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/active": {
         parameters: {
             query?: never;
@@ -414,6 +434,11 @@ export interface components {
              * Format: date-time
              */
             ended_at: string;
+            difficulty: components["schemas"]["Difficulty"];
+            /** Responder Score */
+            responder_score: number | null;
+            /** Trainee Score */
+            trainee_score: number | null;
         };
         /** HistoryScenario */
         HistoryScenario: {
@@ -421,6 +446,21 @@ export interface components {
             id: number;
             /** Title */
             title: string;
+        };
+        /** HistorySummary */
+        HistorySummary: {
+            /** Total */
+            total: number;
+            /** Training */
+            training: number;
+            /** Benchmark */
+            benchmark: number;
+            /** Recovered */
+            recovered: number;
+            /** Average Trainee Score */
+            average_trainee_score: number | null;
+            /** Average Mitigation Seconds */
+            average_mitigation_seconds: number | null;
         };
         /** Log */
         Log: {
@@ -559,6 +599,7 @@ export interface components {
             scenarios: components["schemas"]["HistoryScenario"][];
             /** Has More */
             has_more: boolean;
+            summary: components["schemas"]["HistorySummary"];
         };
         /** RunId */
         RunId: {
@@ -1090,6 +1131,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    available_responders_runs_responders_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Responder"][];
                 };
             };
         };

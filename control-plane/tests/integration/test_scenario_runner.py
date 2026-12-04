@@ -569,7 +569,7 @@ def test_run_history_filters_only_the_owners_finished_runs(
 ) -> None:
     from sqlalchemy import select
 
-    from app.db.models import ApprovalPolicy, Run, RunMode, RunStatus, ScenarioSpec
+    from app.db.models import ApprovalPolicy, Run, RunMode, RunStatus, ScenarioSpec, Score
     from app.db.session import get_db
 
     sessions, spec_id = database
@@ -603,6 +603,18 @@ def test_run_history_filters_only_the_owners_finished_runs(
         second = seed(second_spec, "owner", Responder.multi, RunMode.benchmark, RunStatus.recovered)
         seed(spec_id, "owner", Responder.single, RunMode.training, RunStatus.running)
         private = seed(spec_id, "other", Responder.single, RunMode.training, RunStatus.stopped)
+        db.add(User(id="unscored-owner", email="unscored@example.invalid"))
+        db.flush()
+        unscored = seed(
+            spec_id, "unscored-owner", Responder.runbook, RunMode.training, RunStatus.recovered
+        )
+        db.add_all(
+            [
+                Score(run_id=first, trainee_score=0, time_to_mitigate_s=250),
+                Score(run_id=second, responder_score=87.5, time_to_mitigate_s=90),
+                Score(run_id=private, trainee_score=100),
+            ]
+        )
 
     def override_db() -> Iterator[Session]:
         with sessions() as db:
@@ -619,9 +631,22 @@ def test_run_history_filters_only_the_owners_finished_runs(
         assert {item["id"] for item in history["scenarios"]} == {spec_id, second_spec}
         assert history["has_more"] is True
         assert "answer_key" not in history["runs"][0]
-        assert (
-            client.get("/runs", params={"limit": 1, "offset": 1}).json()["runs"][0]["id"] == first
-        )
+        assert history["runs"][0]["difficulty"] == "hard"
+        assert history["runs"][0]["responder_score"] == 87.5
+        assert history["runs"][0]["trainee_score"] is None
+        assert history["summary"] == {
+            "total": 2,
+            "training": 1,
+            "benchmark": 1,
+            "recovered": 1,
+            "average_trainee_score": 0,
+            "average_mitigation_seconds": 90,
+        }
+        page_two = client.get("/runs", params={"limit": 1, "offset": 1}).json()
+        assert page_two["runs"][0]["id"] == first
+        assert page_two["runs"][0]["trainee_score"] == 0
+        assert page_two["runs"][0]["responder_score"] is None
+        assert page_two["summary"] == history["summary"]
 
         cases: list[tuple[dict[str, int | str], list[int]]] = [
             ({"spec_id": spec_id}, [first]),
@@ -634,12 +659,28 @@ def test_run_history_filters_only_the_owners_finished_runs(
             filtered = client.get("/runs", params=filters)
             assert filtered.status_code == 200
             assert [row["id"] for row in filtered.json()["runs"]] == expected
+            assert filtered.json()["summary"] == history["summary"]
         assert client.get("/runs", params={"spec_id": 0}).status_code == 422
 
         monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "other")
         other = client.get("/runs").json()
         assert [row["id"] for row in other["runs"]] == [private]
         assert [item["id"] for item in other["scenarios"]] == [spec_id]
+        assert other["summary"]["total"] == 1
+        assert other["summary"]["average_trainee_score"] == 100
+        assert other["summary"]["average_mitigation_seconds"] is None
+        monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "unscored-owner")
+        ungraded = client.get("/runs").json()
+        assert [row["id"] for row in ungraded["runs"]] == [unscored]
+        assert ungraded["runs"][0]["trainee_score"] is None
+        assert ungraded["summary"]["recovered"] == 1
+        assert ungraded["summary"]["average_trainee_score"] is None
+        assert ungraded["summary"]["average_mitigation_seconds"] is None
+        monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "empty-owner")
+        empty = client.get("/runs").json()
+        assert empty["runs"] == []
+        assert empty["summary"]["total"] == 0
+        assert empty["summary"]["average_trainee_score"] is None
         monkeypatch.delitem(app.dependency_overrides, current_user_id)
         assert client.get("/runs").status_code == 401
 

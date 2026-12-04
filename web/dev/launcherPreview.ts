@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { historyPage, pastRuns, type PastRun } from "./previewHistory";
 
 // `npm run dev:preview`: a scripted fake backend, so the Launcher and Live Console can be tried
 // without a control plane, sign-in or OpenAI credits. Development only; never in a build.
@@ -305,6 +306,20 @@ function stream(run: SimRun, request: IncomingMessage, response: ServerResponse)
   flush();
 }
 
+/** Runs finished in this preview session, as Run History rows (they have no scores). */
+function finishedRuns(): PastRun[] {
+  return [...runs.values()].flatMap((run) => {
+    if (run.endedAt === null || run.status === "running") return [];
+    const scenario = scenarios.find(({ title }) => title === run.title) ?? scenarios[0]!;
+    return [{
+      id: run.id, scenario: { id: scenario.id, title: scenario.title },
+      difficulty: scenario.difficulty as PastRun["difficulty"], responder: run.responder, mode: "training",
+      status: run.status, ended_at: iso(run.started + run.endedAt * 1000),
+      responder_score: null, trainee_score: null, time_to_mitigate_s: null,
+    }];
+  });
+}
+
 export function launcherPreview(): Plugin {
   return {
     name: "launcher-preview",
@@ -321,6 +336,7 @@ export function launcherPreview(): Plugin {
 
           if (method === "GET" && path === "/api/scenarios") return send(response, 200, scenarios);
           if (method === "GET" && path === "/api/runs/responders") return send(response, 200, ["single", "multi", "runbook"]);
+          if (method === "GET" && path === "/api/runs") return send(response, 200, historyPage([...pastRuns, ...finishedRuns()], query));
           if (method === "GET" && path === "/api/runs/active") return send(response, 200, activeRun === null ? null : { id: activeRun });
           if (method === "POST" && path === "/api/environment/reset") {
             request.resume();
