@@ -1,24 +1,18 @@
 import { useContext, useEffect, useState } from "react";
 import { Link } from "react-router";
-import { api } from "../api/client";
+import { api, isLauncherPreview } from "../api/client";
 import type { components } from "../api/schema";
 import { FirebaseSession } from "../auth/firebase";
 import Icon from "../components/Icon";
-import "./RunHistory.css";
+import { DIFFICULTY_NAMES, MODE_NAMES, OUTCOME_NAMES, RESPONDER_NAMES } from "../labels";
 
 type History = components["schemas"]["RunHistory"];
 type Responder = components["schemas"]["Responder"];
 type Mode = components["schemas"]["RunMode"];
 
 const pageSize = 25;
-const responders: Record<Responder, string> = {
-  runbook: "Runbook bot",
-  single: "Single agent",
-  multi: "3-agent team",
-};
-const modes: Record<Mode, string> = { training: "Training", benchmark: "Benchmark" };
 const modeFilters = [
-  { value: "", label: "All runs", count: "total" },
+  { value: "", label: "All Runs", count: "total" },
   { value: "training", label: "Training", count: "training" },
   { value: "benchmark", label: "Benchmark", count: "benchmark" },
 ] as const;
@@ -47,11 +41,11 @@ function HistorySummary({ summary }: { summary?: History["summary"] }) {
         <dd>{summary ? `${summary.recovered} of ${summary.total} runs` : "All completed runs"}</dd>
       </div>
       <div>
-        <dt>Avg trainee score</dt>
+        <dt>Avg Trainee Score</dt>
         <dd>{scoreLabel(summary?.average_trainee_score)}</dd><dd>Training runs only</dd>
       </div>
       <div>
-        <dt>Avg time to mitigate</dt>
+        <dt>Avg Time to Mitigate</dt>
         <dd className="mono">{durationLabel(summary?.average_mitigation_seconds)}</dd>
         <dd>Across recovered runs</dd>
       </div>
@@ -130,15 +124,15 @@ function HistoryWorkspace({ token }: { token: string }) {
             setScenario(target.value);
             setPage(0);
           }}>
-            <option value="">Scenario</option>
+            <option value="">All Scenarios</option>
             {options.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
           </select>
           <select aria-label="Responder" value={responder} onChange={({ target }) => {
             setResponder(target.value as Responder | "");
             setPage(0);
           }}>
-            <option value="">Responder</option>
-            {Object.entries(responders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            <option value="">All Responders</option>
+            {Object.entries(RESPONDER_NAMES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </div>
       </div>
@@ -149,7 +143,7 @@ function HistoryWorkspace({ token }: { token: string }) {
           <button className="secondary" type="button" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
           {page > 0 && (
             <button className="secondary" type="button" onClick={() => setPage((n) => n - 1)}>
-              Previous page
+              Previous Page
             </button>
           )}
         </div>
@@ -170,8 +164,8 @@ function HistoryWorkspace({ token }: { token: string }) {
                     <th scope="col">Responder</th>
                     <th scope="col">Mode</th>
                     <th scope="col">Outcome</th>
-                    <th scope="col">Agents score</th>
-                    <th scope="col">Your score</th>
+                    <th scope="col">Responder Score</th>
+                    <th scope="col">Your Score</th>
                     <th scope="col">Open</th>
                   </tr>
                 </thead>
@@ -180,10 +174,10 @@ function HistoryWorkspace({ token }: { token: string }) {
                     <tr key={run.id}>
                       <td className="mono history-date"><time dateTime={run.ended_at}>{dateFormat.format(new Date(run.ended_at))}</time></td>
                       <th scope="row">{run.scenario.title}</th>
-                      <td><span className={`difficulty ${run.difficulty}`}>{run.difficulty}</span></td>
-                      <td>{responders[run.responder]}</td>
-                      <td><span className="history-mode" data-mode={run.mode}>{modes[run.mode]}</span></td>
-                      <td><span className="history-outcome" data-outcome={run.status}>{run.status.replaceAll("_", " ")}</span></td>
+                      <td><span className={`difficulty ${run.difficulty}`}>{DIFFICULTY_NAMES[run.difficulty]}</span></td>
+                      <td>{RESPONDER_NAMES[run.responder]}</td>
+                      <td><span className="history-mode" data-mode={run.mode}>{MODE_NAMES[run.mode]}</span></td>
+                      <td><span className="history-outcome" data-outcome={run.status}>{OUTCOME_NAMES[run.status]}</span></td>
                       <td className="history-score">{scoreLabel(run.responder_score)}</td>
                       <td className="history-score">{scoreLabel(run.trainee_score)}</td>
                       <td><Link to={`/runs/${run.id}/debrief`} aria-label={`Open debrief for run ${run.id}`}>Open <Icon name="arrow" /></Link></td>
@@ -211,16 +205,18 @@ function HistoryWorkspace({ token }: { token: string }) {
 }
 
 export default function RunHistory() {
-  const session = useContext(FirebaseSession);
+  const signedIn = useContext(FirebaseSession);
+  // Preview mode (npm run dev:preview) has no sign-in; its fake backend ignores the token.
+  const session = isLauncherPreview ? { uid: "preview", token: "preview" } : signedIn;
   return (
     <section className="ds history-page">
       <div className="page-title">
         <div>
           <span className="eyebrow">PERFORMANCE ARCHIVE</span>
-          <h1>Run history</h1>
+          <h1>Run History</h1>
           <p>Review decisions, track improvement, and revisit every incident.</p>
         </div>
-        <Link className="secondary" to="/"><span aria-hidden="true">←</span> Back to launcher</Link>
+        <Link className="secondary" to="/"><span aria-hidden="true">←</span> Back to Launcher</Link>
       </div>
       {session ? <HistoryWorkspace key={session.uid} token={session.token} /> : (
         <p><Link to="/sign-in">Sign in</Link> to see your completed runs.</p>

@@ -41,7 +41,7 @@ testing production sign-in.
 
 ### Launcher preview
 
-From `web/`, run `npm run dev:preview` to try the Launcher and Live Console without a control plane, sign-in or OpenAI credits. This opt-in Vite development mode skips the sign-in requirement and serves a scripted fake backend (`dev/launcherPreview.ts`) on the same origin, regardless of `VITE_API_BASE_URL`: fixture scenarios, Reset, and a simulated run with a 10-second healthy lead-in, an alert, agent steps for the chosen responder, an approval that counts down (approve, deny or let it time out), recovery and Stop. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
+From `web/`, run `npm run dev:preview` to try the Launcher and Live Console without a control plane, sign-in or OpenAI credits. This opt-in Vite development mode skips the sign-in requirement and serves a scripted fake backend (`dev/launcherPreview.ts`) on the same origin, regardless of `VITE_API_BASE_URL`: fixture scenarios, Reset, and a simulated run with a 10-second healthy lead-in, an alert, agent steps for the chosen responder, an approval that counts down (approve, deny or let it time out), recovery and Stop. Run History lists seven sample past runs (`dev/previewHistory.ts`) plus any run finished in the preview. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
 
 ## API types and build
 
@@ -103,3 +103,12 @@ Every Launcher request sends the Firebase ID token as a bearer token:
 With the control plane running on port 8000, run `npm run generate:api` from `web/` and commit the updated `src/api/schema.d.ts`. Run `npm run check:api` to check the generated types against the live OpenAPI schema. A clean `npm ci` and `npm run build` use the committed types and can run with the control plane offline.
 
 Vite's development proxy is local only. A production host can forward `/api/*` to the control plane before rewriting page URLs to `index.html`. Alternatively, set `VITE_API_BASE_URL` at build time to a control-plane origin configured to allow the frontend via CORS.
+
+### Run History
+
+`GET /runs` lists the signed-in user's finished runs, newest first, 25 per page: date, scenario,
+level, responder, mode, outcome, the responder's score and the trainee's score (training runs
+only; a runbook run has no approvals to grade, so it shows "—"). The mode buttons and the scenario
+and responder dropdowns filter the list. The summary cards and the mode counts come from the
+response's `summary` and always cover all of the user's finished runs. Each row opens its Debrief.
+Display names (responders, outcomes, modes, levels) live in `src/labels.ts`.
