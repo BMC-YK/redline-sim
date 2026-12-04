@@ -107,11 +107,20 @@ class TelemetryRuntime:
     def __init__(self) -> None:
         error_rate = float(os.environ.get("CHECKOUT_ERROR_RATE_THRESHOLD", "0.05"))
         latency = float(os.environ.get("CHECKOUT_P95_LATENCY_THRESHOLD_MS", "1000"))
+        # Inventory is capped at 256 MB and warns above 80% (about 205 MB); F3's leak crosses
+        # this well before the crash, so memory alerts on its own (FR-05).
+        memory = float(os.environ.get("MEMORY_THRESHOLD_MB", "200"))
         if not 0 <= error_rate <= 1 or not math.isfinite(latency) or latency < 0:
             raise ValueError("Invalid checkout alert thresholds")
+        if not math.isfinite(memory) or memory <= 0:
+            raise ValueError("Invalid memory alert threshold")
         self.bus = EventBus()
         self.detector = AlertDetector(
-            {"checkout_error_rate": error_rate, "checkout_p95_latency_ms": latency}
+            {
+                "checkout_error_rate": error_rate,
+                "checkout_p95_latency_ms": latency,
+                "memory_mb": memory,
+            }
         )
         # Fixed lock stripes bound memory while preserving ordering for each run.
         self.locks = tuple(asyncio.Lock() for _ in range(64))

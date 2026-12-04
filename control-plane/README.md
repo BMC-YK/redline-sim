@@ -2,7 +2,7 @@
 
 ## Responder tools
 
-Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service and returns the target's `deploy: <service> version <version>` log lines (and logs with a `deploy` context). Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500. `read_config(service)` returns the latest saved snapshot, or `None` when none has been recorded. It does not infer current settings from the scenario's private answer key.
+Create `ResponderTools(run_id, gate)` from `app.responders.tools` for each responder. `search_logs` supports a case-insensitive literal query, service, and level; `read_metrics` supports metric name and service; `list_deploys` supports service and returns the target's `deploy: <service> version <version>` log lines (and logs with a `deploy` context). Reads return saved telemetry newest first, with IDs and timestamps for citations. They default to 100 rows, with a maximum of 500.
 
 Deploys and full config snapshots are ordinary log entries with optional structured context. Target telemetry senders can post these through `/ingest`:
 
@@ -38,7 +38,7 @@ Error rules come first because D1 decoys only log warnings. Warnings on other se
 
 ## Single-agent baseline
 
-`SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. The default budget allows ten tool calls. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
+`SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. Its budget (FR-09) is ten tool calls and 30,000 reported tokens for the run; each reply's output limit shrinks to what is left of the token budget. In a real run (`AsyncResponderTools`) every model reply and tool call is journaled as an agent step under the agent name `single_agent` (FR-08), with the same phases as the team's agent loop, so run progress and scoring count it the same way. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
 
 The Runner must supply a run-scoped tool adapter. The multi-agent responder should use the same tool contract and limits so the benchmark can compare both strategies under the same conditions.
 
@@ -48,7 +48,7 @@ Agents can depend on `app.llm.client.LLMClient`. Both methods are asynchronous a
 
 Create `OpenAILLMClient` at runtime with `OPENAI_API_KEY` or an explicit key. Reuse it across calls and call `aclose()` at shutdown. An injected SDK client remains owned by its caller. The wrapper sends `store=False` to disable Responses storage for the request.
 
-Calls default to three attempts, a 15-second per-attempt timeout and a 30-second total deadline. Transient failures can retry within that budget. Refusals, incomplete or invalid output, and quota failures return a typed error. An ambiguous failure may still be billed. Costs are estimates for the final reported response at configured standard-tier rates, keyed by the returned model ID. Missing usage, cache detail, or rates leave the estimate unset. The wrapper logs metadata without recording prompts, replies, credentials, or raw provider errors.
+Calls default to three attempts, a 15-second per-attempt timeout and a 30-second total deadline. Transient failures can retry within that budget. Refusals, incomplete or invalid output, and quota failures return a typed error. An ambiguous failure may still be billed. Costs are estimates for the final reported response at configured standard-tier rates, keyed by the returned model ID. Missing usage, cache detail, or rates leave the estimate unset. Set the rates with `LLM_MODEL_RATES`, a JSON object of model ID to USD per million tokens, for example `{"gpt-5-mini": {"input": 0.25, "cached_input": 0.025, "output": 2.0}}` (example prices only; use the provider's current ones). Invalid JSON stops the app at startup. The wrapper logs metadata without recording prompts, replies, credentials, or raw provider errors.
 
 Tests can pass a `FakeLLMClient` as the same interface. Script plain text, JSON text for structured results, or an `LLMError` in call order. The fake records calls and fails if the script runs out.
 
@@ -66,7 +66,7 @@ Before upgrading from RL-26, stop accepting new runs, finish or recover any acti
 
 `POST /runs` accepts a validated spec ID, responder, seed, and training/manual approval. The app configures the Runner when `TARGET_ADMIN_TOKEN` and `TELEMETRY_SERVICE_TOKEN` are set. Configure `TARGET_STOREFRONT_URL`, `TARGET_ORDERS_URL`, `TARGET_INVENTORY_URL`, and `TARGET_LOADGEN_URL` for the target environment. Root Compose and the Cloud Run workflow already set these URLs. Without the required credentials, Start returns 503 and public routes are still available.
 
-The Runbook responder works without an LLM. Set `OPENAI_API_KEY` for Single Agent, Multi-Agent, and automated postmortems. These use `OPENAI_RESPONDER_MODEL`, which defaults to `gpt-4.1-mini`. The first alert starts the response after a short window for target logs to arrive. The runner keeps the drill open for pending approvals until the trainee decides, the approval expires, or the drill stops.
+The Runbook responder works without an LLM. Set `OPENAI_API_KEY` for Single Agent, Multi-Agent, and automated postmortems. These use `OPENAI_RESPONDER_MODEL`, which defaults to `gpt-4.1-mini`; set its prices in `LLM_MODEL_RATES` or runs report no cost. The first alert starts the response after a short window for target logs to arrive. Responders are paged with the scenario's alert text and the run's first alert, never the answer key. The runner keeps the drill open for pending approvals until the trainee decides, the drill stops, or the approval passes its 20 s deadline; the runner's own check denies it then, as there is no background timer.
 
 `GET /runs/{id}` returns the owner's lifecycle phase. `POST /runs/{id}/stop` records Stop durably and returns 202 while cleanup is pending. The five-minute execution deadline includes setup. Cleanup has a separate 30-second budget. The install requires a single supervising process, which also owns the in-process Event Bus. PostgreSQL prevents a second process from reserving the same environment.
 
@@ -126,7 +126,7 @@ with `extra="forbid"` to an async handler accepting that validated model and
 returning JSON-compatible data. `AgentTool.from_sync(name, description, arguments,
 handler)` calls a synchronous handler in a worker thread with validated keyword
 arguments. The evidence bindings expose only `search_logs`, `read_metrics`,
-`list_deploys`, and `read_config`; their reads default to 10 rows, at most 20,
+and `list_deploys`; their reads default to 10 rows, at most 20,
 because every row goes back into the prompt. For remediations, define a restricted argument
 model and a handler that constructs an explicitly allowed `Command` and calls
 `scoped_tools.propose_action(...)`; the Approval Gate remains the execution path.
@@ -276,8 +276,8 @@ an async step recorder, and a monotonic clock without network calls or sleeps.
 `app.responders.multi_agent.investigator.Investigator` consumes an
 `IncidentHandoff` addressed to Investigator and runs RL-41 with
 `agent="investigator"`. The complete incoming handoff, including the prior loop
-ID, is supplied as structured context. Only the four evidence tools are exposed:
-`search_logs`, `read_metrics`, `list_deploys`, and `read_config`. The prompt is
+ID, is supplied as structured context. Only the three evidence tools are exposed:
+`search_logs`, `read_metrics`, and `list_deploys`. The prompt is
 `app/responders/prompts/investigator.md`; no command or proposal tools are available.
 
 ```python
@@ -361,7 +361,7 @@ result = await remediator.run(investigation)
 ```
 
 The full investigation and remedy catalog become structured run context under
-`agent="remediator"`. The loop exposes the four evidence-read tools and one
+`agent="remediator"`. The loop exposes the three evidence-read tools and one
 `propose_action` tool. No direct execution or approval tool is exposed.
 The prompt lives in `app/responders/prompts/remediator.md`.
 
@@ -413,7 +413,7 @@ Runner. Cancellation and in-flight uncertainty remain visible in the loop journa
 
 ## Multi-agent team
 
-`TeamResponder` (`app.responders.multi_agent.team`, FR-06/FR-07) is the multi-agent `ResponderStrategy`. The First Responder triages once. Then each cycle the Investigator diagnoses, the Remediator proposes a fix, and the team waits for the decision (up to the Gate's 20 s auto-deny in training; immediate under benchmark auto-approve). If the fix is denied or times out, or runs while the system stays unhealthy, the next cycle starts at the Investigator with that feedback, including the trainee's deny reason (FR-30; docs/Example Data Flow.md steps 7 to 9). A fix that was denied, timed out or executed is never proposed again in the run; one that failed on the target may be.
+`TeamResponder` (`app.responders.multi_agent.team`, FR-06/FR-07) is the multi-agent `ResponderStrategy`. The First Responder triages once. Then each cycle the Investigator diagnoses, the Remediator proposes a fix, and the team waits for the decision (up to the Gate's 20 s auto-deny in training: there is no background timer, so waiting on the proposal is what denies it once 20 s have passed, stamped at the deadline; immediate under benchmark auto-approve). If the fix is denied or times out, or runs while the system stays unhealthy, the next cycle starts at the Investigator with that feedback, including the trainee's deny reason (FR-30; docs/Example Data Flow.md steps 7 to 9). A fix that was denied, timed out or executed is never proposed again in the run; one that failed on the target may be.
 
 The team stops when the system has recovered (`recovered(run_id)`, normally `TargetHealthProbe.recovered`), when an investigation is inconclusive or nothing new can be proposed, or after `MAX_CYCLES` (3). The Runner's 5-minute limit still applies.
 
@@ -424,7 +424,7 @@ result = await team.respond(incident, AsyncResponderTools(ResponderTools(run_id,
 
 Budget per cycle: 10 tool calls (2 triage in the first cycle only, 5 investigation, 3 remediation; `TOOL_CALLS`) and `token_budget` (30,000) tokens split the same way. The result's diagnosis is the latest investigation's root causes; `tool_calls` and `calls` cover every role and cycle, for the run's token and cost totals. A model error reports `failed`/`llm_error`, a used-up allowance or the last cycle without recovery `budget_exhausted`, and a crash in any role `failed`/`tool_error`.
 
-`ResponderTools.proposal_outcome(action_id)` returns a proposal's `status`, and once decided its `verdict` and the trainee's `reason`; the team uses it to wait for decisions.
+`ResponderTools.proposal_outcome(action_id)` returns a proposal's `status`, and once decided its `verdict` and the trainee's `reason`; the team uses it to wait for decisions. A proposal past its deadline is denied for timeout when read here; run cleanup does the same before cancelling what is left.
 
 ## Curated scenarios
 
@@ -440,7 +440,7 @@ The importer validates the YAML files as a batch before writing. Each YAML slug 
 
 After curated scenarios have been imported, Alembic blocks downgrading the curated-key migration. Dropping the keys would leave the rows in place and cause the next import to create duplicates.
 
-`GET /scenarios` lists validated scenarios as an array of ID, title, and difficulty. The endpoint currently has no auth dependency because Firebase verification is pending. It returns no private spec fields.
+`GET /scenarios` lists validated scenarios as an array of ID, title, and difficulty. The public endpoint returns no private spec fields.
 
 The Factory builds `inject_fault` and `inject_decoy` commands for the Scenario Runner to submit with system origin through the Approval Gate. Each command carries its `kind` and the settings for that kind. These names and settings are provisional until the target admin contract is implemented. The Factory does not call the target.
 
@@ -454,9 +454,9 @@ Example metric body for an active run:
 {"run_id":1,"service":"orders","data":{"kind":"metric","name":"checkout_error_rate","value":0.08}}
 ```
 
-Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. An alert fires strictly above the threshold and re-arms at or below it. Its threshold is stored atomically with the triggering telemetry.
+Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. A service's `memory_mb` alerts above 200 MB (`MEMORY_THRESHOLD_MB`), so F3's leak alerts before the crashes start. An alert fires strictly above the threshold and re-arms at or below it. Its threshold is stored atomically with the triggering telemetry.
 
-`GET /runs/{id}/events` sends stored telemetry and alerts to the authenticated run owner before switching to live delivery. Reconnect with the last processed frame ID in `Last-Event-ID`; cursors belong to one run and distinguish telemetry from its alert. The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record. The Firebase verifier and browser sign-in provider still need wiring.
+`GET /runs/{id}/events` sends stored telemetry and alerts to the authenticated run owner before switching to live delivery. Reconnect with the last processed frame ID in `Last-Event-ID`; cursors belong to one run and distinguish telemetry from its alert. The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record.
 
 The stream checks run status on idle heartbeats (every 15 seconds) and sends `run-ended` after delivering the remaining frames. A reconnect can therefore recover events missed just before a run finished. The server closes blocked sends after 10 seconds, and Live Console reconnects after 35 seconds without stream bytes.
 

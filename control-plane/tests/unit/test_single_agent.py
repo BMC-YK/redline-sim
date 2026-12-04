@@ -1,11 +1,14 @@
 import asyncio
 import json
+from typing import Any
 from unittest.mock import AsyncMock
 
-from app.llm.client import CallMetadata, LLMError
+from app.llm.agent_loop import StepState
+from app.llm.client import CallMetadata, LLMError, LLMResult
 from app.llm.fake_client import FakeLLMClient
 from app.responders.contracts import ResponderLimits
 from app.responders.single_agent import SingleAgentResponder
+from app.responders.tools import AsyncResponderTools
 
 
 def test_single_agent_investigates_proposes_and_finishes() -> None:
@@ -75,22 +78,23 @@ def test_single_agent_enforces_tool_budget() -> None:
     assert json.loads(fake.calls[-1].prompt)["remaining_tool_calls"] == 0
 
 
-def test_failure_keeps_prior_usage_and_projects_safe_config() -> None:
+def test_failure_keeps_prior_usage_and_shows_the_targets_deploy_lines() -> None:
     failed = CallMetadata("test", attempts=1, input_tokens=10)
     fake = FakeLLMClient(
-        ['{"action":{"kind":"read_config","service":"orders"}}', LLMError("refused", failed)]
+        ['{"action":{"kind":"list_deploys","service":"storefront"}}', LLMError("refused", failed)]
     )
     tools = AsyncMock()
-    tools.read_config.return_value = {
-        "id": 11,
-        "data": {"context": {"values": {"pool_size": 1, "password": "private-value"}}},
-    }
+    tools.list_deploys.return_value = [
+        {"id": 11, "data": {"kind": "log", "message": "deploy: storefront version broken"}},
+        {"id": 12, "data": {"kind": "log", "message": "unrelated line", "secret": "x"}},
+    ]
     responder = SingleAgentResponder(fake, model="test", max_output_tokens=128)
     result = asyncio.run(responder.respond("Checkout failing", tools))
     assert result.status == "failed" and result.reason == "llm_error"
     assert result.tool_calls == 1 and len(result.calls) == 2 and result.calls[-1] == failed
     evidence = json.loads(fake.calls[-1].prompt)["history"][0]["evidence"]
-    assert evidence == [{"id": 11, "config": {"pool_size": 1}}]
+    # The target's deploy line is shown; anything else from the row is not.
+    assert evidence == [{"id": 11, "message": "deploy: storefront version broken"}]
 
 
 def test_duplicate_fix_and_metadata_only_evidence_do_not_reach_gate() -> None:
@@ -127,3 +131,79 @@ def test_duplicate_fix_and_metadata_only_evidence_do_not_reach_gate() -> None:
     tools.propose_fix.assert_awaited_once_with(
         "revert_orders_db_config", reasoning="Pool evidence", cited_event_ids=[7]
     )
+
+
+class RecordingRecorder:
+    def __init__(self) -> None:
+        self.steps: list[StepState] = []
+
+    async def record(self, step: StepState) -> None:
+        self.steps.append(step)
+
+
+class RunTools:
+    """The synchronous ResponderTools surface AsyncResponderTools wraps, for run 42."""
+
+    run_id = 42
+
+    def search_logs(self, query: str, *, service: object, limit: int) -> list[dict[str, Any]]:
+        return [{"id": 7, "data": {"message": "pool exhausted", "level": "error"}}]
+
+    def propose_action(self, command: object, **_: object) -> dict[str, Any]:
+        return {"status": "pending"}
+
+
+def test_a_runs_model_replies_and_tool_calls_are_journaled_as_agent_steps() -> None:
+    usage = CallMetadata("test", attempts=1, input_tokens=5, output_tokens=2)
+    fake = FakeLLMClient(
+        [
+            LLMResult('{"action":{"kind":"search_logs","query":"pool","service":null}}', usage),
+            '{"action":{"kind":"propose_fix","command":"revert_orders_db_config",'
+            '"reasoning":"Pool exhaustion","cited_event_ids":[7]}}',
+            '{"action":{"kind":"finish","diagnosis":"Orders pool exhaustion"}}',
+        ]
+    )
+    recorder = RecordingRecorder()
+    responder = SingleAgentResponder(fake, model="test", max_output_tokens=128, recorder=recorder)
+
+    result = asyncio.run(responder.respond("Checkout is failing", AsyncResponderTools(RunTools())))  # type: ignore[arg-type]
+
+    assert result.status == "finished"
+    steps = [(s.phase, s.tool, s.summary) for s in recorder.steps]
+    assert steps == [
+        ("model_returned", "model", "search_logs"),
+        ("tool_requested", "search_logs", "query='pool' service=None"),
+        ("tool_returned", "search_logs", "1 events"),
+        ("model_returned", "model", "propose_fix"),
+        ("tool_requested", "propose_fix", "revert_orders_db_config"),
+        ("tool_returned", "propose_fix", "pending"),
+        ("model_returned", "model", "finish"),
+    ]
+    assert {s.run_id for s in recorder.steps} == {42}
+    assert [s.sequence for s in recorder.steps] == list(range(1, 8))
+    assert recorder.steps[0].metadata == usage
+
+
+def test_other_tools_are_not_journaled() -> None:
+    fake = FakeLLMClient(['{"action":{"kind":"finish","diagnosis":"Nothing found"}}'])
+    recorder = RecordingRecorder()
+    responder = SingleAgentResponder(fake, model="test", max_output_tokens=128, recorder=recorder)
+    asyncio.run(responder.respond("Checkout is failing", AsyncMock()))
+    assert recorder.steps == []
+
+
+def test_the_run_token_budget_stops_the_agent_and_caps_each_reply() -> None:
+    log_read = '{"action":{"kind":"search_logs","query":"","service":null}}'
+    heavy = CallMetadata("test", attempts=1, input_tokens=80, output_tokens=15)
+    fake = FakeLLMClient([LLMResult(log_read, heavy), LLMResult(log_read, heavy)])
+    tools = AsyncMock()
+    tools.search_logs.return_value = []
+    responder = SingleAgentResponder(
+        fake, model="test", max_output_tokens=128, limits=ResponderLimits(token_budget=100)
+    )
+
+    result = asyncio.run(responder.respond("Checkout is failing", tools))
+
+    assert (result.status, result.reason) == ("budget_exhausted", "token_budget")
+    assert [call.max_output_tokens for call in fake.calls] == [100, 5]
+    assert tools.search_logs.await_count == 2

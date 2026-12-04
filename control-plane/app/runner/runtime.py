@@ -4,12 +4,15 @@ import asyncio
 import logging
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager
 from urllib.parse import urlsplit
 
-from app.db.models import Responder
+from sqlalchemy import select
+
+from app.config import LLM_MODEL_RATES
+from app.db.models import Responder, Run, Telemetry
 from app.db.session import SessionLocal
-from app.gate.approval_gate import ApprovalGate, auto_deny_loop
+from app.gate.approval_gate import ApprovalGate
 from app.llm.client import OpenAILLMClient
 from app.referee.referee import JournalReferee
 from app.responders.base import ResponderStrategy
@@ -47,6 +50,27 @@ def _valid_target_url(url: str) -> bool:
         return False
 
 
+def incident_text(run_id: int) -> str:
+    """What the responder is paged with: the scenario's alert text (the same words the trainee
+    sees) and the run's first alert. Never the answer key."""
+    with SessionLocal() as db:
+        run = db.get(Run, run_id)
+        page = run.spec.alert_text if run is not None else ""
+        first = db.scalars(
+            select(Telemetry)
+            .where(Telemetry.run_id == run_id, Telemetry.alert_threshold.is_not(None))
+            .order_by(Telemetry.recorded_at, Telemetry.id)
+            .limit(1)
+        ).first()
+        if first is None:
+            return page or "Investigate the active checkout incident."
+        alert = (
+            f"First alert: {first.service} {first.data.get('name')} = {first.data.get('value')} "
+            f"(threshold {first.alert_threshold}) at {first.recorded_at.isoformat()}."
+        )
+        return f"{page} {alert}".strip()
+
+
 def _bind_responder(
     strategy: ResponderStrategy, gate: ApprovalGate
 ) -> Callable[[int], Awaitable[ResponderResult]]:
@@ -54,8 +78,9 @@ def _bind_responder(
         # Target services flush independently. Give diagnostic logs one window to arrive
         # after the first alert. The Runner can cancel this wait on Stop or timeout.
         await asyncio.sleep(EVIDENCE_WINDOW_SECONDS)
+        incident = await asyncio.to_thread(incident_text, run_id)
         tools = AsyncResponderTools(ResponderTools(run_id, gate))
-        return await strategy.respond("Investigate the active checkout incident.", tools)
+        return await strategy.respond(incident, tools)
 
     return respond
 
@@ -94,7 +119,7 @@ async def production_services() -> AsyncIterator[RunnerServices | None]:
         key = os.environ.get("OPENAI_API_KEY", "").strip()
         if key:
             model = os.environ.get("OPENAI_RESPONDER_MODEL", "").strip() or DEFAULT_MODEL
-            llm = OpenAILLMClient(api_key=key)
+            llm = OpenAILLMClient(api_key=key, rates=LLM_MODEL_RATES)
             stack.push_async_callback(llm.aclose)
             single = SingleAgentResponder(llm, model=model, max_output_tokens=1024)
             team = TeamResponder(llm, model=model, recovered=probe.recovered)
@@ -103,17 +128,12 @@ async def production_services() -> AsyncIterator[RunnerServices | None]:
             budgets.update({Responder.single: single, Responder.multi: team})
             postmortem = Scribe(llm, SessionLocal, model=model).write
 
-        expirations = asyncio.create_task(auto_deny_loop(gate, SessionLocal))
-        try:
-            yield RunnerServices(
-                gate,
-                HttpTraffic(config),
-                responders,
-                JournalReferee(gate, probe),
-                responder_budgets=budgets,
-                postmortem=postmortem,
-            )
-        finally:
-            expirations.cancel()
-            with suppress(asyncio.CancelledError):
-                await expirations
+        # No auto-deny task: actions are denied when read past their 20 s deadline (RL-29).
+        yield RunnerServices(
+            gate,
+            HttpTraffic(config),
+            responders,
+            JournalReferee(gate, probe),
+            responder_budgets=budgets,
+            postmortem=postmortem,
+        )

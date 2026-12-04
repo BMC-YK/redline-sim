@@ -88,7 +88,7 @@ Every 5 s each service sends the window since its last send to `TELEMETRY_URL`, 
   - `request_count`: requests that are not `/health` or `/admin/*`.
   - `error_count`: responses with status ≥ 500, plus unhandled exceptions. A 4xx such as a 409 out-of-stock is a business outcome, not an error.
   - `memory_mb`: the process's resident memory (VmRSS) at send time.
-- **Logs:** the service's log records at INFO and above from the window, oldest first, with lowercase levels (`info`, `warning`, `error`) and messages cut to 1,000 characters. At most 20 per window; when there are more, WARNING and above go first and INFO fills the rest. The sender's own failure warnings are never sent.
+- **Logs:** the service's log records at INFO and above from the window, oldest first, with lowercase levels (`info`, `warning`, `error`) and messages cut to 1,000 characters. At most 20 per window; when there are more, WARNING and above go first and INFO fills the rest. The sender's own failure warnings are never sent. Neither is admin activity (the `admin: …` lines from the fault knobs and admin API): it names the injected fault and labels the decoys, so it stays in the container's own logs. `deploy: <service> version <version>` lines are sent.
 - **Delivery** is fire-and-forget: a 2 s timeout per POST, no retries. A failure logs a warning and drops the rest of the window, so `/ingest` may see gaps. A metric that `/ingest` rejects with 422 is skipped silently and the window continues.
 - **No `TELEMETRY_URL`:** the same events are written to stdout, one JSON line each, whether or not a run is set (`run_id` is `null` outside a run). Logs go to stderr, so stdout carries nothing but events.
 

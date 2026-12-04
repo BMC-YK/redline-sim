@@ -76,9 +76,12 @@ def progress(
                 .select_from(AgentStep)
                 .where(
                     AgentStep.run_id == run_id,
+                    # One row per tool call. Since RL-62 the tool column holds the tool's name
+                    # on both the request and the result row (and "model" on replies), so the
+                    # phase is what identifies a call.
                     or_(
+                        AgentStep.args["phase"].astext == "tool_requested",
                         AgentStep.tool == "agent_loop:tool_requested",
-                        ~AgentStep.tool.startswith("agent_loop:"),
                     ),
                 )
             )

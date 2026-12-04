@@ -79,6 +79,12 @@ class RunContext:
         self._store.save({"run_id": run_id})
 
 
+# The fault knobs and admin API log what the control plane did ("admin: injected f1_db_failure
+# ..."). Those lines stay in the container's own logs but are never sent: agents and the Live
+# Console must see only symptoms, and decoys must stay unlabeled (FR-13).
+PRIVATE_LOGGERS = frozenset({"services.common.knobs", "services.common.admin_api"})
+
+
 class _LogBuffer(logging.Handler):
     def __init__(self) -> None:
         super().__init__(level=logging.INFO)
@@ -87,6 +93,8 @@ class _LogBuffer(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         if record.name == __name__:
             return  # the sender's own failure warnings must not feed back into telemetry
+        if record.name in PRIVATE_LOGGERS:
+            return  # admin activity would name the injected fault and label the decoys
         self.records.append((record.levelno, record.levelname, record.getMessage()))
 
 

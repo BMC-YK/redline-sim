@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { isLauncherPreview } from "../api/client";
 import {
   LauncherRequestError,
@@ -45,6 +45,7 @@ export default function Launcher() {
   const navigate = useNavigate();
   const session = useContext(FirebaseSession);
   const token = isLauncherPreview ? undefined : session?.token;
+  const canRun = isLauncherPreview || Boolean(token);
   const [list, setList] = useState<ScenarioList>({ status: "loading" });
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [scenarioId, setScenarioId] = useState<number | null>(null);
@@ -95,7 +96,7 @@ export default function Launcher() {
   }
 
   async function perform(kind: Operation) {
-    if (pending.current || (kind === "start" && scenarioId === null)) return;
+    if (!canRun || pending.current || (kind === "start" && scenarioId === null)) return;
     if (kind === "find" && !token) return;
     const controller = new AbortController();
     pending.current = controller;
@@ -111,7 +112,7 @@ export default function Launcher() {
           else void navigate(`/runs/${id}`);
         }
       } else if (kind === "reset") {
-        await resetEnvironment(controller.signal);
+          await resetEnvironment(controller.signal, token);
         if (pending.current === controller) {
           setFeedback({ message: "Environment reset.", error: false });
         }
@@ -142,6 +143,7 @@ export default function Launcher() {
     <>
       <h1>Launcher</h1>
       {isLauncherPreview && <p>Preview data. Start and Reset are simulated.</p>}
+      {!canRun && <p><Link to="/sign-in">Sign in</Link> to start a drill or reset the environment.</p>}
       <div className="launcher-layout">
         <section className="launcher-panel" aria-labelledby="scenarios-heading">
           <h2 id="scenarios-heading" ref={scenariosHeading} tabIndex={-1}>Scenarios</h2>
@@ -188,7 +190,7 @@ export default function Launcher() {
           <button
             className="start-run"
             type="button"
-            disabled={scenarioId === null}
+            disabled={!canRun || scenarioId === null}
             aria-disabled={operation !== null}
             onClick={() => void perform("start")}
           >
@@ -201,7 +203,7 @@ export default function Launcher() {
           )}
           <div className="reset-environment">
             <p>Use Reset to recover an environment stuck after a previous run.</p>
-            <button type="button" aria-disabled={operation !== null} onClick={() => void perform("reset")}>
+            <button type="button" disabled={!canRun} aria-disabled={operation !== null} onClick={() => void perform("reset")}>
               Reset
             </button>
           </div>

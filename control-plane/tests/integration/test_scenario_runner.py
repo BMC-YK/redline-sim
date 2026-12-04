@@ -4,8 +4,9 @@ import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import Event
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -15,6 +16,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.api import auth
 from app.api.auth import current_user_id
 from app.api.run_progress import progress
 from app.bus.events import AlertEvent
@@ -25,14 +27,19 @@ from app.db.models import (
     ActionStatus,
     ApprovalPolicy,
     Base,
+    Decision,
     RefereeRecord,
     Responder,
+    Run,
     RunMode,
+    Telemetry,
+    TelemetryKind,
     User,
+    Verdict,
 )
 from app.gate.approval_gate import ApprovalGate
 from app.main import app
-from app.runner import run_lock, runner
+from app.runner import run_lock, runner, runtime
 from app.scenarios.curated import import_curated
 from app.target.fake import FakeTargetClient
 
@@ -63,6 +70,37 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[sessionmaker[Ses
         with admin.begin() as connection:
             connection.execute(DropSchema(schema, cascade=True, if_exists=True))
         admin.dispose()
+
+
+def test_firebase_provisions_one_user_without_merging_different_uids(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, _ = database
+    monkeypatch.setattr(auth, "SessionLocal", sessions)
+
+    def verify(uid: str) -> dict[str, Any]:
+        return {
+            "uid": uid,
+            "email": "new@example.invalid",
+            "email_verified": True,
+            "name": "New User",
+        }
+
+    monkeypatch.setattr(auth, "_verify_token", verify)
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=2) as executor:
+        requests = [
+            executor.submit(client.get, "/runs/active", headers={"Authorization": "Bearer new"})
+            for _ in range(2)
+        ]
+        assert [request.result().status_code for request in requests] == [200, 200]
+        response = client.get("/runs/active", headers={"Authorization": "Bearer different"})
+        assert response.status_code == 403
+
+    with sessions() as db:
+        user = db.get(User, "new")
+        assert user is not None
+        assert user.email == "new@example.invalid"
+        assert db.get(User, "different") is None
 
 
 class Adapters:
@@ -213,6 +251,63 @@ def test_returned_responder_leaves_pending_approval_open(
             action.status = ActionStatus.denied
         wait_phase(client, run_id, "unresolved")
         assert client.get("/runs/active").json() is None
+
+
+def test_an_ignored_approval_times_out_and_ends_the_wait(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No background timer (RL-29): the Runner's wait itself denies the overdue proposal."""
+    sessions, spec_id = database
+    adapters = Adapters()
+    gate = ApprovalGate(adapters.target, timeout=timedelta(milliseconds=300))
+
+    async def propose(run_id: int) -> None:
+        with sessions.begin() as db:
+            gate.submit(db, run_id, RevertOrdersDbConfig(), ActionOrigin.agent)
+
+    services = runner.RunnerServices(gate, adapters, {Responder.single: propose}, adapters)
+    monkeypatch.setattr(app.state, "runner_services", services, raising=False)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    with TestClient(app) as client:
+        response = client.post("/runs", json=start_body(spec_id))
+        assert response.status_code == 201
+        run_id = response.json()["id"]
+        wait_phase(client, run_id, "unresolved")
+    with sessions() as db:
+        action = db.scalars(
+            select(Action).where(Action.run_id == run_id, Action.origin == ActionOrigin.agent)
+        ).one()
+        assert action.status is ActionStatus.denied
+        decision = db.scalars(select(Decision).where(Decision.action_id == action.id)).one()
+        assert decision.verdict is Verdict.timeout
+
+
+def test_responders_are_paged_with_the_alert_text_and_first_alert(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, spec_id = database
+    monkeypatch.setattr(runtime, "SessionLocal", sessions)
+    run_id, _, _ = run_lock.claim(spec_id, "owner", Responder.single, 0, "worker", 300)
+    with sessions() as db:
+        run = db.get(Run, run_id)
+        assert run is not None
+        page = run.spec.alert_text
+    assert runtime.incident_text(run_id) == page
+    with sessions.begin() as db:
+        db.add(
+            Telemetry(
+                run_id=run_id,
+                service="orders",
+                kind=TelemetryKind.metric,
+                data={"name": "checkout_error_rate", "value": 0.2},
+                recorded_at=datetime(2026, 1, 1, tzinfo=UTC),
+                alert_threshold=0.05,
+            )
+        )
+    assert runtime.incident_text(run_id) == (
+        f"{page} First alert: orders checkout_error_rate = 0.2 (threshold 0.05) "
+        "at 2026-01-01T00:00:00+00:00."
+    )
 
 
 def test_shutdown_rejects_new_starts(monkeypatch: pytest.MonkeyPatch) -> None:

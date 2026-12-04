@@ -103,7 +103,6 @@ def reads() -> LLMResult[str]:
                 ("search_logs", "{}"),
                 ("read_metrics", "{}"),
                 ("list_deploys", "{}"),
-                ("read_config", '{"service":"orders"}'),
             )
         ]
     )
@@ -145,19 +144,9 @@ def make(client: FakeLLMClient, journal: Journal, **options: Any) -> Investigato
                     "message": "Deploy",
                     "context": {"kind": "deploy", "version": "v2"},
                 },
-            )
+            ),
+            event(5, {"kind": "log", "level": "info", "message": "deploy: orders version v2"}),
         ]
-    )
-    tools.read_config = MagicMock(  # type: ignore[method-assign]
-        return_value=event(
-            5,
-            {
-                "kind": "log",
-                "level": "info",
-                "message": "Config",
-                "context": {"kind": "config", "values": {"pool_size": 1}},
-            },
-        )
     )
     tools.propose_action = MagicMock()  # type: ignore[method-assign]
     return Investigator(
@@ -190,7 +179,6 @@ def test_reads_diagnoses_and_dispatches_persisted_handoff() -> None:
         "search_logs",
         "read_metrics",
         "list_deploys",
-        "read_config",
     }
     assert journal.steps[0].agent == "investigator"
     assert not investigator.tools.propose_action.called  # type: ignore[attr-defined]
@@ -296,16 +284,8 @@ def test_unexplained_service_keeps_investigation_inconclusive() -> None:
 
 def test_cross_run_evidence_rejected() -> None:
     agent = make(FakeLLMClient([reads(), reply(assessment())]), Journal())
-    agent.tools.read_config = MagicMock(  # type: ignore[method-assign]
-        return_value=event(
-            5,
-            {
-                "kind": "log",
-                "level": "info",
-                "message": "Other run",
-            },
-            run_id=999,
-        )
+    agent.tools.list_deploys = MagicMock(  # type: ignore[method-assign]
+        return_value=[event(5, {"kind": "log", "level": "info", "message": "Other"}, run_id=999)]
     )
     result = asyncio.run(agent.run(handoff()))
     assert result.status == "inconclusive" and 5 not in result.evidence_ids

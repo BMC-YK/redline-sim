@@ -95,8 +95,13 @@ export async function findActiveRun(token: string, signal: AbortSignal): Promise
   return data.id;
 }
 
-export async function resetEnvironment(signal: AbortSignal): Promise<void> {
-  const response = await request("/environment/reset", { method: "POST", redirect: "error", signal });
+export async function resetEnvironment(signal: AbortSignal, token?: string): Promise<void> {
+  const response = await request("/environment/reset", {
+    method: "POST",
+    redirect: "error",
+    signal,
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
   if (response.status !== 204) {
     throw new Error("Reset completion not confirmed");
   }

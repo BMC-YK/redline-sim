@@ -140,7 +140,6 @@ def test_proposal_uses_real_responder_tools_and_gate_without_direct_mutation() -
         "search_logs",
         "read_metrics",
         "list_deploys",
-        "read_config",
         "propose_action",
     }
     sessions.begin.return_value.__exit__.assert_called_once_with(None, None, None)

@@ -193,13 +193,12 @@ class ScenarioRunner:
                     if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
                         return RunStatus.stopped
                     result = await services.responders[responder](run_id)
-                    if result is not None and result.diagnosis:
-                        await run_in_threadpool(
-                            run_lock.record_diagnosis, run_id, self.owner, result.diagnosis
-                        )
+                    if result is not None:
+                        await run_in_threadpool(run_lock.record_result, run_id, self.owner, result)
                     # Strategies may return after proposing a fix. Keep manual approvals open
-                    # while the supervisor still owns the run and its deadline.
-                    while await run_in_threadpool(self._has_pending_actions, run_id):
+                    # while the supervisor still owns the run and its deadline; one left
+                    # undecided past its 20 s is denied here (there is no background timer).
+                    while await run_in_threadpool(self._has_pending_actions, run_id, services.gate):
                         await asyncio.sleep(self.poll_interval)
                     return (
                         RunStatus.recovered
@@ -209,8 +208,9 @@ class ScenarioRunner:
             return RunStatus.unresolved
 
     @staticmethod
-    def _has_pending_actions(run_id: int) -> bool:
-        with SessionLocal() as db:
+    def _has_pending_actions(run_id: int, gate: ApprovalGate) -> bool:
+        with SessionLocal.begin() as db:
+            gate.expire_pending(db, run_id)
             return (
                 db.scalar(
                     select(Action.id)

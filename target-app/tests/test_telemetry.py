@@ -11,6 +11,7 @@ import pytest
 import respx
 from fastapi import FastAPI
 
+from services.common.knobs import FixSpec, Knobs
 from services.common.state_file import JsonStateFile
 from services.common.telemetry import RunContext, Telemetry, TelemetryConfig, TelemetryMiddleware
 from tests.helpers import ADMIN_HEADERS
@@ -59,7 +60,7 @@ async def test_events_carry_the_run_id_from_a_running_service(
     assert [e["data"]["name"] for e in events[:5]] == METRIC_NAMES  # metrics come first
     assert metrics(events)["request_count"] == 1
     sent = [log["message"] for log in logs(events)]
-    assert any("run context set to 7" in message for message in sent)
+    assert not any(message.startswith("admin:") for message in sent)  # admin stays private
     assert not any("confirmed" in message for message in sent)  # per-order lines are DEBUG
 
     assert (await orders.delete("/admin/run-context", headers=ADMIN_HEADERS)).json() == {
@@ -217,3 +218,44 @@ def test_run_context_survives_restart_and_ignores_old_string_ids(tmp_path: Path)
 
     path.write_text(json.dumps({"run_id": "d069c1f2-uuid"}), encoding="utf-8")
     assert RunContext(JsonStateFile(path)).run_id is None
+
+
+def test_admin_activity_stays_out_of_telemetry_but_deploys_are_sent(tmp_path: Path) -> None:
+    telemetry = make_telemetry(tmp_path)
+    for name, message in [
+        ("services.common.knobs", "admin: injected f1_db_failure (x) on orders"),
+        ("services.common.admin_api", "admin: run context set to 3"),
+        ("services.common.deploys", "deploy: orders version v2"),
+    ]:
+        add_log(telemetry, logging.INFO, message, name)
+    sent = [log["message"] for log in logs(telemetry.build_events())]
+    assert sent == ["deploy: orders version v2"]
+
+
+@pytest.mark.asyncio
+async def test_injected_faults_and_decoys_are_never_named_in_telemetry(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The knobs' own log lines would hand responders and the trainee the answer (FR-13)."""
+    telemetry = make_telemetry(tmp_path)
+    knobs = Knobs(
+        "storefront",
+        JsonStateFile(tmp_path / "knobs.json"),
+        ("f2_bad_deploy", "f5_cache_outage"),
+        {"restart_redis": FixSpec(reversible=False)},
+    )
+    root = logging.getLogger()
+    root.addHandler(telemetry.logs)
+    try:
+        with caplog.at_level(logging.INFO):
+            await knobs.inject("op-1", "f2_bad_deploy", {"config_version": "broken"})
+            decoy = {"service": "storefront", "message": "x"}
+            await knobs.inject("op-2", "d1_noisy_warnings", decoy)
+            await knobs.apply_fix("restart_redis", "action-1")
+    finally:
+        root.removeHandler(telemetry.logs)
+    sent = " ".join(log["message"] for log in logs(telemetry.build_events()))
+    assert "admin:" in caplog.text  # still in the container's own logs
+    for secret in ("f2_bad_deploy", "d1_noisy_warnings", "restart_redis", "op-1"):
+        assert secret not in sent
+    assert "deploy: storefront version broken" in sent  # the deploy itself is visible

@@ -23,7 +23,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from services.common.state_file import JsonStateFile
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)  # admin activity: kept out of telemetry (see telemetry.py)
+# Deploys are something a responder should see (F2, D2), so they get a logger of their own.
+deploy_logger = logging.getLogger("services.common.deploys")
 
 BASELINE_VERSION = "v1.0.0"
 BROKEN_VERSION = "broken"
@@ -294,7 +296,7 @@ class Knobs:
         self.deployments = [*self.deployments, {"version": version, "deployed_at": _now()}][
             -KEEP_DEPLOYS:
         ]
-        logger.info(f"deploy: {self.service} version {version}")
+        deploy_logger.info(f"deploy: {self.service} version {version}")
 
     def _undeploy(self, version: str | None) -> None:
         """Take an injected version back out of the stack, without a deploy log line."""

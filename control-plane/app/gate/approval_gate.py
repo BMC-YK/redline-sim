@@ -7,6 +7,10 @@ Rules for a submitted command:
   agent, high risk, training-> held as pending until a human decides, or it is
                                denied automatically after `timeout`
 
+There is no background timer: whatever reads a pending action (a decision, the agents
+waiting on it, run cleanup) first denies it if its deadline has passed, stamped at the
+deadline itself, so the 20 s holds however late it is noticed.
+
 Every command becomes a row in `actions` (that is the log), and every
 approve/deny/timeout/auto_approve becomes a row in `decisions`.
 
@@ -14,15 +18,13 @@ The gate never commits: the caller owns the transaction. Time comes from an
 injected clock so tests can move it forward instead of waiting.
 """
 
-import asyncio
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from sqlalchemy import select, text
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.commands.base import Command, UnknownCommandError
@@ -226,8 +228,7 @@ class ApprovalGate:
         now = self.clock.now()
         # A decision that arrives after the deadline loses, even if the
         # background expiry has not run yet.
-        if action.status is ActionStatus.pending and self._is_expired(action, now):
-            self._deny_for_timeout(db, action, now)
+        self.expire_if_overdue(db, action)
 
         if action.status is not ActionStatus.pending:
             raise ActionNotPendingError(f"action {action_id} is {action.status.value}")
@@ -248,23 +249,28 @@ class ApprovalGate:
 
     # ------------------------------------------------------- timeouts / stop
 
-    def expire_pending(self, db: Session) -> list[Action]:
-        """Deny every pending action older than the timeout. Call this periodically."""
+    def expire_pending(self, db: Session, run_id: int | None = None) -> list[Action]:
+        """Deny every pending action past its deadline (one run's, or all)."""
         now = self.clock.now()
-        overdue = db.scalars(
-            select(Action)
-            .where(
-                Action.status == ActionStatus.pending,
-                Action.created_at <= now - self.timeout,
-            )
-            .with_for_update(skip_locked=True)
-        ).all()
+        query = select(Action).where(
+            Action.status == ActionStatus.pending, Action.created_at <= now - self.timeout
+        )
+        if run_id is not None:
+            query = query.where(Action.run_id == run_id)
+        overdue = db.scalars(query.with_for_update(skip_locked=True)).all()
         for action in overdue:
-            self._deny_for_timeout(db, action, now)
+            self._deny_for_timeout(db, action)
         return list(overdue)
 
+    def expire_if_overdue(self, db: Session, action: Action) -> None:
+        """Deny one pending action whose deadline has passed. Lock the action first."""
+        if action.status is ActionStatus.pending and self._is_expired(action, self.clock.now()):
+            self._deny_for_timeout(db, action)
+
     def cancel_pending(self, db: Session, run_id: int) -> list[Action]:
-        """Cancel a run's pending actions (used when the run is stopped)."""
+        """Cancel a run's pending actions (used when the run is stopped). Ones already past
+        their deadline are denied for the timeout instead, as the trainee saw them expire."""
+        self.expire_pending(db, run_id)
         pending = db.scalars(
             select(Action)
             .where(Action.run_id == run_id, Action.status == ActionStatus.pending)
@@ -280,8 +286,9 @@ class ApprovalGate:
     def _is_expired(self, action: Action, now: datetime) -> bool:
         return now >= action.created_at + self.timeout
 
-    def _deny_for_timeout(self, db: Session, action: Action, now: datetime) -> None:
-        self._record_decision(db, action, Verdict.timeout, user_id=None, now=now)
+    def _deny_for_timeout(self, db: Session, action: Action) -> None:
+        deadline = action.created_at + self.timeout
+        self._record_decision(db, action, Verdict.timeout, user_id=None, now=deadline)
         action.status = ActionStatus.denied
         log.info("action %s denied automatically after %s", action.id, self.timeout)
 
@@ -318,22 +325,3 @@ class ApprovalGate:
                 correct=None,  # the Referee grades it later
             )
         )
-
-
-async def auto_deny_loop(
-    gate: ApprovalGate, session_factory: Callable[[], Session], interval: float = 1.0
-) -> None:
-    """Background task: every `interval` seconds, deny overdue pending actions.
-    Start it with asyncio.create_task() in the app's lifespan."""
-    while True:
-        try:
-            await asyncio.to_thread(_expire_once, gate, session_factory)
-        except SQLAlchemyError:
-            log.warning("Could not expire pending approvals. Retrying on the next interval.")
-        await asyncio.sleep(interval)
-
-
-def _expire_once(gate: ApprovalGate, session_factory: Callable[[], Session]) -> None:
-    with session_factory() as db:
-        if gate.expire_pending(db):
-            db.commit()

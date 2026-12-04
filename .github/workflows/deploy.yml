@@ -1,6 +1,6 @@
 # Deploys Redline on every merge to main:
 #   build -> push images to Artifact Registry
-#         -> run Alembic migrations on Cloud SQL (Cloud Run Job)
+#         -> run Alembic migrations and import curated scenarios on Cloud SQL
 #         -> deploy the control plane to Cloud Run
 #         -> deploy the target app to the VM, and the web app to Firebase Hosting
 #
@@ -69,7 +69,7 @@ jobs:
           docker push "$TARGET_IMAGE"
 
   migrate:
-    name: Run migrations on Cloud SQL
+    name: Migrate and seed Cloud SQL
     needs: build
     runs-on: ubuntu-latest
     env:
@@ -83,7 +83,8 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       # A one-off Cloud Run Job with the new image, so it reaches Cloud SQL the same way
       # the service does. --wait fails this step (and stops the deploy) if Alembic fails.
-      - run: |
+      - name: Run Alembic migrations
+        run: |
           gcloud run jobs deploy redline-migrate \
             --image "$CONTROL_PLANE_IMAGE" --region "$REGION" \
             --service-account "$RUNTIME_SA" \
@@ -91,6 +92,16 @@ jobs:
             --set-secrets DATABASE_URL=database-url:latest \
             --command alembic --args upgrade,head \
             --max-retries 0 --task-timeout 600 \
+            --execute-now --wait
+      - name: Import curated scenarios
+        run: |
+          gcloud run jobs deploy redline-seed-curated \
+            --image "$CONTROL_PLANE_IMAGE" --region "$REGION" \
+            --service-account "$RUNTIME_SA" \
+            --set-cloudsql-instances "$SQL_CONNECTION" \
+            --set-secrets DATABASE_URL=database-url:latest \
+            --command python --args=-m,app.scenarios.curated \
+            --tasks 1 --max-retries 0 --task-timeout 600 \
             --execute-now --wait
 
   deploy-control-plane:
@@ -129,7 +140,7 @@ jobs:
             --service-account "$RUNTIME_SA" \
             --add-cloudsql-instances "$SQL_CONNECTION" \
             --set-secrets DATABASE_URL=database-url:latest,OPENAI_API_KEY=openai-api-key:latest,TELEMETRY_SERVICE_TOKEN=target-service-token:latest,TARGET_ADMIN_TOKEN=target-admin-token:latest \
-            --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com;TARGET_STOREFRONT_URL=${TARGET}:8001;TARGET_ORDERS_URL=${TARGET}:8002;TARGET_INVENTORY_URL=${TARGET}:8003;TARGET_LOADGEN_URL=${TARGET}:8090" \
+            --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com;FIREBASE_PROJECT_ID=${PROJECT_ID};TARGET_STOREFRONT_URL=${TARGET}:8001;TARGET_ORDERS_URL=${TARGET}:8002;TARGET_INVENTORY_URL=${TARGET}:8003;TARGET_LOADGEN_URL=${TARGET}:8090" \
             --network default --subnet default --vpc-egress private-ranges-only \
             --timeout 3600 --max-instances 1 \
             --no-cpu-throttling --min-instances 1 \

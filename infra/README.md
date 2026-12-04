@@ -12,7 +12,7 @@ Cloud setup that isn't application code. The deploy pipeline itself is
 ## How a merge to main is deployed
 
 1. **Build:** the control-plane and target-app images are built and pushed to Artifact Registry, tagged with the commit SHA.
-2. **Migrate:** a Cloud Run Job runs `alembic upgrade head` against Cloud SQL with the new image. If it fails, nothing else deploys.
+2. **Migrate and seed.** The `redline-migrate` Cloud Run job upgrades Cloud SQL with the new image. After it succeeds, `redline-seed-curated` imports the scenario YAML files from that same image. Either job failing stops the rollout. If seeding fails, the migration remains applied. Correct the cause and rerun the workflow. Identical specs retain their IDs. Give changed specs new slugs so existing runs keep their original answer keys. Once curated rows exist, Alembic blocks downgrading past the migration that added curated keys.
 3. **Control plane:** deployed to Cloud Run with the database URL from Secret Manager, then its `/health` is checked.
 4. **Target app:** the compose files are copied to the VM over IAP SSH and `docker compose up -d` starts the new image.
 5. **Web app:** built with `VITE_API_BASE_URL` set to the Cloud Run URL and deployed to Firebase Hosting.

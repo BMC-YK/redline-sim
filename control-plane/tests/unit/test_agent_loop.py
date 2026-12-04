@@ -341,7 +341,12 @@ def test_database_recorder_allocates_steps_and_commits_snapshots() -> None:
     row = db.add.call_args.args[0]
     assert row.step_number == 8 and row.run_id == 1
     assert (row.tool, row.result_summary) == ("agent_loop:model_returned", "model_returned")
-    assert row.args == {"loop_id": "loop-id", "sequence": 2, "state": {"message": "ok"}}
+    assert row.args == {
+        "phase": "model_returned",
+        "loop_id": "loop-id",
+        "sequence": 2,
+        "state": {"message": "ok"},
+    }
     assert row.tokens_in == 10 and row.tokens_out == 2
     assert db.get.call_args.kwargs == {"with_for_update": True}
     sessions.begin.return_value.__exit__.assert_called_once_with(None, None, None)
