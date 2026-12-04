@@ -262,7 +262,8 @@ const TEAM = ["first_responder", "investigator", "remediator"];
 /**
  * One bar per team role, or a single bar for the single agent or runbook bot. The agent with
  * the latest step is working (or waiting on you, while its proposed fix is pending); agents
- * that worked before are done. When the run ends, all are idle.
+ * that worked before are done. When the run ends, all are idle, except the runbook bot: it has
+ * nothing left to do once its fix has executed, so from then on it reads Done.
  */
 export function agentBars(
   responder: Responder,
@@ -273,7 +274,11 @@ export function agentBars(
   const roster = responder === "multi" ? TEAM : [responder === "single" ? "single_agent" : "runbook"];
   const latest = steps.at(-1)?.agent ?? null;
   const seen = new Set(steps.map((step) => step.agent));
+  const runbookFixed = steps.some((step) =>
+    step.agent === "runbook" && step.phase === "tool_returned" && step.tool === "propose_fix" &&
+    step.summary === "executed");
   return roster.map((agent) => {
+    if (agent === "runbook" && runbookFixed) return { agent, name: agentName(agent), status: "Done" };
     // Once the run is resolved or stopped, every agent is idle again.
     let status: AgentStatus = "Idle";
     if (ended) return { agent, name: agentName(agent), status };

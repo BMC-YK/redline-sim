@@ -155,8 +155,11 @@ function script(run: SimRun): SimRun["script"] {
     say(19, () => step(run, "remediator", "model_returned", "model", "Orders' connection pool is exhausted. Proposing a config revert."));
     say(21, () => propose(run, "remediator"));
   } else if (run.responder === "single") {
+    say(1, () => step(run, "single_agent", "model_returned", "model", "Checkout errors are on orders, so its error logs should show the cause."));
     say(2, () => toolCall(run, "single_agent", "search_logs", "query='error' service=orders", "12 events"));
+    say(5, () => step(run, "single_agent", "model_returned", "model", "Inventory is warning about memory; checking whether that is related."));
     say(6, () => toolCall(run, "single_agent", "read_metrics", "name=memory_mb service=inventory", "8 events"));
+    say(9, () => step(run, "single_agent", "model_returned", "model", "Memory looks stable. Confirming how often the pool errors repeat."));
     say(10, () => toolCall(run, "single_agent", "search_logs", "query='QueuePool' service=orders", "9 events"));
     say(14, () => step(run, "single_agent", "model_returned", "model", "Orders' database pool is exhausted; the memory warnings are noise."));
     say(15, () => propose(run, "single_agent"));

@@ -24,18 +24,21 @@ class Choice(BaseModel):
 
 class SearchLogs(Choice):
     kind: Literal["search_logs"]
+    reason: str  # one sentence on why, shown in the Live Console feed
     query: str
     service: Service | None
 
 
 class ReadMetrics(Choice):
     kind: Literal["read_metrics"]
+    reason: str
     name: MetricName | None
     service: Service | None
 
 
 class ListDeploys(Choice):
     kind: Literal["list_deploys"]
+    reason: str
     service: Service | None
 
 
@@ -275,8 +278,8 @@ def _rationale(action: ReadChoice | ProposeFix | Finish) -> str:
         case Finish():
             text = action.diagnosis
         case _:
-            return f"calls {action.kind}"
-    return text.strip().splitlines()[0][:200] if text.strip() else action.kind
+            text = action.reason
+    return text.strip().splitlines()[0][:200] if text.strip() else f"calls {action.kind}"
 
 
 def _describe(action: ReadChoice) -> str:

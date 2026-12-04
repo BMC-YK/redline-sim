@@ -128,6 +128,7 @@ export default function ApprovalPanel(props: Props) {
           {notice && <p className="approval-notice" role="status">{notice}</p>}
         </div>
       )}
+      {action && notice && <p className="approval-notice" role="status">{notice}</p>}
       {waiting > 1 && <p className="approval-queue">{waiting - 1} more waiting after this one.</p>}
       <DiagnosisPick />
     </aside>

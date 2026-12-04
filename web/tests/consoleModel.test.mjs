@@ -60,6 +60,14 @@ test("agent bars show who is working and who waits on the trainee", () => {
   const remediating = [...steps, step(3, "remediator", "tool_requested", "propose_fix", "x", 3)];
   assert.deepEqual(agentBars("multi", remediating, true, false).map((bar) => bar.status), ["Done", "Done", "Waiting on You"]);
   assert.deepEqual(agentBars("runbook", [], false, false), [{ agent: "runbook", name: "Runbook Bot", status: "Idle" }]);
+  // The runbook bot is done once its fix executes, and stays done after the run ends.
+  const runbook = [
+    step(1, "runbook", "tool_requested", "propose_fix", "revert_orders_db_config", 1),
+    step(2, "runbook", "tool_returned", "propose_fix", "executed", 2),
+  ];
+  assert.equal(agentBars("runbook", runbook, false, false)[0].status, "Done");
+  assert.equal(agentBars("runbook", runbook, false, true)[0].status, "Done");
+  assert.equal(agentBars("runbook", runbook.slice(0, 1), false, false)[0].status, "Working");
   // Resolved or stopped: everyone is idle again.
   assert.deepEqual(agentBars("multi", remediating, true, true).map((bar) => bar.status), ["Idle", "Idle", "Idle"]);
 });

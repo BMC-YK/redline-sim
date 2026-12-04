@@ -64,7 +64,8 @@ the middle, and approvals on the right.
   ("× 12"). The feed shows the latest 150 items of the current tab.
 - **Agents row.** One bar per team role, or one bar for the single agent or the runbook bot. The
   agent with the latest step is Working, or Waiting on You while its fix is pending. Agents that
-  worked earlier are Done. Once the run is resolved or stopped, every bar is Idle.
+  worked earlier are Done. Once the run is resolved or stopped, every bar is Idle, except the
+  runbook bot, which reads Done from the moment its fix executes.
 - **Response metrics.** `GET /runs/{run_id}/progress` is polled each second; the clock ticks from
   server time plus monotonic browser time. Elapsed time counts from the run start against the
   5-minute cap. Time to detect and time to mitigate count from fault injection (`injected_at`),
@@ -73,6 +74,9 @@ the middle, and approvals on the right.
   reasoning, cited evidence and a 20-second countdown ring. Clicking a cited event opens a small
   popup at the pointer, loading older events from the saved run if needed. Deny takes an optional
   reason, which is sent to the agents. Runbook runs are approved automatically, so no card shows.
+  A fix still waiting when the run ends is cancelled; the panel says so. Fixes that fail on the
+  target are not shown (the service panel shows the real health) but stay saved for the Debrief.
+- **Stop Run** asks for confirmation first ("End this drill?"); Escape or Keep Running cancels.
 - **Diagnosis.** A structured pick (which service, what failed). It is not saved yet.
 - **Navigation lock.** While the user has an active run (`GET /runs/active`, checked on every
   navigation and every 3 seconds), every page redirects to its console and the top bar shows

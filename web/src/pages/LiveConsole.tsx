@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { isLauncherPreview } from "../api/client";
 import { FirebaseSession } from "../auth/firebase";
@@ -7,7 +7,7 @@ import ActivityFeed from "../components/console/ActivityFeed";
 import ApprovalPanel from "../components/console/ApprovalPanel";
 import ServicePanel from "../components/console/ServicePanel";
 import Icon from "../components/Icon";
-import { agentBars, buildFeed, type Responder, type Thresholds } from "../console/consoleModel";
+import { agentBars, buildFeed, commandTitle, type Responder, type Thresholds } from "../console/consoleModel";
 import { usePendingActions } from "../hooks/usePendingActions";
 import { useRunEvents } from "../hooks/useRunEvents";
 import { useRunProgress } from "../hooks/useRunProgress";
@@ -40,6 +40,30 @@ function Console({ runId, token }: { runId: string; token: string }) {
   const ended = connection === "ended" || (run !== undefined && run.status !== "running");
   const { actions, error: approvalsError, complete } = usePendingActions(runId, token, ended);
   const [notice, setNotice] = useState("");
+  const [confirmStop, setConfirmStop] = useState(false);
+  const lastPending = useRef<{ id: number; command: string } | null>(null);
+
+  // A fix still waiting when the run ends is cancelled. It isn't a feed event, but the card
+  // shouldn't just vanish: say what happened to it.
+  const pending = actions[0];
+  useEffect(() => {
+    if (pending) lastPending.current = { id: pending.id, command: pending.command };
+  }, [pending]);
+  useEffect(() => {
+    const last = lastPending.current;
+    if (!ended || !last) return;
+    const decided = events.some((event) =>
+      event.type === "gate" && event.action_id === last.id && event.stage !== "proposed");
+    if (!decided) setNotice(`${commandTitle(last.command)} was cancelled because the run ended.`);
+    lastPending.current = null;
+  }, [ended, events]);
+
+  useEffect(() => {
+    if (!confirmStop) return;
+    const cancel = (event: KeyboardEvent) => { if (event.key === "Escape") setConfirmStop(false); };
+    document.addEventListener("keydown", cancel);
+    return () => document.removeEventListener("keydown", cancel);
+  }, [confirmStop]);
 
   const responder = run?.responder as Responder | undefined;
   const feed = useMemo(() => buildFeed(events), [events]);
@@ -75,8 +99,27 @@ function Console({ runId, token }: { runId: string; token: string }) {
             <Link className="primary console-action" to={`/runs/${runId}/debrief`}>
               Open Debrief <Icon name="arrow" />
             </Link>
+          ) : confirmStop && canStop ? (
+            <span className="stop-confirm" role="group" aria-label="Confirm stopping the run">
+              <b>End this drill?</b>
+              <button type="button" className="console-action" autoFocus onClick={() => setConfirmStop(false)}>
+                Keep Running
+              </button>
+              <button
+                type="button"
+                className="console-action danger"
+                onClick={() => { setConfirmStop(false); void stop(); }}
+              >
+                <Icon name="stop" /> Stop Run
+              </button>
+            </span>
           ) : (
-            <button type="button" className="console-action" aria-disabled={!canStop} onClick={() => void stop()}>
+            <button
+              type="button"
+              className="console-action"
+              aria-disabled={!canStop}
+              onClick={() => { if (canStop) setConfirmStop(true); }}
+            >
               <Icon name="stop" /> {stopping ? "Stopping…" : "Stop Run"}
             </button>
           )}
