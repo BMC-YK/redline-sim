@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.api import (
     actions,
     benchmarks,
+    diagnosis,
     environment,
     events_sse,
     ingest,
@@ -92,6 +93,7 @@ app.include_router(scenarios.router)
 app.include_router(runs.router)
 app.include_router(run_progress.router)
 app.include_router(run_reports.router)
+app.include_router(diagnosis.router)
 app.include_router(postmortems.router)
 app.include_router(ingest.router)
 app.include_router(events_sse.router)

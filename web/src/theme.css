@@ -12,6 +12,10 @@
   --red-dark: #a82031;
   --green: #21865f;
   --amber: #bf7626;
+  /* Categorical chart slots 1-3 (dataviz reference palette, validated on --paper) */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
   --mono: "IBM Plex Mono", monospace;
 
   color: var(--ink);
@@ -1374,30 +1378,6 @@ fieldset:disabled .mode-list label { cursor: not-allowed; }
   background: #f2f0ec;
   border-radius: 0.25rem;
 }
-.deny-reason {
-  display: block;
-  margin-top: 0.5rem;
-  color: #8f8981;
-  font: 600 0.5rem var(--mono);
-  letter-spacing: 0.08em;
-}
-.deny-reason > span {
-  float: right;
-  color: #b0aaa2;
-}
-.deny-reason textarea {
-  box-sizing: border-box;
-  width: 100%;
-  height: 2.75rem;
-  margin-top: 0.375rem;
-  padding: 0.5625rem;
-  resize: none;
-  border: 0.0625rem solid #e3b7ba;
-  border-radius: 0.3125rem;
-  background: #fff;
-  color: #4b4641;
-  font: 0.5625rem/1.4 Inter, system-ui, sans-serif;
-}
 .approval-error {
   margin-top: 0.375rem;
   color: var(--red);
@@ -1437,36 +1417,37 @@ fieldset:disabled .mode-list label { cursor: not-allowed; }
   color: var(--amber);
   font-size: 0.5625rem;
 }
-.diagnosis-pick {
+/* The trainee's optional diagnosis: below the approval card when one is showing. */
+.diagnosis-note {
+  display: block;
   margin-top: 0.875rem;
   padding-top: 0.75rem;
   border-top: 0.0625rem solid var(--line);
 }
-.diagnosis-pick legend {
-  width: 100%;
+.diagnosis-label {
+  display: block;
   margin-bottom: 0.375rem;
   color: #8f8981;
   font: 600 0.5rem var(--mono);
   letter-spacing: 0.08em;
 }
-.diagnosis-pick legend span {
+.diagnosis-label span {
   float: right;
   color: #b0aaa2;
 }
-.diagnosis-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.375rem;
-}
-.diagnosis-pick select {
+.diagnosis-note textarea {
+  box-sizing: border-box;
   width: 100%;
-  min-height: 2rem;
-  padding: 0 0.4375rem;
+  height: 4rem;
+  padding: 0.5625rem;
+  resize: vertical;
   border: 0.0625rem solid var(--line);
   border-radius: 0.3125rem;
   background: #fff;
-  font-size: 0.5625rem;
+  color: #4b4641;
+  font: 0.5625rem/1.4 Inter, system-ui, sans-serif;
 }
+.diagnosis-note textarea:disabled { background: #f8f7f5; }
 
 @media (max-width: 65.625rem) {
   .console-page { overflow-x: auto; }
@@ -1644,3 +1625,169 @@ fieldset:disabled .mode-list label { cursor: not-allowed; }
 @media (max-width: 25rem) {
   .history-summary > div { padding-inline: 0.625rem; }
 }
+
+/* Debrief */
+.debrief-page { display: grid; gap: 0.875rem; font-size: 0.625rem; line-height: 1.6; }
+.debrief-run {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between;
+  gap: 0.75rem; padding-bottom: 0.875rem; border-bottom: 0.0625rem solid var(--ink);
+}
+.debrief-run > div:first-child { display: grid; flex: 1 1 auto; gap: 0.35rem; min-width: 0; }
+.debrief-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.debrief-run h1 { font-size: 2rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.05em; overflow-wrap: anywhere; }
+.debrief-run p { color: var(--muted); font: 500 0.5rem/1.6 var(--mono); }
+.debrief-run .eyebrow { font-size: inherit; }
+
+.debrief-summary {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  background: #292826; color: #fff; border-radius: 0.55rem; overflow: hidden;
+}
+.debrief-summary > div { min-width: 0; padding: 1.4rem 1.2rem 1.3rem; box-shadow: 0 0 0 0.0625rem #ffffff14; }
+.debrief-summary dt { color: #bbb4aa; font: 500 0.5rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.debrief-summary dd { margin-top: 0.75rem; font-size: 1.9rem; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+.debrief-summary small { color: #bbb4aa; font-size: 0.7rem; }
+.debrief-summary .debrief-score-caption { margin-top: 0.5rem; color: #bbb4aa; font-size: 0.5rem; font-weight: 400; line-height: 1.5; }
+.debrief-summary .debrief-outcome { font-size: 1.4rem; }
+.debrief-score-track { display: block; height: 0.14rem; margin-top: 0.7rem; background: #494643; }
+.debrief-score-track span { display: block; height: 100%; background: #ed4353; }
+
+.debrief-page .launcher-panel { background: var(--paper); border: 0.0625rem solid var(--line); border-radius: 0.4375rem; padding: 0.875rem; min-width: 0; }
+.debrief-page .launcher-panel h2 { margin-bottom: 0.625rem; font-size: 1rem; font-weight: 400; line-height: 1.3; letter-spacing: -0.025em; }
+.debrief-section-number { margin-inline-end: 0.65rem; color: var(--red); font: 600 0.55rem var(--mono); }
+.debrief-page .debrief-comparison { grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 0.9rem; margin: 0; }
+.debrief-root-cause { font-size: 0.8125rem; line-height: 1.45; }
+.debrief-page .debrief-fix { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; padding: 0.55rem; background: var(--bg); border-radius: 0.3rem; align-items: baseline; }
+.debrief-fix span, .debrief-diagnoses dt, .debrief-decisions thead {
+  color: var(--muted); font: 600 0.49rem/1.5 var(--mono); letter-spacing: 0.09em; text-transform: uppercase;
+}
+.debrief-fix code { color: var(--red-dark); font: 500 0.5625rem var(--mono); overflow-wrap: anywhere; }
+.debrief-diagnoses, .debrief-decisions, .debrief-page .postmortem-markdown {
+  border: 0.0625rem solid var(--line); border-radius: 0.43rem;
+}
+.debrief-diagnoses > div {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 0.75fr);
+  align-items: center; gap: 0.4rem 0.625rem; padding: 0.5625rem 0.625rem;
+}
+.debrief-diagnoses > div + div { border-top: 0.0625rem solid var(--line); }
+.debrief-comparison .debrief-diagnoses dt { margin: 0; font-weight: 600; }
+.debrief-diagnoses dd { font-size: 0.6875rem; line-height: 1.5; font-weight: 400; }
+.debrief-diagnoses > div > dd:nth-child(3) { font-size: 0.5rem; text-align: end; }
+.debrief-correct { color: #176e50; font-weight: 650; }
+.debrief-incorrect { color: var(--red-dark); font-weight: 650; }
+
+.debrief-decisions { overflow-x: auto; }
+.debrief-decisions table {
+  border-collapse: collapse; table-layout: fixed; width: 100%; min-width: 43rem; text-align: left;
+}
+.debrief-decisions thead { background: #f8f7f5; }
+.debrief-decisions :is(th, td) { padding-inline: 0.75rem; vertical-align: middle; }
+.debrief-decisions thead th { padding-block: 0.56rem; white-space: nowrap; }
+.debrief-decisions thead th:nth-child(1),
+.debrief-decisions thead th:nth-child(4) { width: 9%; }
+.debrief-decisions thead th:nth-child(2) { width: 27%; }
+.debrief-decisions thead th:nth-child(3),
+.debrief-decisions thead th:nth-child(5) { width: 15%; }
+.debrief-decisions tbody :is(th, td) { padding-block: 0.8rem; }
+.debrief-decisions tbody tr { border-top: 0.0625rem solid var(--line); }
+.debrief-decisions tbody { font-size: 0.5625rem; line-height: 1.5; }
+.debrief-decisions tbody code { font: 500 0.5625rem var(--mono); overflow-wrap: anywhere; }
+.debrief-decisions td:last-child { color: var(--muted); overflow-wrap: anywhere; }
+.debrief-decisions td p { margin-top: 0.2rem; color: var(--muted); }
+.debrief-decision-check { margin-inline-end: 0.35rem; }
+
+.debrief-investigation { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0.9rem; }
+.debrief-evidence-panels { display: grid; gap: 0.65rem; align-content: start; min-width: 0; }
+.debrief-page .debrief-decoys {
+  position: relative; padding: 0.7rem 0.9rem 0.7rem 3.1rem;
+  border: 0; border-inline-start: 0.16rem solid var(--red);
+  border-start-start-radius: 0; border-end-start-radius: 0;
+}
+.debrief-page .debrief-decoys h2 { margin-bottom: 0.24rem; font-size: 0.75rem; }
+.debrief-decoys .debrief-section-number { position: absolute; inset-inline-start: 0.85rem; top: 0.8rem; }
+.debrief-decoys dl { font-size: 0.5625rem; }
+.debrief-decoys dl > div + div { margin-top: 0.5rem; }
+.debrief-decoys dt { font-weight: 650; }
+.debrief-decoys dd { color: var(--muted); overflow-wrap: anywhere; }
+.debrief-metrics-panel { display: flex; flex-direction: column; }
+.debrief-page .debrief-metrics {
+  flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(4.1rem, 1fr); gap: 0.0625rem; padding: 0.0625rem; background: var(--line);
+}
+.debrief-metrics > div {
+  display: flex; flex-direction: column-reverse; justify-content: center;
+  gap: 0.45rem; background: var(--paper); min-width: 0; padding: 0.75rem;
+}
+.debrief-page .debrief-metrics dt { color: var(--muted); font-size: 0.5625rem; }
+.debrief-page .debrief-metrics dd { font: 650 1rem var(--mono); }
+
+.debrief-page .debrief-section { margin-top: 0; }
+.postmortem-heading, .debrief-feedback { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.postmortem-heading { justify-content: space-between; align-items: baseline; margin-bottom: 0.55rem; }
+.debrief-page .postmortem-heading h2 { margin: 0; }
+.debrief-page .postmortem-edit { color: var(--red-dark); font-size: 0.5625rem; font-weight: 500; padding: 0.35rem 0; }
+.debrief-page .postmortem-edit:hover { text-decoration: underline; }
+.debrief-page .postmortem-subtitle { margin: 0 0 0.55rem 1.3rem; color: var(--muted); font: 500 0.5rem/1.5 var(--mono); }
+.debrief-page .postmortem-markdown { padding: 0.75rem 0.875rem; font-size: 0.625rem; line-height: 1.5; }
+.debrief-page .postmortem-markdown a { text-decoration: underline; }
+.debrief-page .postmortem-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 0.65rem 0 0.4375rem; font-size: 0.6875rem; font-weight: 400; }
+.debrief-page .postmortem-markdown > :first-child { margin-top: 0; }
+.debrief-page .postmortem-markdown :is(ol, ul) { margin: 0.4rem 0 0; padding-inline-start: 1.1em; }
+.debrief-page .postmortem-markdown p + p { margin-top: 0.65rem; }
+.debrief-page .postmortem-citation { color: var(--red-dark); font: 500 0.5rem var(--mono); }
+.debrief-page .launcher-panel .primary { padding-inline: 0.875rem; }
+@media (max-width: 42rem) {
+  .debrief-investigation { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 25rem) {
+  .debrief-diagnoses > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
+  .debrief-diagnoses > div > dd:nth-child(3) { grid-column: 2; text-align: start; }
+}
+
+/* Letter grades, verdicts and hints */
+.debrief-summary .debrief-grade { margin-top: 0.5rem; color: #e9e3da; font-size: 0.5625rem; font-weight: 500; line-height: 1.4; }
+.debrief-summary .debrief-grade b { color: #fff; font: 700 0.8125rem var(--mono); }
+.debrief-pending { color: var(--muted); font-weight: 600; }
+.debrief-diagnoses .debrief-hint { grid-column: 2 / -1; color: var(--muted); font-size: 0.5625rem; }
+.debrief-fix b { font-size: 0.6875rem; font-weight: 600; }
+.debrief-decisions tbody th code { display: block; margin-top: 0.15rem; color: var(--muted); font-weight: 400; }
+
+/* Incident Timeline. Series colors are categorical slots 1-3 (validated: CVD and normal-vision
+   separation pass on the white panel; orange and aqua sit under 3:1 contrast, so every line
+   has a direct label, there's a legend, and a table view). Text never wears a series color. */
+.debrief-timeline { --storefront: var(--series-1); --orders: var(--series-2); --inventory: var(--series-3); }
+.timeline-subtitle { margin: -0.3rem 0 0.5rem; color: var(--muted); font-size: 0.5625rem; }
+.timeline-legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; margin: 0 0 0.4rem; padding: 0; list-style: none; font-size: 0.5625rem; }
+.timeline-legend li { display: inline-flex; align-items: center; gap: 0.35rem; }
+.debrief-timeline .swatch { display: inline-block; width: 0.75rem; height: 0.125rem; border-radius: 0.0625rem; background: var(--line); }
+.debrief-timeline .swatch.storefront { background: var(--storefront); }
+.debrief-timeline .swatch.orders { background: var(--orders); }
+.debrief-timeline .swatch.inventory { background: var(--inventory); }
+.timeline-chart { position: relative; margin: 0; }
+.timeline-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.timeline-chart text { fill: var(--muted); font: 500 8px var(--mono); }
+.timeline-grid, .timeline-baseline { stroke: var(--line); stroke-width: 1; }
+.timeline-threshold { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.timeline-chart .timeline-threshold-label { fill: var(--muted); }
+.timeline-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.timeline-line.storefront { stroke: var(--storefront); }
+.timeline-line.orders { stroke: var(--orders); }
+.timeline-line.inventory { stroke: var(--inventory); }
+.timeline-chart .timeline-labels text { fill: var(--ink); font: 600 8.5px "Inter", system-ui, sans-serif; }
+.timeline-marker line { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 2 2; }
+.timeline-chart .timeline-marker text { fill: var(--ink); font-weight: 600; }
+.timeline-crosshair { stroke: var(--ink); stroke-width: 1; opacity: 0.5; }
+.timeline-tooltip {
+  position: absolute; top: 0; transform: translateX(-50%); z-index: 2; pointer-events: none;
+  display: grid; gap: 0.15rem; min-width: 8.5rem; padding: 0.45rem 0.55rem;
+  background: var(--paper); border: 0.0625rem solid var(--line-dark); border-radius: 0.3rem;
+  box-shadow: 0 0.25rem 0.75rem #0000001a; font-size: 0.5625rem; line-height: 1.4;
+}
+.timeline-tooltip span { display: flex; align-items: center; gap: 0.35rem; }
+.timeline-tooltip span b { margin-left: auto; font-family: var(--mono); }
+.timeline-tooltip .swatch { width: 0.5rem; }
+.timeline-tooltip-event { color: var(--muted); }
+.timeline-table { margin-top: 0.6rem; font-size: 0.5625rem; }
+.timeline-table summary { cursor: pointer; color: var(--red-dark); font-weight: 600; }
+.timeline-table table { width: 100%; margin-top: 0.5rem; border-collapse: collapse; text-align: left; }
+.timeline-table caption { text-align: left; color: var(--muted); font: 600 0.49rem var(--mono); letter-spacing: 0.09em; text-transform: uppercase; padding-bottom: 0.25rem; }
+.timeline-table :is(th, td) { padding: 0.3rem 0.4rem; border-top: 0.0625rem solid var(--line); }

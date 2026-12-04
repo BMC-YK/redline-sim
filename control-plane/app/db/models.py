@@ -200,6 +200,9 @@ class Run(Base):
     # single agent journal no agent steps.
     responder_tool_calls: Mapped[int | None]
     responder_cost_usd: Mapped[Decimal | None] = mapped_column(MONEY)
+    # The trainee's optional root-cause diagnosis, free text (app.referee.diagnosis).
+    trainee_diagnosis: Mapped[str | None] = mapped_column(Text)
+    trainee_diagnosed_at: Mapped[datetime | None]
 
     spec: Mapped[ScenarioSpec] = relationship(back_populates="runs")
     benchmark: Mapped[Benchmark | None] = relationship(back_populates="runs")

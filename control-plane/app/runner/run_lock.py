@@ -21,6 +21,7 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal
 from app.gate.approval_gate import lock_target_writes
+from app.referee.diagnosis import saved_diagnosis
 from app.referee.journal import freeze_cutoff, initialize
 from app.responders.budgets import default_tool_calls_cap
 from app.responders.contracts import ResponderResult
@@ -137,6 +138,7 @@ def state(run_id: int, user_id: str, owner: str, *, stop: bool = False) -> dict[
             "deadline": deadline,
             "title": run.spec.title,
             "responder": run.responder,
+            "diagnosis": saved_diagnosis(run),
         }
 
 

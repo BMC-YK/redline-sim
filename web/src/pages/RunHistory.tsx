@@ -5,6 +5,7 @@ import type { components } from "../api/schema";
 import { FirebaseSession } from "../auth/firebase";
 import Icon from "../components/Icon";
 import { DIFFICULTY_NAMES, MODE_NAMES, OUTCOME_NAMES, RESPONDER_NAMES } from "../labels";
+import { FROM_RUN_HISTORY } from "../navigation";
 
 type History = components["schemas"]["RunHistory"];
 type Responder = components["schemas"]["Responder"];
@@ -180,7 +181,7 @@ function HistoryWorkspace({ token }: { token: string }) {
                       <td><span className="history-outcome" data-outcome={run.status}>{OUTCOME_NAMES[run.status]}</span></td>
                       <td className="history-score">{scoreLabel(run.responder_score)}</td>
                       <td className="history-score">{scoreLabel(run.trainee_score)}</td>
-                      <td><Link to={`/runs/${run.id}/debrief`} aria-label={`Open debrief for run ${run.id}`}>Open <Icon name="arrow" /></Link></td>
+                      <td><Link to={`/runs/${run.id}/debrief`} state={FROM_RUN_HISTORY} aria-label={`Open debrief for run ${run.id}`}>Open <Icon name="arrow" /></Link></td>
                     </tr>
                   ))}
                 </tbody>

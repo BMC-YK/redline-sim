@@ -49,6 +49,8 @@ class RunState(RunId):
     responder: Responder
     # Alert thresholds by metric, for the Live Console's health colors. Not run-specific.
     alert_thresholds: dict[str, float] = {}
+    # The trainee's own saved diagnosis, so a reloaded console shows it. Never its grade.
+    diagnosis: str | None = None
 
 
 def get_runner(request: Request) -> ScenarioRunner:

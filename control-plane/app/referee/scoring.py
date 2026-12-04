@@ -17,6 +17,7 @@ from app.db.models import (
     Score,
 )
 from app.referee.decision_grading import grade_decision, label_decision, suitable_fix
+from app.referee.diagnosis import with_diagnosis_bonus
 from app.referee.responder_metrics import fill_responder_metrics
 from app.scenarios.spec import AnswerKey
 
@@ -88,6 +89,10 @@ def score_run(db: Session, run_id: int) -> bool:
     score.decision_accuracy = accuracy
     score.harmful_approvals = sum(harmful) if harmful else None
     score.good_fixes_blocked = sum(blocked) if blocked else None
-    score.trainee_score = 100 * accuracy if accuracy is not None else None
+    # A correct diagnosis (FR-29) is a bonus on top; t_diagnosis_correct stays unset until an
+    # LLM grader for the free-text diagnosis exists, so for now nothing is added or taken away.
+    score.trainee_score = with_diagnosis_bonus(
+        100 * accuracy if accuracy is not None else None, score.t_diagnosis_correct
+    )
     record.scored_at = datetime.now(UTC)
     return True

@@ -111,7 +111,8 @@ function Console({ runId, token }: { runId: string; token: string }) {
             </b>
           </span>
           {released ? (
-            <Link className="primary console-action" to={`/runs/${runId}/debrief`}>
+            // replace: the Debrief takes the console's place in history, so Back can't return to it.
+            <Link className="primary console-action" to={`/runs/${runId}/debrief`} replace>
               Open Debrief <Icon name="arrow" />
             </Link>
           ) : needsReset ? (
@@ -183,6 +184,8 @@ function Console({ runId, token }: { runId: string; token: string }) {
           autoApprove={responder === "runbook"}
           ended={ended}
           notice={notice}
+          runId={Number(runId)}
+          diagnosis={run === undefined ? undefined : run.diagnosis ?? null}
           onDecision={(id, message) => { complete(id); setNotice(message); }}
         />
       </div>

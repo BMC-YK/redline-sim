@@ -41,7 +41,7 @@ testing production sign-in.
 
 ### Launcher preview
 
-From `web/`, run `npm run dev:preview` to try the Launcher and Live Console without a control plane, sign-in or OpenAI credits. This opt-in Vite development mode skips the sign-in requirement and serves a scripted fake backend (`dev/launcherPreview.ts`) on the same origin, regardless of `VITE_API_BASE_URL`: fixture scenarios, Reset, and a simulated run with a 10-second healthy lead-in, an alert, agent steps for the chosen responder, an approval that counts down (approve, deny or let it time out), recovery and Stop. Run History lists seven sample past runs (`dev/previewHistory.ts`) plus any run finished in the preview. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
+From `web/`, run `npm run dev:preview` to try the Launcher and Live Console without a control plane, sign-in or OpenAI credits. This opt-in Vite development mode skips the sign-in requirement and serves a scripted fake backend (`dev/launcherPreview.ts`) on the same origin, regardless of `VITE_API_BASE_URL`: fixture scenarios, Reset, and a simulated run with a 10-second healthy lead-in, an alert, agent steps for the chosen responder, an approval that counts down (approve, deny or let it time out), recovery and Stop. Run History lists seven sample past runs (`dev/previewHistory.ts`) plus any run finished in the preview, and each opens a Debrief (`dev/previewDebrief.ts`: report, recorded stream and, for run 907, a postmortem). Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
 
 ## API types and build
 
@@ -82,11 +82,15 @@ the middle, and approvals on the right.
   A fix still waiting when the run ends is cancelled; the panel says so. Fixes that fail on the
   target are not shown (the service panel shows the real health) but stay saved for the Debrief.
 - **Stop Run** asks for confirmation first ("End this drill?"); Escape or Keep Running cancels.
-- **Diagnosis.** A structured pick (which service, what failed). It is not saved yet.
+- **Diagnosis.** One optional text box, below the approval card when one is showing. It's
+  saved (`POST /runs/{run_id}/diagnosis`) a moment after typing pauses and when it loses focus,
+  can change until the run ends, and a reload shows it (`diagnosis` on `GET /runs/{run_id}`).
+  Only the Referee and the Debrief see it, never the agents. Approval cards take no reason.
 - **Navigation lock.** While the user has an active run (`GET /runs/active`, checked on every
   navigation and every 3 seconds), every page redirects to its console and the top bar shows
   "Run in progress · navigation locked". The console offers **Open debrief** once the
-  environment is released. If cleanup fails (phase `recovery_required`), the lock would
+  environment is released. The Debrief replaces the console in the browser history and has no
+  link back, so a finished run can't be reopened in the console from there. If cleanup fails (phase `recovery_required`), the lock would
   otherwise keep the user away from the Launcher's Reset, so the console swaps Stop Run for
   **Reset Environment** (`POST /environment/reset`), which ends the run and frees the
   environment.
@@ -115,3 +119,29 @@ only; a runbook run has no approvals to grade, so it shows "—"). The mode butt
 and responder dropdowns filter the list. The summary cards and the mode counts come from the
 response's `summary` and always cover all of the user's finished runs. Each row opens its Debrief.
 Display names (responders, outcomes, modes, levels) live in `src/labels.ts`.
+
+### Debrief
+
+`GET /runs/{run_id}/report` fills the page once the run has ended:
+
+- **Scores.** Your Score (the share of your graded approve/deny calls that were right) and the
+  Responder Score, each with a letter grade on a fixed scale (`src/debrief/grades.ts`: A from 93,
+  A− from 90, B+ 87, B 83, B− 80, C+ 77, C 73, C− 70, D 60, F below). Your Score also gets a
+  caption: Excellent Command (A), Solid Judgment (B), Needs Review (C), Risky Calls (D), Unsafe
+  Calls (F). Scores show once grading is done.
+- **Answer Key** and **Diagnosis Comparison**: your diagnosis, the responder's, and the actual
+  cause. Your diagnosis is a bonus: once AI grading is on, a correct one adds 10 points to Your
+  Score (capped at 100); none, or a wrong one, costs nothing. Until then it's shown ungraded.
+- **Decision Review**: each proposal, your call, how long it took, the grade and why.
+- **Incident Timeline** (`src/components/debrief/IncidentTimeline.tsx`): each service's worst
+  reading against its alert threshold over the run, read from the run's saved event stream, with
+  the first alert, every decision and every executed fix marked. It works for any scenario, caps
+  the drawing at 2× the threshold (the tooltip shows the real value), and has a table view.
+- **Why the Decoy Looked Real**, **Responder Metrics**, and the **Postmortem Draft** (read, edit,
+  cite). Without the AI responders the Scribe is off, and the page says so.
+- **Way back.** A Debrief opened from Run History shows "← Back to Run History" next to New
+  Drill. Opened any other way (the Live Console, a pasted link) it has no back button, and it
+  never links back to the Live Console. The opening page passes this in the router's navigation
+  state (`src/navigation.ts`); the Benchmark screen will pass its own `returnTo` and hide New Drill.
+- **Runbook runs are the special case:** the Runbook Bot approves its own fixes and uses no LLM,
+  so there's no Your Score, no Decision Review and no cost. Agents get the full page.

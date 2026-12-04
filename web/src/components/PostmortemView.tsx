@@ -64,7 +64,10 @@ function requestOptions(runId: number, token: string, signal: AbortSignal) {
   } as const;
 }
 
-export default function PostmortemView({ runId, token }: { runId: number; token: string }) {
+/** `scribeOn` is false when this deployment runs without the AI Scribe (no OpenAI key). */
+export default function PostmortemView({ runId, token, scribeOn, number }: {
+  runId: number; token: string; scribeOn: boolean | undefined; number: string;
+}) {
   const [postmortem, setPostmortem] = useState<Postmortem | null>();
   const [draft, setDraft] = useState<string>();
   const [citationId, setCitationId] = useState<string>();
@@ -136,12 +139,25 @@ export default function PostmortemView({ runId, token }: { runId: number; token:
   const citation = postmortem?.citations.find(({ id }) => id === citationId);
   return (
     <section className="launcher-panel debrief-section" aria-labelledby="postmortem-heading">
-      <h2 id="postmortem-heading">Postmortem</h2>
+      <div className="postmortem-heading">
+        <h2 id="postmortem-heading"><span className="debrief-section-number" aria-hidden="true">{number}</span>Postmortem Draft</h2>
+        {postmortem && draft === undefined && (
+          <button className="postmortem-edit" type="button" onClick={() => {
+            setSaved(false);
+            setDraft(postmortem.markdown);
+          }}>Edit Draft</button>
+        )}
+      </div>
+      {!!postmortem?.citations.length && <p className="postmortem-subtitle">Citations link to recorded evidence</p>}
       {loadError && <p role="alert">Couldn’t load the postmortem.</p>}
       {postmortem === undefined && !loadError && <p role="status">Loading postmortem…</p>}
-      {postmortem === null && !loadError && <p>No postmortem has been generated yet.</p>}
-      {(loadError || postmortem === null) && (
-        <button type="button" onClick={() => setAttempt((n) => n + 1)}>Refresh postmortem</button>
+      {postmortem === null && !loadError && (
+        <p>{scribeOn === false
+          ? "Postmortems are written by the AI Scribe, which isn’t turned on for this deployment."
+          : "No postmortem has been generated yet."}</p>
+      )}
+      {(loadError || (postmortem === null && scribeOn !== false)) && (
+        <button className="secondary" type="button" onClick={() => setAttempt((n) => n + 1)}>Refresh Postmortem</button>
       )}
 
       {postmortem && (draft !== undefined ? (
@@ -151,10 +167,10 @@ export default function PostmortemView({ runId, token }: { runId: number; token:
             <textarea rows={12} value={draft} disabled={saving}
               onChange={({ target }) => setDraft(target.value)} />
           </label>
-          <button type="submit" disabled={saving || !draft.trim()}>
+          <button className="primary" type="submit" disabled={saving || !draft.trim()}>
             {saving ? "Saving…" : "Save"}
           </button>{" "}
-          <button type="button" disabled={saving} onClick={() => {
+          <button className="secondary" type="button" disabled={saving} onClick={() => {
             setDraft(undefined);
             setSaveError(undefined);
           }}>Cancel</button>
@@ -192,10 +208,6 @@ export default function PostmortemView({ runId, token }: { runId: number; token:
               <p>{citation.summary}</p>
             </section>
           )}
-          <button type="button" onClick={() => {
-            setSaved(false);
-            setDraft(postmortem.markdown);
-          }}>Edit postmortem</button>
         </>
       ))}
     </section>
