@@ -190,6 +190,19 @@ def test_answer_key_never_appears_before_the_run_ends(
             assert adapters.responded.wait(5)
             captured.append(client.get(f"/runs/{run_id}"))
             assert adapters.action_id is not None
+            # Every other endpoint the console and Launcher call while a run is live.
+            captured.append(client.get(f"/runs/{run_id}/progress"))
+            captured.append(client.get(f"/actions?run_id={run_id}"))
+            captured.append(client.get("/runs/responders"))
+            captured.append(client.get("/runs"))
+            captured.append(client.post(f"/runs/{run_id}/diagnosis", json={"text": "My guess."}))
+            # The Debrief's report and the postmortem are refused until the run ends.
+            too_early = [
+                client.get(f"/runs/{run_id}/report"),
+                client.get(f"/runs/{run_id}/postmortem"),
+            ]
+            assert all(response.status_code in (404, 409) for response in too_early)
+            captured.extend(too_early)
             decision_response = client.post(
                 f"/actions/{adapters.action_id}/decision", json={"verdict": "deny"}
             )
@@ -201,7 +214,10 @@ def test_answer_key_never_appears_before_the_run_ends(
             captured.append(client.get(f"/runs/{run_id}"))
 
             # The full SSE event log, replayed from the start of the run.
-            captured.append(client.get(f"/runs/{run_id}/events"))
+            stream = client.get(f"/runs/{run_id}/events")
+            assert stream.status_code == 200
+            assert "event: gate" in stream.text  # the replay isn't empty
+            captured.append(stream)
     finally:
         app.dependency_overrides.pop(current_user_id, None)
 
@@ -213,3 +229,13 @@ def test_answer_key_never_appears_before_the_run_ends(
     haystack = "\n".join(response.text for response in captured)
     assert SECRET_TRUE_CAUSE not in haystack
     assert SECRET_CORRECT_FIX not in haystack
+    for field in ("answer_key", "true_cause", "correct_fix", "decoy_explanations"):
+        assert field not in haystack
+    # An error page or an empty reply would pass the checks above, so every capture must have
+    # succeeded (the two refused-until-the-end reads are the only exceptions).
+    failed = [
+        (r.request.url.path, r.status_code)
+        for r in captured
+        if r.status_code >= 400 and not r.request.url.path.endswith(("/report", "/postmortem"))
+    ]
+    assert failed == []

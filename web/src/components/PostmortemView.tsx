@@ -79,9 +79,13 @@ function requestOptions(runId: number, token: string, signal: AbortSignal) {
 }
 
 /** `scribeOn` is false when this deployment runs without the AI Scribe (no OpenAI key). */
-export default function PostmortemView({ runId, token, scribeOn, number, startedAt }: {
+const WAIT_FOR_SCRIBE_MS = 2 * 60_000;
+const RECHECK_MS = 5000;
+
+export default function PostmortemView({ runId, token, scribeOn, number, startedAt, endedAt }: {
   runId: number; token: string; scribeOn: boolean | undefined; number: string;
   startedAt: string; // the run's start, so evidence reads as time into the run
+  endedAt: string; // the Scribe writes after the run ends, so a fresh Debrief waits for it
 }) {
   const [postmortem, setPostmortem] = useState<Postmortem | null>();
   const [draft, setDraft] = useState<string>();
@@ -112,6 +116,16 @@ export default function PostmortemView({ runId, token, scribeOn, number, started
     void load();
     return () => controller.abort();
   }, [runId, token, attempt]);
+
+  // The Scribe writes once the run's cleanup and grading are done, so a Debrief opened right
+  // away finds no postmortem yet: check again every few seconds for a couple of minutes.
+  const writing = postmortem === null && !loadError && scribeOn !== false &&
+    Date.now() - Date.parse(endedAt) < WAIT_FOR_SCRIBE_MS;
+  useEffect(() => {
+    if (!writing) return;
+    const timer = window.setTimeout(() => setAttempt((n) => n + 1), RECHECK_MS);
+    return () => window.clearTimeout(timer);
+  }, [writing, attempt]);
 
   useEffect(() => () => saveRequest.current?.abort(), []);
 
@@ -170,11 +184,12 @@ export default function PostmortemView({ runId, token, scribeOn, number, started
       {loadError && <p role="alert">Couldn’t load the postmortem.</p>}
       {postmortem === undefined && !loadError && <p role="status">Loading postmortem…</p>}
       {postmortem === null && !loadError && (
-        <p>{scribeOn === false
+        <p role="status">{scribeOn === false
           ? "Postmortems are written by the AI Scribe, which isn’t turned on for this deployment."
-          : "No postmortem has been generated yet."}</p>
+          : writing ? "Writing the postmortem…"
+          : "No postmortem was written for this run."}</p>
       )}
-      {(loadError || (postmortem === null && scribeOn !== false)) && (
+      {(loadError || (postmortem === null && scribeOn !== false && !writing)) && (
         <button className="secondary" type="button" onClick={() => setAttempt((n) => n + 1)}>Refresh Postmortem</button>
       )}
 

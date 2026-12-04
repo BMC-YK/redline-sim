@@ -510,3 +510,15 @@ configuration changes do not change completed runs. Existing callback-only wirin
 uses the built-in defaults. The migration backfills pre-snapshot runs with the
 built-in limits; historical custom overrides were not stored and cannot be recovered.
 USD usage and the unconfigured/null cost cap are unchanged.
+
+## Red Director: scenario generation (RL-48, RL-49)
+
+`POST /scenarios/generate` (`{"difficulty": "easy" | "medium" | "hard"}`, signed in) builds a new scenario and returns only its summary (`id`, `title`, `difficulty`, `generated`), never its answer key. `GET /scenarios` lists curated scenarios first and marks generated ones.
+
+- **Generation (FR-17, US-11):** the model (`RED_DIRECTOR_MODEL`) fills a draft through structured outputs, choosing the fault (F1-F5) and decoys (D1-D4) from enums and writing a symptom-based title, the alert text, a learning goal, the true cause and why each decoy misleads. Code builds the spec: the correct fix always comes from the fault (`EXPECTED_FIXES`), never from the model, and so do settings with one allowed value. The difficulty sets the decoy count (easy 0, medium 1, hard 2) and how subtle the settings should be.
+- **Validation (FR-18, NFR-17):** `ScenarioDefinition` enforces the schema rules (one fault, settings in range, at most two unique decoys from the menu, the fault's own fix, each decoy explained once). `app.red_director.validator.spec_problems` adds the rest: the decoy count for the difficulty; no internal names (fault and decoy kinds, fix commands) in any text; a title of at most six words that names a symptom, not the cause, and isn't already used; a noisy-warning decoy never repeats a fault's log phrase; an innocent deploy is never "broken" and never shares Storefront with a bad deploy; a misleading alert never names the real fix. A rejected draft is regenerated up to two times, each time with the reasons; then the request fails with 502.
+- **Limits:** the whole generation must finish in 20 s (NFR-18), or it fails with 504. Each generated spec stores its model, tokens and cost across attempts (`scenario_specs.generation_*`, US-08).
+
+## Scribe: postmortems (RL-55, RL-63)
+
+After a run is graded, the Scribe (`OPENAI_RESPONDER_MODEL`) writes a short postmortem from the run's evidence: What Happened, Timeline, How the Response Went (with a line per decoy) and Lessons, citing telemetry event ids. The citation check (FR-12) rejects a draft with an uncited claim or an id that wasn't in the evidence; the Scribe then regenerates once, told which claims failed, and saves nothing if that fails too. Internal names (decoy kinds, fix commands) are replaced with plain words. Each postmortem stores its model, tokens and cost (`postmortems.model`, `input_tokens`, `output_tokens`, `cost_usd`, US-08); `GET /runs/{id}/report` returns that cost as `postmortem_cost_usd`.

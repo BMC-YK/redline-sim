@@ -1,136 +1,163 @@
+"""RL-49: one test per rule a generated scenario must pass (FR-18)."""
+
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from app.red_director.validator import SpecRejected, generate_with_retries, validate_spec
-from app.scenarios.curated import load_curated
+from app.db.models import Difficulty
+from app.red_director.validator import spec_problems
+from app.scenarios.spec import ScenarioDefinition
 
 
-def _valid_raw() -> dict[str, Any]:
-    """A generated-spec payload (no `slug`) that satisfies every rule."""
-    spec = next(spec for spec in load_curated() if spec.fault.kind == "f1_db_failure")
-    raw = spec.model_dump(mode="json")
-    del raw["slug"]
-    return raw
-
-
-def test_valid_spec_is_accepted() -> None:
-    assert validate_spec(_valid_raw()).fault.kind == "f1_db_failure"
-
-
-def test_unknown_fault_kind_is_rejected() -> None:
-    raw = _valid_raw()
-    raw["fault"] = {"kind": "f99_meteor_strike"}
-    with pytest.raises(ValidationError, match="fault"):
-        validate_spec(raw)
-
-
-def test_fault_setting_out_of_range_is_rejected() -> None:
-    raw = _valid_raw()
-    raw["fault"] = {"kind": "f3_crash_loop", "leak_kib_per_request": 1_000_000}
-    with pytest.raises(ValidationError, match="leak_kib_per_request"):
-        validate_spec(raw)
-
-
-def test_unknown_decoy_kind_is_rejected() -> None:
-    raw = _valid_raw()
-    raw["decoys"] = [{"kind": "d99_fake_outage", "message": "nope"}]
-    raw["answer_key"] = {**raw["answer_key"], "decoy_explanations": {"d99_fake_outage": "nope"}}
-    with pytest.raises(ValidationError, match="decoys"):
-        validate_spec(raw)
-
-
-def test_decoy_setting_invalid_for_its_kind_is_rejected() -> None:
-    raw = _valid_raw()
-    raw["decoys"] = [{"kind": "d3_slow_side_endpoint", "endpoint": "/checkout", "delay_ms": 500}]
-    raw["answer_key"] = {
-        **raw["answer_key"],
-        "decoy_explanations": {"d3_slow_side_endpoint": "red herring"},
-    }
-    with pytest.raises(ValidationError, match="endpoint"):
-        validate_spec(raw)
-
-
-def test_too_many_decoys_is_rejected() -> None:
-    raw = _valid_raw()
-    decoy = {"kind": "d1_noisy_warnings", "service": "orders", "message": "hmm"}
-    other = {"kind": "d2_innocent_deploy", "service": "inventory", "version": "v2"}
-    third = {"kind": "d4_misleading_alert", "message": "calm down"}
-    raw["decoys"] = [decoy, other, third]
-    raw["answer_key"] = {
-        **raw["answer_key"],
-        "decoy_explanations": {
-            "d1_noisy_warnings": "red herring",
-            "d2_innocent_deploy": "red herring",
-            "d4_misleading_alert": "red herring",
+def raw(**overrides: Any) -> dict[str, Any]:
+    """A medium spec with one decoy that passes every rule."""
+    values: dict[str, Any] = {
+        "title": "Orders Start Failing Checkouts",
+        "difficulty": "medium",
+        "learning_goal": "Spot a starved database behind checkout errors.",
+        "fault": {"kind": "f1_db_failure", "pool_size": 1},
+        "decoys": [
+            {
+                "kind": "d1_noisy_warnings",
+                "service": "inventory",
+                "message": "Nightly sync ran long.",
+            }
+        ],
+        "alert_text": "Checkout error rate rose above its threshold.",
+        "answer_key": {
+            "true_cause": "Orders' database pool was shrunk.",
+            "correct_fix": "revert_orders_db_config",
+            "decoy_explanations": {"d1_noisy_warnings": "The sync warning is routine."},
         },
     }
+    return values | overrides
+
+
+def problems(
+    difficulty: Difficulty = Difficulty.medium, titles: tuple[str, ...] = (), **overrides: Any
+) -> list[str]:
+    return spec_problems(ScenarioDefinition.model_validate(raw(**overrides)), difficulty, titles)
+
+
+def test_a_spec_following_every_rule_passes() -> None:
+    assert problems() == []
+
+
+# Schema rules (ScenarioDefinition)
+
+
+@pytest.mark.parametrize(
+    ("override", "where"),
+    [
+        ({"fault": {"kind": "f99_meteor"}}, "fault"),  # one fault, from F1-F5 only
+        (
+            {"fault": {"kind": "f3_crash_loop", "leak_kib_per_request": 10**6}},
+            "leak_kib",
+        ),  # in range
+        (
+            {"fault": {"kind": "f1_db_failure", "pool_size": 1}, "difficulty": "nightmare"},
+            "difficulty",
+        ),
+    ],
+)
+def test_fault_and_difficulty_come_from_the_menus(override: dict[str, Any], where: str) -> None:
+    with pytest.raises(ValidationError, match=where):
+        ScenarioDefinition.model_validate(raw(**override))
+
+
+def test_decoys_come_from_the_menu() -> None:
+    key = {
+        "true_cause": "x",
+        "correct_fix": "revert_orders_db_config",
+        "decoy_explanations": {"d9_ghost": "x"},
+    }
     with pytest.raises(ValidationError, match="decoys"):
-        validate_spec(raw)
+        ScenarioDefinition.model_validate(raw(decoys=[{"kind": "d9_ghost"}], answer_key=key))
 
 
-def test_duplicate_decoy_kinds_are_rejected() -> None:
-    raw = _valid_raw()
-    decoy = {"kind": "d1_noisy_warnings", "service": "orders", "message": "hmm"}
-    raw["decoys"] = [decoy, dict(decoy)]
-    raw["answer_key"] = {
-        **raw["answer_key"],
-        "decoy_explanations": {"d1_noisy_warnings": "red herring"},
-    }
+def test_at_most_two_unique_decoys() -> None:
+    d1 = {"kind": "d1_noisy_warnings", "service": "inventory", "message": "Sync ran long."}
     with pytest.raises(ValidationError, match="unique"):
-        validate_spec(raw)
+        ScenarioDefinition.model_validate(raw(decoys=[d1, d1]))
+    three = [
+        d1,
+        {"kind": "d4_misleading_alert", "message": "Disk full"},
+        {"kind": "d3_slow_side_endpoint", "endpoint": "/catalog", "delay_ms": 500},
+    ]
+    with pytest.raises(ValidationError, match="decoys"):
+        ScenarioDefinition.model_validate(raw(decoys=three))
 
 
-def test_correct_fix_mismatched_with_fault_is_rejected() -> None:
-    raw = _valid_raw()
-    raw["answer_key"] = {**raw["answer_key"], "correct_fix": "rollback_deployment"}
+def test_the_fix_is_the_faults_own_command() -> None:
+    key = raw()["answer_key"] | {"correct_fix": "rollback_deployment"}
     with pytest.raises(ValidationError, match="correct_fix"):
-        validate_spec(raw)
+        ScenarioDefinition.model_validate(raw(answer_key=key))
 
 
-def test_decoy_explanations_missing_an_entry_is_rejected() -> None:
-    raw = _valid_raw()
-    raw["decoys"] = [{"kind": "d1_noisy_warnings", "service": "orders", "message": "hmm"}]
-    raw["answer_key"] = {**raw["answer_key"], "decoy_explanations": {}}
+def test_every_decoy_is_explained_once() -> None:
+    key = raw()["answer_key"] | {"decoy_explanations": {}}
     with pytest.raises(ValidationError, match="answer key"):
-        validate_spec(raw)
+        ScenarioDefinition.model_validate(raw(answer_key=key))
 
 
-def test_unknown_difficulty_is_rejected() -> None:
-    raw = _valid_raw()
-    raw["difficulty"] = "nightmare"
-    with pytest.raises(ValidationError, match="difficulty"):
-        validate_spec(raw)
+# Rules beyond the schema (spec_problems)
 
 
-def test_unknown_service_is_rejected() -> None:
-    raw = _valid_raw()
-    raw["decoys"] = [{"kind": "d1_noisy_warnings", "service": "billing", "message": "hmm"}]
-    raw["answer_key"] = {
-        **raw["answer_key"],
-        "decoy_explanations": {"d1_noisy_warnings": "red herring"},
+@pytest.mark.parametrize(("difficulty", "count"), [(Difficulty.easy, 0), (Difficulty.hard, 2)])
+def test_the_difficulty_sets_the_decoy_count(difficulty: Difficulty, count: int) -> None:
+    assert any(f"exactly {count} decoy" in p for p in problems(difficulty))
+
+
+def test_no_internal_names_in_what_the_trainee_reads() -> None:
+    found = problems(alert_text="Check revert_orders_db_config now.")
+    assert any("internal name 'revert_orders_db_config'" in p for p in found)
+
+
+def test_the_title_is_short() -> None:
+    assert any(
+        "more than 6 words" in p
+        for p in problems(title="Orders Keep Failing Every Single Checkout Today")
+    )
+
+
+def test_the_title_names_a_symptom_not_the_cause() -> None:
+    assert any("gives the cause away (pool)" in p for p in problems(title="Orders Pool Runs Dry"))
+
+
+def test_the_title_is_new() -> None:
+    assert any("already used" in p for p in problems(titles=("orders start failing checkouts",)))
+
+
+def test_a_noisy_warning_never_repeats_a_faults_log_phrase() -> None:
+    decoy = {
+        "kind": "d1_noisy_warnings",
+        "service": "inventory",
+        "message": "QueuePool limit reached",
     }
-    with pytest.raises(ValidationError, match="service"):
-        validate_spec(raw)
+    assert any("log phrase ('queuepool')" in p for p in problems(decoys=[decoy]))
 
 
-def test_generate_with_retries_succeeds_once_a_later_attempt_is_valid() -> None:
-    attempts = [{"fault": {"kind": "bogus"}}, {"fault": {"kind": "bogus"}}, _valid_raw()]
-    calls = iter(attempts)
-    result = generate_with_retries(lambda: next(calls))
-    assert result.fault.kind == "f1_db_failure"
+def test_an_innocent_deploy_is_never_broken() -> None:
+    decoy = {"kind": "d2_innocent_deploy", "service": "inventory", "version": "v2-broken"}
+    key = raw()["answer_key"] | {"decoy_explanations": {"d2_innocent_deploy": "Labels only."}}
+    assert any("broken version" in p for p in problems(decoys=[decoy], answer_key=key))
 
 
-def test_generate_with_retries_raises_after_exhausting_attempts() -> None:
-    call_count = 0
+def test_an_innocent_deploy_never_shares_storefront_with_a_bad_deploy() -> None:
+    decoy = {"kind": "d2_innocent_deploy", "service": "storefront", "version": "v2.4.1"}
+    key = {
+        "true_cause": "A bad deploy.",
+        "correct_fix": "rollback_deployment",
+        "decoy_explanations": {"d2_innocent_deploy": "Labels only."},
+    }
+    found = problems(
+        fault={"kind": "f2_bad_deploy", "config_version": "broken"}, decoys=[decoy], answer_key=key
+    )
+    assert any("undo the wrong deploy" in p for p in found)
 
-    def always_bad() -> dict[str, Any]:
-        nonlocal call_count
-        call_count += 1
-        return {"fault": {"kind": "bogus"}}
 
-    with pytest.raises(SpecRejected) as excinfo:
-        generate_with_retries(always_bad)
-    assert call_count == 3
-    assert len(excinfo.value.attempts) == 3
+def test_a_misleading_alert_never_names_the_real_fix() -> None:
+    decoy = {"kind": "d4_misleading_alert", "message": "Try revert orders db config"}
+    key = raw()["answer_key"] | {"decoy_explanations": {"d4_misleading_alert": "Wrong lead."}}
+    assert any("names the real fix" in p for p in problems(decoys=[decoy], answer_key=key))

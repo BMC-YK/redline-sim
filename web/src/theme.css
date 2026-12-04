@@ -592,6 +592,21 @@ fieldset:disabled .mode-list label { cursor: not-allowed; }
   display: block;
   font-size: 0.75rem;
 }
+.generated-tag {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.125rem 0.375rem;
+  border: 0.0625rem solid var(--line-dark);
+  border-radius: 0.25rem;
+  color: var(--muted);
+  font: 500 0.5rem var(--mono);
+  vertical-align: middle;
+}
+.generate-error {
+  margin-top: 0.5rem;
+  color: var(--red-dark);
+  font-size: 0.625rem;
+}
 .generate-row small {
   display: block;
   margin-top: 0.25rem;

@@ -193,8 +193,8 @@ function RunDebrief({ runId, token }: { runId: number; token: string }) {
   const report = lastReport;
   const metrics = report.metrics;
   const pending = report.grading_pending;
-  // The runbook is the special case: it approves its own fixes and uses no LLM, so there are
-  // no decisions to review or score, and no cost.
+  // The runbook is the special case: it approves its own fixes, so there are no decisions to
+  // review or score. Its only LLM cost is the postmortem.
   const runbook = report.responder === "runbook";
   const reviewsDecisions = report.mode === "training" && !runbook;
   const decoys = Object.entries(report.answer_key?.decoy_explanations ?? {});
@@ -217,7 +217,9 @@ function RunDebrief({ runId, token }: { runId: number; token: string }) {
     ["Wasted Fixes", metrics?.wasted_fixes == null ? null : String(metrics.wasted_fixes)],
     ["Tool Calls", metrics?.tool_calls == null ? null
       : report.tool_calls_cap != null ? `${metrics.tool_calls} / ${report.tool_calls_cap}` : String(metrics.tool_calls)],
-    ...(runbook ? [] : [["LLM Cost", metrics?.cost_usd == null ? null : `$${metrics.cost_usd}`] as [string, string | null]]),
+    // The responder's model calls plus the Scribe's postmortem (US-08). A runbook run has no
+    // responder cost, but its postmortem still costs something.
+    ["LLM Cost", llmCost(metrics?.cost_usd, report.postmortem_cost_usd)],
   ];
   // Sections are numbered in the order they appear; the runbook skips Decision Review.
   const numbers = ["01", "02", ...(reviewsDecisions ? ["03"] : [])];
@@ -332,9 +334,14 @@ function RunDebrief({ runId, token }: { runId: number; token: string }) {
         </button></p>
       )}
       <PostmortemView runId={runId} token={token} scribeOn={scribeOn} number={next(decoys.length ? 3 : 2)}
-        startedAt={report.started_at} />
+        startedAt={report.started_at} endedAt={report.ended_at} />
     </>
   );
+}
+
+function llmCost(...parts: (string | number | null | undefined)[]): string | null {
+  const known = parts.filter((part) => part != null).map(Number).filter(Number.isFinite);
+  return known.length ? `$${known.reduce((sum, part) => sum + part, 0).toFixed(4)}` : null;
 }
 
 /** "d1_noisy_warnings" -> "Noisy Warnings". */

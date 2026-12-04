@@ -701,6 +701,8 @@ export interface components {
             answer_key: components["schemas"]["AnswerKey"] | null;
             trainee_diagnosis: components["schemas"]["TraineeDiagnosisReport"] | null;
             metrics: components["schemas"]["ResponderMetrics"] | null;
+            /** Postmortem Cost Usd */
+            postmortem_cost_usd: string | null;
             /** Trainee Score */
             trainee_score: number | null;
             /** Tool Calls Cap */
@@ -776,6 +778,11 @@ export interface components {
             /** Title */
             title: string;
             difficulty: components["schemas"]["Difficulty"];
+            /**
+             * Generated
+             * @default false
+             */
+            generated: boolean;
         };
         /** StartBenchmark */
         StartBenchmark: {

@@ -137,6 +137,9 @@ Display names (responders, outcomes, modes, levels) live in `src/labels.ts`.
   reading against its alert threshold over the run, read from the run's saved event stream, with
   the first alert, every decision and every executed fix marked. It works for any scenario, caps
   the drawing at 2× the threshold (the tooltip shows the real value), and has a table view.
+- **LLM Cost** adds the responder's model calls and the Scribe's postmortem (US-08), so a runbook
+  run shows a cost too once its postmortem is written. A Debrief opened right after a run shows
+  "Writing the postmortem…" and checks again every 5 s for up to two minutes.
 - **Why the Decoy Looked Real**, **Responder Metrics**, and the **Postmortem Draft** (read, edit,
   cite). Without the AI responders the Scribe is off, and the page says so.
 - **Way back.** A Debrief opened from Run History shows "← Back to Run History" next to New
@@ -145,3 +148,10 @@ Display names (responders, outcomes, modes, levels) live in `src/labels.ts`.
   state (`src/navigation.ts`); the Benchmark screen will pass its own `returnTo` and hide New Drill.
 - **Runbook runs are the special case:** the Runbook Bot approves its own fixes and uses no LLM,
   so there's no Your Score, no Decision Review and no cost. Agents get the full page.
+
+### Generating a scenario
+
+The Launcher's **Generate a New Scenario** row asks the Red Director (`POST /scenarios/generate`)
+for a new scenario at the chosen difficulty. It appears in the list, selected and tagged
+Generated. Generation needs the OpenAI key, so it's unavailable when the AI responders are; a
+failed or slow generation shows a short error to try again.

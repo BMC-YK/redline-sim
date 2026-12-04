@@ -1,5 +1,7 @@
 import asyncio
+import json
 import logging
+import sys
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Literal
@@ -28,6 +30,26 @@ from app.runner.runner import ScenarioRunner
 from app.runner.runtime import production_services
 
 log = logging.getLogger(__name__)
+
+
+class _CloudLogFormatter(logging.Formatter):
+    """One JSON line per record; Cloud Run reads ``severity`` from JSON on stdout."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        message = record.getMessage()
+        if record.exc_info:
+            message += "\n" + self.formatException(record.exc_info)
+        return json.dumps({"severity": record.levelname, "logger": record.name, "message": message})
+
+
+# Uvicorn only configures its own loggers. Without a handler, app.* records (LLM call
+# lines, failures) fell through to Python's last-resort stderr output without a severity.
+_app_log = logging.getLogger("app")
+if not _app_log.handlers:
+    _handler = logging.StreamHandler(sys.stdout)
+    _handler.setFormatter(_CloudLogFormatter())
+    _app_log.addHandler(_handler)
+    _app_log.setLevel(logging.INFO)
 
 
 async def _close_after_runner(runner: ScenarioRunner, stack: AsyncExitStack) -> None:

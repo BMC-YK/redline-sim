@@ -15,6 +15,7 @@ from app.db.models import (
     ActionOrigin,
     Decision,
     Difficulty,
+    Postmortem,
     RefereeRecord,
     Responder,
     Run,
@@ -127,6 +128,8 @@ class RunReport(BaseModel):
     # The trainee's optional diagnosis (FR-29), shown beside the answer key.
     trainee_diagnosis: TraineeDiagnosisReport | None
     metrics: ResponderMetrics | None
+    # What the Scribe's postmortem cost (US-08); the Debrief adds it to the responder's.
+    postmortem_cost_usd: Decimal | None
     trainee_score: float | None
     tool_calls_cap: int | None
     grading_pending: bool
@@ -178,6 +181,9 @@ def get_run_report(
             else None
         ),
         metrics=ResponderMetrics.model_validate(score) if score else None,
+        postmortem_cost_usd=db.scalar(
+            select(Postmortem.cost_usd).where(Postmortem.run_id == run_id)
+        ),
         trainee_score=(
             score.trainee_score
             if score is not None and run.mode is RunMode.training and not grading_pending

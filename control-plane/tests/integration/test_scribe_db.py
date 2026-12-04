@@ -5,6 +5,7 @@ import json
 import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -30,6 +31,7 @@ from app.db.models import (
     User,
     Verdict,
 )
+from app.llm.client import CallMetadata, LLMResult
 from app.llm.fake_client import FakeLLMClient
 from app.scenarios.curated import import_curated
 from app.scribe.scribe import (
@@ -216,7 +218,8 @@ def test_scribe_saves_postmortem_once_and_cites_events(sessions: sessionmaker[Se
     run_id = make_run(sessions)
     with sessions.begin() as db:
         event_id = add_log(db, run_id, "error", "timeout calling inventory", 1)
-    llm = FakeLLMClient([reply(event_id)])
+    usage = CallMetadata("test-model", 1, None, 1200, None, 400, Decimal("0.0007"))
+    llm = FakeLLMClient([LLMResult(reply(event_id), usage)])
     scribe = Scribe(llm, sessions, model="test-model")
 
     postmortem_id = asyncio.run(scribe.write(run_id))
@@ -228,6 +231,13 @@ def test_scribe_saves_postmortem_once_and_cites_events(sessions: sessionmaker[Se
         postmortem = db.get(Postmortem, postmortem_id)
         assert postmortem is not None and postmortem.run_id == run_id
         markdown = postmortem.markdown
+        # US-08: what writing it cost.
+        assert (postmortem.model, postmortem.input_tokens, postmortem.output_tokens) == (
+            "test-model",
+            1200,
+            400,
+        )
+        assert postmortem.cost_usd == Decimal("0.0007")
         assert db.scalar(select(func.count()).select_from(Postmortem)) == 1
     assert f"- Checkout slowed down. [#{event_id}]" in markdown
     # A short recap: the Debrief shows the decoys' explanations, and internal names never show.
@@ -242,11 +252,25 @@ def test_scribe_does_not_save_a_draft_citing_events_it_was_not_given(
     run_id = make_run(sessions)
     with sessions.begin() as db:
         event_id = add_log(db, run_id, "error", "timeout calling inventory", 1)
-    llm = FakeLLMClient([reply(event_id + 1000)])
+    llm = FakeLLMClient([reply(event_id + 1000), reply(event_id + 2000)])
     with pytest.raises(InvalidCitations):
         asyncio.run(Scribe(llm, sessions, model="test-model").write(run_id))
+    assert len(llm.calls) == 2  # FR-12: one regeneration, then it gives up
     with sessions() as db:
         assert db.scalar(select(func.count()).select_from(Postmortem)) == 0
+
+
+def test_scribe_regenerates_once_told_what_was_wrong(sessions: sessionmaker[Session]) -> None:
+    run_id = make_run(sessions)
+    with sessions.begin() as db:
+        event_id = add_log(db, run_id, "error", "timeout calling inventory", 1)
+    llm = FakeLLMClient([reply(event_id + 1000), reply(event_id)])
+    postmortem_id = asyncio.run(Scribe(llm, sessions, model="test-model").write(run_id))
+    retry = json.loads(llm.calls[1].prompt)["problems_with_your_last_draft"]
+    assert retry and all("unknown event ids" in problem for problem in retry)
+    with sessions() as db:
+        postmortem = db.get(Postmortem, postmortem_id)
+        assert postmortem is not None and f"[#{event_id}]" in postmortem.markdown
 
 
 def test_scribe_refuses_a_run_that_is_still_going(sessions: sessionmaker[Session]) -> None:
