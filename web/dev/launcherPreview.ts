@@ -1,12 +1,15 @@
 import type { Plugin } from "vite";
 
 const scenarios = [
-  { id: 1, title: "Preview database connection failure", difficulty: "easy" },
-  { id: 2, title: "Preview cache outage", difficulty: "medium" },
-  { id: 3, title: "Preview checkout latency", difficulty: "hard" },
+  { id: 1, title: "Checkout Errors Spike", difficulty: "medium" },
+  { id: 2, title: "Everything Is Slow", difficulty: "hard" },
+  { id: 3, title: "After the Afternoon Deploy", difficulty: "easy" },
 ];
 
 export function launcherPreview(): Plugin {
+  // One simulated run at a time, like the real environment lock.
+  let activeRun: number | null = null;
+  let nextRun = 1;
   return {
     name: "launcher-preview",
     apply: "serve",
@@ -22,9 +25,29 @@ export function launcherPreview(): Plugin {
             break;
           case "POST /api/runs":
             request.resume();
+            if (activeRun !== null) {
+              response.writeHead(409, { "Cache-Control": "no-store" });
+              response.end();
+              break;
+            }
+            activeRun = nextRun++;
             response.writeHead(201, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-            response.end(JSON.stringify({ id: 1 }));
+            response.end(JSON.stringify({ id: activeRun }));
             break;
+          case "GET /api/runs/active":
+            response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+            response.end(JSON.stringify(activeRun === null ? null : { id: activeRun }));
+            break;
+          case `POST /api/runs/${activeRun}/stop`: {
+            request.resume();
+            const stopped = activeRun;
+            setTimeout(() => {
+              if (activeRun === stopped) activeRun = null;
+            }, 2000);
+            response.writeHead(202, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+            response.end(JSON.stringify({ id: stopped, phase: "stopping" }));
+            break;
+          }
           case "POST /api/environment/reset":
             request.resume();
             response.writeHead(204, { "Cache-Control": "no-store" });

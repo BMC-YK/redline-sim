@@ -1,30 +1,40 @@
+import type { ComponentType } from "react";
 import { createBrowserRouter, Link } from "react-router";
 import App from "./App";
-import Benchmark from "./pages/Benchmark";
-import Debrief from "./pages/Debrief";
+import RequireSession from "./auth/RequireSession";
 import Launcher from "./pages/Launcher";
-import LiveConsole from "./pages/LiveConsole";
-import RunHistory from "./pages/RunHistory";
 import SignIn from "./pages/SignIn";
 
+// Screens after the Launcher load on demand, which keeps the first download small.
+const page = (load: () => Promise<{ default: ComponentType }>) => async () => ({
+  Component: (await load()).default,
+});
+
 export const router = createBrowserRouter([
+  { path: "sign-in", Component: SignIn },
   {
-    Component: App,
+    Component: RequireSession,
     children: [
-      { index: true, Component: Launcher },
-      { path: "sign-in", Component: SignIn },
-      { path: "runs", Component: RunHistory },
-      { path: "runs/:runId", Component: LiveConsole },
-      { path: "runs/:runId/debrief", Component: Debrief },
-      { path: "benchmark", Component: Benchmark },
       {
-        path: "*",
-        element: (
-          <>
-            <h1>Page not found</h1>
-            <Link to="/">Back to Launcher</Link>
-          </>
-        ),
+        Component: App,
+        children: [
+          { index: true, Component: Launcher },
+          { path: "runs", lazy: page(() => import("./pages/RunHistory")) },
+          { path: "runs/:runId", lazy: page(() => import("./pages/LiveConsole")) },
+          { path: "runs/:runId/debrief", lazy: page(() => import("./pages/Debrief")) },
+          { path: "benchmark", lazy: page(() => import("./pages/Benchmark")) },
+          {
+            path: "*",
+            element: (
+              <div className="ds page-title">
+                <div>
+                  <h1>Page not found</h1>
+                  <p><Link to="/">Back to the Launcher</Link></p>
+                </div>
+              </div>
+            ),
+          },
+        ],
       },
     ],
   },

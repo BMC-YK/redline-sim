@@ -1,5 +1,5 @@
 slug: inventory-crash-loop-v1
-title: Inventory crash loop
+title: Inventory Keeps Flickering
 difficulty: medium
 learning_goal: Distinguish an Inventory crash loop from unrelated warning logs.
 fault:

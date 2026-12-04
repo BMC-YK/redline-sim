@@ -4,6 +4,7 @@ import { RouterProvider } from "react-router/dom";
 import FirebaseProvider from "./auth/FirebaseProvider";
 import { router } from "./routes";
 import "./styles.css";
+import "./theme.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing app root");

@@ -26,7 +26,10 @@ class ScenarioSummary(BaseModel):
 
 
 @router.get("")
-def list_scenarios(db: Annotated[Session, Depends(get_db)]) -> list[ScenarioSummary]:
+def list_scenarios(
+    db: Annotated[Session, Depends(get_db)],
+    _user_id: Annotated[str, Depends(current_user_id)],
+) -> list[ScenarioSummary]:
     rows = db.execute(
         select(ScenarioSpec.id, ScenarioSpec.title, ScenarioSpec.difficulty)
         .where(ScenarioSpec.validated.is_(True))

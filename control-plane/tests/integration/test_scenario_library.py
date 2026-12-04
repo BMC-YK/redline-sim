@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.api.auth import current_user_id
 from app.db import session
 from app.db.models import Base, ScenarioSpec, SpecSource
 from app.db.session import get_db
@@ -85,6 +86,8 @@ def test_import_and_public_list(sessions: sessionmaker[Session], tmp_path: Path)
     app.dependency_overrides[get_db] = override_db
     try:
         with TestClient(app) as client:
+            assert client.get("/scenarios").status_code == 401
+            app.dependency_overrides[current_user_id] = lambda: "trainee"
             assert client.get("/scenarios").json() == []
             with ThreadPoolExecutor(max_workers=2) as executor:
                 first, second = [
@@ -136,8 +139,22 @@ def test_import_and_public_list(sessions: sessionmaker[Session], tmp_path: Path)
             with sessions() as db, pytest.raises(CuratedImportError, match="changed.yaml"):
                 import_curated(db, tmp_path)
             assert client.get("/scenarios").json() == public
+
+            renamed = tmp_path / "renamed"
+            renamed.mkdir()
+            (renamed / "f1.yaml").write_text(
+                original.replace("title: Checkout Errors Spike", "title: Renamed Drill"),
+                encoding="utf-8",
+            )
+            with sessions() as db:
+                assert import_curated(db, renamed) == {
+                    "orders-db-pool-v1": first["orders-db-pool-v1"]
+                }
+            listed = {item["id"]: item["title"] for item in client.get("/scenarios").json()}
+            assert listed[first["orders-db-pool-v1"]] == "Renamed Drill"
     finally:
         app.dependency_overrides.pop(get_db, None)
+        app.dependency_overrides.pop(current_user_id, None)
 
 
 def test_generated_scenario_is_saved_and_returns_only_summary(
