@@ -6,15 +6,21 @@ F5 has no rule on purpose, so benchmarks show a fault the runbook cannot handle.
 phrases are the target's (target-app/README.md, "Knob").
 """
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from app.bus.events import LogLevel, Service
+from app.llm.agent_loop import StepRecorder
+from app.llm.step_recorder import DatabaseStepRecorder
 from app.responders.contracts import ResponderLimits, ResponderResult, ResponderTools
+from app.responders.journal import StepJournal
 
 DEPLOY_WINDOW = timedelta(seconds=60)  # F2: the error must follow a deploy within this
+NO_MATCH = "no_match"  # the step's tool when every rule was checked and none applied
+NO_MATCH_SUMMARY = "None of the runbook's rules match these symptoms. A human needs to take over."
 MAX_PROPOSALS = 2  # one retry when the target call fails; a denial is never re-proposed
 
 
@@ -77,8 +83,17 @@ class _Budget:
 
 
 class RunbookResponder:
-    def __init__(self, limits: ResponderLimits | None = None) -> None:
+    def __init__(
+        self,
+        limits: ResponderLimits | None = None,
+        recorder: StepRecorder | None = None,
+        step_delay: float = 0.0,
+    ) -> None:
         self.limits = limits or ResponderLimits()
+        self.recorder = recorder or DatabaseStepRecorder()
+        # A pause before each step, like an operator working down a checklist. Without it the
+        # whole runbook lands in the Live Console within a second. The same every run (NFR-07).
+        self.step_delay = step_delay
 
     @property
     def max_tool_calls(self) -> int:
@@ -86,11 +101,14 @@ class RunbookResponder:
 
     async def respond(self, incident: str, tools: ResponderTools) -> ResponderResult:
         calls = _Budget(self.limits.max_tool_calls)
+        journal = StepJournal(self.recorder, tools, "runbook")
         try:
             for rule in RULES:
-                evidence = await self._match(rule, tools, calls)
+                evidence = await self._match(rule, tools, calls, journal)
                 if evidence:
-                    if not await self._propose(rule, evidence, tools, calls):
+                    await asyncio.sleep(self.step_delay)
+                    await journal.record("model_returned", "rule", rule.diagnosis)
+                    if not await self._propose(rule, evidence, tools, calls, journal):
                         # The diagnosis still stands; only sending the fix failed.
                         return ResponderResult(
                             rule.diagnosis, calls.used, (), "failed", "tool_error"
@@ -100,22 +118,28 @@ class RunbookResponder:
             return ResponderResult(None, calls.used, (), "budget_exhausted", "tool_call_limit")
         except Exception:
             return ResponderResult(None, calls.used, (), "failed", "tool_error")
-        return ResponderResult(None, calls.used, (), "finished")  # no rule matched
+        # No rule matched (F5 on purpose). Say so, or the console just goes quiet until the run
+        # ends unresolved and the trainee can't tell why.
+        await asyncio.sleep(self.step_delay)
+        await journal.record("model_returned", NO_MATCH, NO_MATCH_SUMMARY)
+        return ResponderResult(None, calls.used, (), "finished")
 
-    async def _match(self, rule: Rule, tools: ResponderTools, calls: _Budget) -> list[int]:
+    async def _match(
+        self, rule: Rule, tools: ResponderTools, calls: _Budget, journal: StepJournal
+    ) -> list[int]:
         """The ids of the log lines that set the rule off, or [] if it does not apply."""
         limit = self.limits.evidence_rows_per_read
         for clue in rule.clues:
             calls.spend()
-            rows = await tools.search_logs(clue.phrase, service=clue.service, limit=limit)
+            rows = await self._search(tools, journal, clue.phrase, clue.service, limit)
             hits = [row for row in rows if _level(row) == clue.level]
             if not hits:
                 continue
             if not rule.after_deploy:
                 return [hits[0]["id"]]
             calls.spend()
-            deploys = await tools.search_logs(
-                f"deploy: {clue.service}", service=clue.service, limit=limit
+            deploys = await self._search(
+                tools, journal, f"deploy: {clue.service}", clue.service, limit
             )
             for error in hits:
                 for deploy in deploys:
@@ -123,14 +147,36 @@ class RunbookResponder:
                         return [deploy["id"], error["id"]]
         return []
 
+    async def _search(
+        self,
+        tools: ResponderTools,
+        journal: StepJournal,
+        phrase: str,
+        service: Service,
+        limit: int,
+    ) -> Sequence[dict[str, Any]]:
+        await asyncio.sleep(self.step_delay)
+        await journal.record("tool_requested", "search_logs", f"query={phrase!r} service={service}")
+        rows = await tools.search_logs(phrase, service=service, limit=limit)
+        await journal.record("tool_returned", "search_logs", f"{len(rows)} events")
+        return rows
+
     async def _propose(
-        self, rule: Rule, evidence: Sequence[int], tools: ResponderTools, calls: _Budget
+        self,
+        rule: Rule,
+        evidence: Sequence[int],
+        tools: ResponderTools,
+        calls: _Budget,
+        journal: StepJournal,
     ) -> bool:
         for _ in range(MAX_PROPOSALS):
             calls.spend()
+            await asyncio.sleep(self.step_delay)
+            await journal.record("tool_requested", "propose_fix", rule.fix)
             status = await tools.propose_fix(
                 rule.fix, reasoning=rule.diagnosis, cited_event_ids=list(evidence)
             )
+            await journal.record("tool_returned", "propose_fix", str(status))
             if status != "failed":  # pending, executed, denied: the Gate has it
                 return True
         return False

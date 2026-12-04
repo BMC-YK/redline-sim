@@ -114,11 +114,9 @@ async def test_f3_crash_loop(client: httpx.AsyncClient) -> None:
     await inject(client, "inventory", "smoke-f3", "f3_crash_loop", {"leak_kib_per_request": 65536})
     broken = await checkout_window(client)
     assert failures(broken) > 0, broken
-    await wait_up(client, INVENTORY)
     response = await fix(client, "inventory", "disable_leak_and_restart", "smoke-3")
     assert response.status_code == 202
-    await asyncio.sleep(2)  # it exits, then Docker restarts it
-    await wait_up(client, INVENTORY)
+    await asyncio.sleep(6)  # the simulated restart keeps shoppers out for 5 s
     assert failures(await checkout_window(client)) == 0
     await revert(client, "inventory", "smoke-f3")
     assert failures(await checkout_window(client)) == 0

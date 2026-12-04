@@ -81,3 +81,23 @@ def test_stop_still_clears_when_draining_times_out() -> None:
 def test_target_errors_raise_target_error() -> None:
     with pytest.raises(TargetError, match="HTTP 401"):
         asyncio.run(traffic(FakeTarget(status=401)).start(7))
+
+
+def test_clearing_the_run_context_waits_for_a_restarting_service() -> None:
+    target = FakeTarget(in_flight=[0, 0])  # one drain check per stop
+    refused = [2]
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "inv" and refused[0] > 0:
+            refused[0] -= 1
+            raise httpx.ConnectError("Connection refused", request=request)
+        return await target.handle(request)
+
+    impl = HttpTraffic(CONFIG, transport=httpx.MockTransport(handle), poll_s=0)
+    asyncio.run(impl.stop(7))
+    assert ("DELETE", "inv", "/admin/run-context") in [c[:3] for c in target.calls]
+
+    refused[0] = 99
+    impl.run_context_window_s = 0
+    with pytest.raises(TargetError, match="ConnectError"):
+        asyncio.run(impl.stop(7))

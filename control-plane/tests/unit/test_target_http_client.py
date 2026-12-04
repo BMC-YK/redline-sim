@@ -300,3 +300,34 @@ def test_a_write_that_got_no_answer_is_unsettled_for_a_grace_period() -> None:
     assert not client.writes_settled()
     now[0] += LATE_WRITE_GRACE_S
     assert client.writes_settled()
+
+
+def test_a_keyed_fix_waits_out_a_restart_but_not_forever() -> None:
+    """A fix sent while its service restarts (F3) is retried; the key makes a resend safe."""
+    now = [0.0]
+    target = FakeTarget()
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    client = HttpTargetClient(
+        CONFIG,
+        registry=DecoyRegistry(),
+        transport=httpx.MockTransport(target.handle),
+        fix_retry_window_s=8,
+        sleep=sleep,
+        clock=lambda: now[0],
+    )
+    target.refuse_first = {"inv": 4}  # down for about 4 s
+    client.send("disable_leak_and_restart", {}, idempotency_key="action-7")
+    assert target.calls() == [("POST", "inv", "/admin/actions/disable_leak_and_restart")]
+    assert now[0] == 4.0
+
+    target.refuse_first = {"inv": 99}
+    with pytest.raises(TargetError, match="ConnectError"):
+        client.send("disable_leak_and_restart", {}, idempotency_key="action-8")
+    assert now[0] <= 4.0 + 8.0
+
+    target.refuse_first = {"orders": 1}  # no key: never resent
+    with pytest.raises(TargetError):
+        client.send("enable_orders_timeout_fallback", {})

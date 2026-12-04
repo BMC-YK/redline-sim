@@ -92,7 +92,7 @@ DECOY_KINDS_EVERYWHERE = ("d1_noisy_warnings", "d2_innocent_deploy")
 @dataclass(frozen=True)
 class FixSpec:
     reversible: bool
-    restarts: bool = False  # respond 202, then exit so Docker restarts the service
+    restarts: bool = False  # respond 202, then restart the service (Inventory simulates it)
 
 
 ROLLBACK = "rollback_deployment"

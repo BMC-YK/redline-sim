@@ -72,4 +72,37 @@ class AlertEvent(EventModel):
     message: str | None = None
 
 
-type Event = TelemetryEvent | AlertEvent
+class AgentStepEvent(EventModel):
+    """One agent step for the Live Console feed (US-03). Only the step's one-line summary is
+    sent, never the conversation snapshot stored with it."""
+
+    type: Literal["agent-step"] = "agent-step"
+    run_id: int
+    step_id: int
+    agent: str
+    phase: str
+    tool: str
+    summary: str | None
+    recorded_at: datetime
+
+
+GateStage = Literal["proposed", "approve", "deny", "timeout", "auto_approve"]
+
+
+class GateEvent(EventModel):
+    """An agent's proposed fix, or the decision on it. Scenario (system) commands are never
+    sent: they would name the injected fault (FR-13). Whether a decision was correct is
+    answer-key data and is not sent either."""
+
+    type: Literal["gate"] = "gate"
+    run_id: int
+    action_id: int
+    stage: GateStage
+    command: str
+    risk: str
+    reasoning: str | None = None
+    reason: str | None = None
+    recorded_at: datetime
+
+
+type Event = TelemetryEvent | AlertEvent | AgentStepEvent | GateEvent

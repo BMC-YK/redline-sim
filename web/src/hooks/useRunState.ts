@@ -1,21 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
 import { api } from "../api/client";
 import type { components } from "../api/schema";
 
-type RunState = components["schemas"]["RunState"];
-
-const labels: Record<string, string> = {
-  starting: "Starting",
-  running: "Running",
-  stopping: "Stopping",
-  cleaning: "Restoring the environment",
-  recovery_required: "Recovery required",
-  stopped: "Stopped",
-  recovered: "Recovered",
-  unresolved: "Unresolved",
-  timed_out: "Timed out",
-};
+export type RunState = components["schemas"]["RunState"];
+type StopState = "requesting" | "accepted" | "failed";
 
 async function withDeadline<T>(
   lifecycle: AbortSignal,
@@ -34,10 +22,11 @@ async function withDeadline<T>(
   }
 }
 
-export default function RunControls({ runId, token }: { runId: string; token: string }) {
+/** Polls GET /runs/{id} each second until the run's environment is released, and stops it. */
+export function useRunState(runId: string, token: string) {
   const [run, setRun] = useState<RunState>();
   const [loadFailed, setLoadFailed] = useState(false);
-  const [stopState, setStopState] = useState<"requesting" | "accepted" | "failed">();
+  const [stopState, setStopState] = useState<StopState>();
   const connection = useRef<AbortController | null>(null);
   const stopping = useRef(false);
 
@@ -59,13 +48,13 @@ export default function RunControls({ runId, token }: { runId: string; token: st
         }));
         if (controller.signal.aborted) return;
         if (!response.ok || !data) {
-          setRun(undefined);
           setLoadFailed(true);
           if ([401, 403, 404, 501].includes(response.status)) return;
         } else {
           setRun(data);
           setLoadFailed(false);
-          if (data.status !== "running") return;
+          // Keep polling through cleanup so the console knows when the debrief is ready.
+          if (data.status !== "running" && data.phase === data.status) return;
         }
       } catch {
         if (controller.signal.aborted) return;
@@ -80,6 +69,10 @@ export default function RunControls({ runId, token }: { runId: string; token: st
       controller.abort();
     };
   }, [runId, token]);
+
+  const phase = run?.status === "running" ? run.phase : run?.status;
+  const canStop = !loadFailed && (phase === "starting" || phase === "running") &&
+    stopState !== "accepted" && stopState !== "requesting";
 
   async function stop() {
     const controller = connection.current;
@@ -101,25 +94,5 @@ export default function RunControls({ runId, token }: { runId: string; token: st
     }
   }
 
-  const phase = run?.status === "running" ? run.phase : run?.status;
-  const canStop = !loadFailed && (phase === "starting" || phase === "running") &&
-    stopState !== "accepted" && stopState !== "requesting";
-
-  return (
-    <section aria-labelledby="run-status-heading">
-      <h2 id="run-status-heading">Run status</h2>
-      <p role="status">
-        {loadFailed ? "Couldn’t load run status." : !phase ? "Loading run status…" :
-          (stopState === "accepted" || stopState === "requesting") &&
-            (phase === "starting" || phase === "running")
-            ? "Stopping"
-            : labels[phase] ?? phase}
-      </p>
-      <button type="button" aria-disabled={!canStop} onClick={() => void stop()}>
-        Stop
-      </button>
-      {run && run.status !== "running" && <Link to={`/runs/${runId}/debrief`}>View debrief</Link>}
-      {stopState === "failed" && canStop && <p role="alert">Couldn’t confirm the stop request.</p>}
-    </section>
-  );
+  return { run, phase, loadFailed, stopState, canStop, stop };
 }

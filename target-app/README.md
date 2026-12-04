@@ -4,7 +4,7 @@ The small online store that gets broken on purpose. It runs on the GCE VM.
 
 Three FastAPI services (storefront, orders, inventory) share one image and use Redis + their own Postgres, so a checkout request passes through all three. A load generator sends steady fake shopper traffic during runs.
 
-The services and the load generator are hand-written. `services/common/` holds the code they share: the private token-protected admin API that only the control plane calls, the telemetry sender that posts logs and metrics to the control plane every 5 seconds, health checks, and logging. In phase 2 it will also hold the dormant fault knobs.
+The services and the load generator are hand-written. `services/common/` holds the code they share: the private token-protected admin API that only the control plane calls, the telemetry sender that posts logs and metrics to the control plane every second, health checks, and logging. In phase 2 it will also hold the dormant fault knobs.
 
 ## Run it
 
@@ -20,7 +20,7 @@ The load generator **starts paused**. To send traffic:
 curl -X POST localhost:8090/resume -H "X-Admin-Token: dev-admin-token"
 ```
 
-Once it's running, it logs a report every 5 s (`checkout ok=15 failed=0 ...`). Each service prints its telemetry events to stdout every 5 s.
+Once it's running, it logs a report every 5 s (`checkout ok=15 failed=0 ...`). Each service prints its telemetry events to stdout every second.
 
 On the VM, `.github/workflows/deploy.yml` runs this same compose file with `infra/vm/docker-compose.deploy.yml` layered on top. The overlay swaps in the image from Artifact Registry. On the VM, `TELEMETRY_URL` comes from the deploy workflow, and `ADMIN_TOKEN`, `SERVICE_TOKEN` and `TARGET_DB_PASSWORD` come from Secret Manager via `infra/vm/startup.sh`. Keep the service names and env var names in sync with those files.
 
@@ -73,7 +73,7 @@ Every setting comes from an env var. An empty value means "use the default".
 
 ### Telemetry → control plane `POST /ingest`
 
-Every 5 s each service sends the window since its last send to `TELEMETRY_URL`, in the control plane's `/ingest` format (`control-plane/app/bus/events.py`): **one event per POST**, with the header `Authorization: Bearer <SERVICE_TOKEN>`.
+Every second each service sends its metrics over the last 5 s of the current run's requests (a rolling window, so values stay steady at a few checkouts a second), plus the log lines since its last send, to `TELEMETRY_URL`, in the control plane's `/ingest` format (`control-plane/app/bus/events.py`): **one event per POST**, with the header `Authorization: Bearer <SERVICE_TOKEN>`.
 
 ```json
 {"run_id": 42, "service": "orders", "data": {"kind": "metric", "name": "request_count", "value": 15}}
@@ -84,7 +84,9 @@ Every 5 s each service sends the window since its last send to `TELEMETRY_URL`, 
 - `service`: `storefront`, `orders`, or `inventory`.
 - **Metrics:** sent first, covering only the window since the previous send.
   - `checkout_error_rate` and `checkout_p95_latency_ms` cover only the service's own checkout step: storefront `POST /checkout`, orders `POST /orders`, inventory `POST /reserve`. They're sent when that step had requests in the window. The error rate is a fraction from 0 to 1; the latency is the nearest-rank p95.
-  - `request_count`, `error_count` and `memory_mb` are sent when the window had any requests.
+  - `request_count`, `error_count` and `memory_mb` are sent every second during a run (counts of 0
+    when no requests came in, so a service whose traffic stops still reports). Outside a run they
+    are sent only when the window had any requests.
   - `request_count`: requests that are not `/health` or `/admin/*`.
   - `error_count`: responses with status ≥ 500, plus unhandled exceptions. A 4xx such as a 409 out-of-stock is a business outcome, not an error.
   - `memory_mb`: the process's resident memory (VmRSS) at send time.
@@ -146,7 +148,7 @@ Each service serves the same paths and handles only the kinds and fixes it owns.
 
 **`POST /admin/actions/{name}`**, with the Gate's key in `Idempotency-Key: action-<id>`:
 - **200** `{"action", "status": "applied"}`, or `"already_applied"` for a repeated key.
-- **202** `{"action", "status": "restarting"}`: `disable_leak_and_restart`. The service exits after responding, and Docker restarts it.
+- **202** `{"action", "status": "restarting"}`: `disable_leak_and_restart`. After responding, Inventory plays a restart: shopper requests get a 503 for 5 s, then it logs `inventory ready`. The process, its telemetry and the admin API stay up.
 - **404** `{"error": "unknown_action"}`: not served here. **409** `{"error": "nothing_to_roll_back"}`.
 
 **`POST /admin/actions/{name}/undo`**: **200** `{"action", "status": "undone"}`; **409** `{"error": "not_reversible"}` for `disable_leak_and_restart` and `restart_redis`. An `Idempotency-Key` is optional, and undo keys are tracked apart from apply keys, so an undo sent with the key that applied the fix still undoes it. Undoing `rollback_deployment` rolls forward again.
@@ -159,7 +161,7 @@ Each service serves the same paths and handles only the kinds and fixes it owns.
 |---|---|---|
 | F1 `f1_db_failure` | Orders' pool shrinks to `pool_size` (1), no overflow, 2 s pool timeout, and its one connection is held. Requests fail with `QueuePool limit reached` (503). | `revert_orders_db_config` rebuilds the default pool (undo re-applies F1). |
 | F2 `f2_bad_deploy` | Deploys storefront version `broken`, which points the orders URL at a closed port: checkout returns 502 with `error calling orders /orders`. | `rollback_deployment` returns to the previous version (undo rolls forward). |
-| F3 `f3_crash_loop` | Inventory leaks `leak_kib_per_request` KiB per request, logs `memory usage high` above 80 % of 256 MB, and is killed at the limit, again after every restart. | `disable_leak_and_restart` (persisted), then the service restarts. |
+| F3 `f3_crash_loop` | Inventory leaks `leak_kib_per_request` KiB per request (added to its reported `memory_mb`), logs `memory usage high` above 80 % of 256 MB, and at the limit logs `out of memory: … process killed, restarting`, answers shopper requests with 503 for 5 s, then logs `inventory ready` and leaks again. The crash is simulated: a real kill took Inventory offline for ~7 s of every ~14 s (a cold boot on the VM), which stalled its telemetry and made fixes and cleanup fail mid-boot. | `disable_leak_and_restart` (persisted), then a simulated restart. |
 | F4 `f4_slow_dependency` | Inventory delays `/reserve` and `/stock` by `delay_ms`. | `enable_orders_timeout_fallback`: orders waits 1 s for inventory, then accepts the order as `pending_reservation` (202). |
 | F5 `f5_cache_outage` | Storefront's Redis client points at an address that never answers (0.5 s timeout). Checkout and `/products` fall back to inventory: slower, with `redis unavailable` warnings. | `restart_redis` reconnects to the real Redis. |
 | D1 `d1_noisy_warnings` | Logs `message` as a WARNING every 5 s. No other effect. | |
@@ -199,6 +201,7 @@ Logs are JSON lines on stderr: `{"ts", "level", "service", "logger", "message", 
 - `redis unavailable reading product cache, falling back to inventory: ...`
 - `deploy: <service> version <version>` (INFO): F2, D2 and rollbacks
 - `memory usage high: <n> MB of 256 MB` (WARNING): F3, at most once per telemetry window
+- `out of memory: <n> MB of 256 MB; process killed, restarting` (ERROR), then `inventory ready` (INFO): F3, each simulated crash
 - `slow response on <METHOD> <path>: <ms> ms` (WARNING): any request over 1,000 ms
 - D1's `message`, verbatim (WARNING)
 
