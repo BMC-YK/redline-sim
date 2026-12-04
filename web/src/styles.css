@@ -151,26 +151,3 @@ button[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 .history-table th,
 .history-table td { text-align: left; padding: 0.55rem; border-bottom: 1px solid #e4e8ee; }
 .history-pagination { align-items: center; margin-top: 1rem; }
-
-.benchmark-layout {
-  display: grid;
-  grid-template-columns: minmax(13rem, 1fr) minmax(0, 2fr);
-  align-items: start;
-  gap: 1rem;
-}
-
-.benchmark-layout fieldset,
-.benchmark-repeats { margin: 0 0 1rem; }
-.benchmark-option { display: flex; align-items: baseline; gap: 0.5rem; }
-.benchmark-option + .benchmark-option { margin-top: 0.35rem; }
-.benchmark-repeats { display: grid; gap: 0.35rem; }
-.benchmark-repeats input { width: 5rem; font: inherit; }
-.benchmark-result { border-top: 1px solid #e4e8ee; margin-top: 1rem; }
-.benchmark-table { overflow-x: auto; }
-.benchmark-table table { width: 100%; border-collapse: collapse; }
-.benchmark-table th,
-.benchmark-table td { text-align: left; padding: 0.4rem; border-bottom: 1px solid #e4e8ee; }
-
-@media (max-width: 44rem) {
-  .benchmark-layout { grid-template-columns: minmax(0, 1fr); }
-}

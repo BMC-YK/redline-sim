@@ -16,6 +16,9 @@ export type BenchmarkRun = {
   status: string;
   recovered: boolean | null;
   responder_score: number | null;
+  r_diagnosis_correct: boolean | null;
+  decoys_followed: number | null;
+  wasted_fixes: number | null;
   time_to_detect_s: number | null;
   time_to_mitigate_s: number | null;
   cost_usd: string | null;

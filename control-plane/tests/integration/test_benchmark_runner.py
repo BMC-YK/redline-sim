@@ -156,6 +156,7 @@ def test_benchmark_sweeps_specs_responders_and_repeats(
                 assert run["seed"] == 0  # same seed across responders for repeat 0
                 assert run["status"] == "recovered"
                 assert run["responder_score"] == 100.0
+                assert {"r_diagnosis_correct", "decoys_followed", "wasted_fixes"} <= run.keys()
     finally:
         app.dependency_overrides.pop(current_user_id, None)
 

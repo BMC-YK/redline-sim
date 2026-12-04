@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 export type IconName =
   | "arrow"
+  | "check"
   | "history"
   | "lab"
   | "logout"
@@ -13,6 +14,7 @@ export type IconName =
 
 const paths: Record<IconName, ReactNode> = {
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
+  check: <path d="m5 12 4 4L19 6" />,
   history: (
     <>
       <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />

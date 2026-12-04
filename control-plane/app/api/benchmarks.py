@@ -37,6 +37,9 @@ class RunResult(BaseModel):
     status: str
     recovered: bool | None
     responder_score: float | None
+    r_diagnosis_correct: bool | None
+    decoys_followed: int | None
+    wasted_fixes: int | None
     time_to_detect_s: float | None
     time_to_mitigate_s: float | None
     cost_usd: Decimal | None
@@ -74,6 +77,9 @@ def _benchmark_out(db: Session, benchmark: Benchmark) -> BenchmarkOut:
             status=run.status.value,
             recovered=score.recovered if score is not None else None,
             responder_score=score.responder_score if score is not None else None,
+            r_diagnosis_correct=score.r_diagnosis_correct if score is not None else None,
+            decoys_followed=score.decoys_followed if score is not None else None,
+            wasted_fixes=score.wasted_fixes if score is not None else None,
             time_to_detect_s=score.time_to_detect_s if score is not None else None,
             time_to_mitigate_s=score.time_to_mitigate_s if score is not None else None,
             cost_usd=score.cost_usd if score is not None else None,
