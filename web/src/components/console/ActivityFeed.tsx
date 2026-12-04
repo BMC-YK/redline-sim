@@ -66,7 +66,7 @@ export default function ActivityFeed({ items, startedAt, status, agents }: Props
               </span>
               <b>{item.title}</b>
               {item.note && <p className="feed-note">{item.note}</p>}
-              <p className={item.mono ? "mono" : undefined}>{item.body}</p>
+              {item.body && <p className={item.mono ? "mono" : undefined}>{item.body}</p>}
             </div>
           </li>
         ))}

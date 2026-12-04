@@ -37,7 +37,10 @@ from app.responders.remediation_tools import ProposalResult
 from app.responders.tools import AsyncResponderTools
 from app.responders.tools import ResponderTools as RunTools
 
-TOKEN_BUDGET = 30_000  # per cycle
+# Per cycle, split 2/5/3 like the tool calls. Every call re-sends the conversation, so an
+# Investigator's 4th call alone is ~7k input; 30k per cycle (15k for it) cut runs short.
+# Three full cycles stay within NFR-03's $0.10 average at gpt-5.6-luna's rates.
+TOKEN_BUDGET = 100_000
 DECISION_WAIT_S = APPROVAL_TIMEOUT_SECONDS + 5  # the Gate auto-denies after 20 s
 DECISION_POLL_S = 1.0
 

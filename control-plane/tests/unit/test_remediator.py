@@ -244,7 +244,11 @@ def test_limits_without_sleeping(stop: str) -> None:
 
 
 def test_budget_stop_after_submission_keeps_pending_action() -> None:
-    agent = make(FakeLLMClient([reply(proposal()), reply()]), Journal(), token_budget=24)
+    agent = make(
+        FakeLLMClient([reply(proposal()), reply({"name": "search_logs", "arguments": "{}"})]),
+        Journal(),
+        token_budget=24,
+    )
     result = asyncio.run(agent.run(handoff()))
     assert result.stop_reason == "token_budget" and result.status == "escalated"
     assert (

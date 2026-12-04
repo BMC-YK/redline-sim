@@ -288,6 +288,22 @@ function addStep(
     });
     return;
   }
+  if (event.phase === "handoff" || event.phase === "result") {
+    const line = handoffLine(event.phase, who, summary);
+    if (line) {
+      items.push({
+        key: `step-${event.step_id}`,
+        kind: "agent",
+        at,
+        title: line,
+        body: "",
+        mono: false,
+        count: 1,
+        eventIds: [],
+      });
+    }
+    return;
+  }
   if (event.phase === "tool_requested") {
     if (thought) items.splice(items.indexOf(thought), 1);
     const item: FeedItem = {
@@ -328,6 +344,19 @@ function addStep(
 }
 
 const LOOP_PHASES = new Set(["started", "model_requested", "stopped"]);
+
+/** A team handoff as one line: who it went to, or that it ended there. Older runs recorded
+ *  no target (the summary is just the phase), so they show nothing. */
+function handoffLine(phase: string, who: string, target: string): string | null {
+  if (phase === "handoff") {
+    if (target === "none") return `${who} couldn't confirm a cause`;
+    return AGENT_NAMES[target] ? `${who} handed off to ${agentName(target)}` : null;
+  }
+  // The Remediator's result: a proposal already shows as its own tool call.
+  return target === "escalated" || target === "inconclusive"
+    ? `${who} found no fix to propose`
+    : null;
+}
 const MODEL_ERRORS: Record<string, string> = {
   incomplete: "The reply was cut off before it finished.",
   deadline: "No reply came in time.",

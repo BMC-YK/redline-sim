@@ -379,3 +379,18 @@ def test_database_recorder_writes_the_timeline_columns() -> None:
     asyncio.run(DatabaseStepRecorder(sessions).record(step))
     row = db.add.call_args.args[0]
     assert (row.agent, row.tool, row.result_summary) == ("investigator", "search_logs", "3 rows")
+
+
+@pytest.mark.parametrize(
+    ("message", "line"),
+    [
+        (r'{"status":"inconclusive","reasoning":"Logs were empty.\nMore."}', "Logs were empty."),
+        ('{"severity":"high","summary":"Orders is failing."}', "Orders is failing."),
+        ("Checking Orders first.", "Checking Orders first."),
+        ('{"status":"resolved"}', "finished"),
+    ],
+)
+def test_the_timeline_shows_a_json_handoffs_plain_words(message: str, line: str) -> None:
+    from app.llm.agent_loop import AgentReply, _rationale
+
+    assert _rationale(AgentReply(message=message, tool_calls=[])) == line

@@ -43,8 +43,9 @@ class ResponderTools(Protocol):
 class ResponderLimits:
     max_tool_calls: int = 10
     evidence_rows_per_read: int = 10
-    # Reported input + output tokens for the whole run (FR-09), like one team cycle.
-    token_budget: int = 30_000
+    # Reported input + output tokens for the whole run (FR-09). Each call re-sends the history,
+    # so a hard scenario's 10 reads can pass 30k; 60k is about $0.012 at gpt-5.6-luna's rates.
+    token_budget: int = 60_000
 
 
 @dataclass(frozen=True)

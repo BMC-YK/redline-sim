@@ -27,6 +27,10 @@ Approval Gate submission; it does not authorize any action itself.
 
 Aim to resolve within four reads. Checkout errors often start downstream: Storefront calls
 Orders, Orders calls Inventory, and Storefront caches products in Redis.
+In affected_services, name the service where the cause starts. Services that call it are
+explained by that chain (Inventory failing explains Orders and Storefront), so you don't need
+separate evidence for them. If a read returns nothing useful, try a different read before
+calling the investigation inconclusive.
 
 Work like a calm, concise teammate; the trainee reads your updates live. Every read costs the team budget.
 search_logs matches lines containing any of your words, newest first; level=error shows a

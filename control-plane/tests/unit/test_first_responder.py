@@ -225,6 +225,8 @@ def test_early_stops_preserve_alerts_and_loop_id(stop: str) -> None:
     response: str | LLMResult[str] | LLMError = reply(assessment())
     if stop == "tool_limit":
         response = reply(calls=[{"name": "propose_action", "arguments": "{}"}] * 16)
+    elif stop == "token_budget":  # over budget and asking for more: a final answer is kept
+        response = reply(calls=[{"name": "search_logs", "arguments": "{}"}])
     elif stop == "llm_error":
         response = LLMError("provider", CallMetadata("test", 1))
     elif stop == "usage_unavailable":
@@ -251,11 +253,20 @@ def test_early_stop_preserves_evidence_already_read() -> None:
     client = FakeLLMClient(
         [
             reply(calls=[{"name": "search_logs", "arguments": "{}"}]),
-            reply(assessment()),
+            reply(calls=[{"name": "read_metrics", "arguments": "{}"}]),
         ]
     )
     result = asyncio.run(make(client, Alerts(alert()), Journal(), token_budget=24).run(7))
     assert result.stop_reason == "token_budget" and result.evidence_ids == (1, 2)
+
+
+def test_a_final_answer_over_the_token_budget_is_kept() -> None:
+    """Its tokens are already spent; the budget only stops further calls."""
+    client = FakeLLMClient(
+        [reply(calls=[{"name": "search_logs", "arguments": "{}"}]), reply(assessment())]
+    )
+    result = asyncio.run(make(client, Alerts(alert()), Journal(), token_budget=24).run(7))
+    assert result.stop_reason == "completed" and result.status == "ready"
 
 
 def test_truncated_alerts_force_investigation() -> None:

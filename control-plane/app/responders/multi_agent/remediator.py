@@ -174,6 +174,7 @@ class Remediator:
                 journal.sequence + 1,
                 "result",
                 payload.model_dump_json(),
+                summary=payload.status,
             )
         )
         return payload

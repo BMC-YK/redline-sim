@@ -267,16 +267,20 @@ class AgentLoop:
                 await record(
                     "model_returned", response.metadata, tool="model", summary=_rationale(reply)
                 )
+                if not known_usage:
+                    return "usage_unavailable"
+                if self.clock() - started >= config.timeout_seconds:
+                    return "timeout"  # time is a hard bound (FR-09)
+                # A final answer is kept even if this call went over the token allowance: its
+                # tokens are already spent. The budget only stops further calls and tools.
+                if not reply.tool_calls:
+                    return "completed"
                 # Input usage is only available on return. Preserve the full step
                 # and stop even when this call overshot the remaining allowance.
                 if tokens >= config.token_budget:
                     return "token_budget"
                 if reason := limit():
                     return reason
-                if not known_usage:
-                    return "usage_unavailable"
-                if not reply.tool_calls:
-                    return "completed"
                 for call in reply.tool_calls:
                     if reason := limit():
                         return reason
@@ -334,12 +338,39 @@ class AgentLoop:
             await record("cancelled")
             raise
         await record("stopped", stop_reason=reason)
+        log.log(
+            logging.INFO if reason == "completed" else logging.WARNING,
+            "Run %s: %s stopped: %s (tool_calls=%d tokens=%d of %d)",
+            config.run_id,
+            config.agent,
+            reason,
+            calls,
+            tokens,
+            config.token_budget,
+        )
         return AgentResult(reason, message, calls, tokens, loop_id, json.dumps(conversation))
 
 
 def _rationale(reply: AgentReply) -> str:
     """One line for the timeline: the model's own words, else the tools it chose."""
-    line = reply.message.strip().splitlines()[0][:200] if reply.message.strip() else ""
+    text = reply.message.strip()
+    # A team agent's last reply is its handoff as a JSON object; show its plain-words field.
+    if text.startswith("{"):
+        try:
+            fields = json.loads(text)
+        except ValueError:
+            fields = None
+        if isinstance(fields, dict):
+            plain = next(
+                (
+                    fields[key]
+                    for key in ("summary", "reasoning", "routing_reason")
+                    if isinstance(fields.get(key), str) and fields[key].strip()
+                ),
+                "",
+            )
+            text = plain.strip()
+    line = text.splitlines()[0][:200] if text else ""
     if line:
         return line
     if reply.tool_calls:
