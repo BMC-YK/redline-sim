@@ -8,11 +8,13 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import uuid4
 
+from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from app.bus.event_bus import EventBus
 from app.commands.base import Command
 from app.db.models import (
+    Action,
     ActionOrigin,
     ActionStatus,
     ApprovalPolicy,
@@ -193,12 +195,30 @@ class ScenarioRunner:
                     result = await services.responders[responder](run_id)
                     if result is not None:
                         await run_in_threadpool(run_lock.record_result, run_id, self.owner, result)
+                    # Strategies may return after proposing a fix. Keep manual approvals open
+                    # while the supervisor still owns the run and its deadline; one left
+                    # undecided past its 20 s is denied here (there is no background timer).
+                    while await run_in_threadpool(self._has_pending_actions, run_id, services.gate):
+                        await asyncio.sleep(self.poll_interval)
                     return (
                         RunStatus.recovered
                         if await services.referee.recovered(run_id)
                         else RunStatus.unresolved
                     )
             return RunStatus.unresolved
+
+    @staticmethod
+    def _has_pending_actions(run_id: int, gate: ApprovalGate) -> bool:
+        with SessionLocal.begin() as db:
+            gate.expire_pending(db, run_id)
+            return (
+                db.scalar(
+                    select(Action.id)
+                    .where(Action.run_id == run_id, Action.status == ActionStatus.pending)
+                    .limit(1)
+                )
+                is not None
+            )
 
     async def _supervise(
         self,
@@ -340,3 +360,10 @@ class ScenarioRunner:
             await asyncio.wait(tuple(self._starts), timeout=self.cleanup_timeout)
         if self._tasks:
             await asyncio.wait(tuple(self._tasks), timeout=max(0, deadline - loop.time()))
+
+    def active_tasks(self) -> set[asyncio.Task[Any]]:
+        """Work that may still use the application-owned adapters after shutdown."""
+        tasks: set[asyncio.Task[Any]] = {*self._starts, *self._tasks}
+        for children in self._children.values():
+            tasks.update(children)
+        return {task for task in tasks if not task.done()}
