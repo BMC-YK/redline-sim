@@ -140,7 +140,7 @@ jobs:
             --service-account "$RUNTIME_SA" \
             --add-cloudsql-instances "$SQL_CONNECTION" \
             --set-secrets DATABASE_URL=database-url:latest,OPENAI_API_KEY=openai-api-key:latest,TELEMETRY_SERVICE_TOKEN=target-service-token:latest,TARGET_ADMIN_TOKEN=target-admin-token:latest \
-            --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com;FIREBASE_PROJECT_ID=${PROJECT_ID};TARGET_STOREFRONT_URL=${TARGET}:8001;TARGET_ORDERS_URL=${TARGET}:8002;TARGET_INVENTORY_URL=${TARGET}:8003;TARGET_LOADGEN_URL=${TARGET}:8090;AI_RESPONDERS_ENABLED=false" \
+            --set-env-vars "^;^CORS_ORIGINS=https://${PROJECT_ID}.web.app,https://${PROJECT_ID}.firebaseapp.com;FIREBASE_PROJECT_ID=${PROJECT_ID};TARGET_STOREFRONT_URL=${TARGET}:8001;TARGET_ORDERS_URL=${TARGET}:8002;TARGET_INVENTORY_URL=${TARGET}:8003;TARGET_LOADGEN_URL=${TARGET}:8090;AI_RESPONDERS_ENABLED=true;OPENAI_RESPONDER_MODEL=gpt-5.6-luna;RED_DIRECTOR_MODEL=gpt-5.6-luna;LLM_MODEL_RATES={\"gpt-5.6-luna\":{\"input\":0.20,\"cached_input\":0.02,\"output\":1.20},\"gpt-6-luna\":{\"input\":0.10,\"cached_input\":0.01,\"output\":0.50}}" \
             --network default --subnet default --vpc-egress private-ranges-only \
             --timeout 3600 --max-instances 1 \
             --no-cpu-throttling --min-instances 1 \
