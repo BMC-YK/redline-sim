@@ -1,6 +1,7 @@
 """Read-only investigation of a First Responder handoff."""
 
 import json
+import logging
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -11,10 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.bus.events import Service, TelemetryEvent
 from app.llm.agent_loop import MAX_TOOL_CALLS, AgentConfig, AgentLoop, StepRecorder, StepState
 from app.llm.client import LLMClient
-from app.responders.agent_tools import evidence_tools
+from app.responders.agent_tools import FIX_CATALOG, evidence_rows, evidence_tools
 from app.responders.handoff import (
     Attempt,
     Confidence,
+    EarlierLook,
     IncidentHandoff,
     InvestigationHandler,
     InvestigationHandoff,
@@ -23,7 +25,8 @@ from app.responders.handoff import (
 from app.responders.tools import ResponderTools
 
 PROMPT = (Path(__file__).parents[1] / "prompts" / "investigator.md").read_text(encoding="utf-8")
-READ_TOOLS = frozenset({"search_logs", "read_metrics", "list_deploys"})
+log = logging.getLogger(__name__)
+READ_TOOLS = frozenset({"service_overview", "search_logs", "read_metrics", "list_deploys"})
 
 
 # Who calls whom: Storefront calls Orders, and Orders calls Inventory. A fault in a
@@ -104,15 +107,21 @@ class Investigator:
         self.clock = clock
         self.max_tool_calls = max_tool_calls
         self.remediator = remediator
+        self.evidence_read: tuple[TelemetryEvent, ...] = ()  # this run's reads, set by run()
 
     async def handle(self, handoff: IncidentHandoff) -> None:
         """Implement RL-42's HandoffHandler for registration with HandoffRouter."""
         await self.run(handoff)
 
     async def run(
-        self, handoff: IncidentHandoff, previous_attempts: Sequence[Attempt] = ()
+        self,
+        handoff: IncidentHandoff,
+        previous_attempts: Sequence[Attempt] = (),
+        earlier_looks: Sequence[EarlierLook] = (),
     ) -> InvestigationHandoff:
-        """``previous_attempts``: fixes already tried this run and what happened to them."""
+        """``previous_attempts``: fixes already tried this run and what happened to them.
+        ``earlier_looks``: investigations this run that found no supported cause; their
+        reads count as evidence here too."""
         if handoff.run_id != self.tools.run_id:
             raise ValueError("Responder tools must belong to the handoff run")
         if handoff.recipient != "investigator" or handoff.status not in {"ready", "escalated"}:
@@ -126,7 +135,9 @@ class Investigator:
                 run_context={
                     "handoff": handoff.model_dump(mode="json"),
                     "investigation_schema": InvestigationAssessment.model_json_schema(),
+                    "fix_catalog": FIX_CATALOG,
                     **({"previous_attempts": list(previous_attempts)} if previous_attempts else {}),
+                    **({"earlier_looks": list(earlier_looks)} if earlier_looks else {}),
                 },
                 tools=tuple(tool for tool in evidence_tools(self.tools) if tool.name in READ_TOOLS),
                 model=self.model,
@@ -135,18 +146,27 @@ class Investigator:
             )
         )
         known: dict[int, TelemetryEvent] = {}
+        # What triage and earlier looks read this run is evidence here too.
+        carried = [*handoff.evidence, *(row for look in earlier_looks for row in look["evidence"])]
+        for row in carried:
+            try:
+                # JSON round trip: the model is strict, and timestamps arrive as text.
+                earlier = TelemetryEvent.model_validate_json(json.dumps(row))
+            except ValidationError:
+                continue
+            if earlier.run_id == handoff.run_id:
+                known[earlier.id] = earlier
         for entry in json.loads(result.conversation):
             if entry.get("role") != "tool" or entry.get("name") not in READ_TOOLS:
                 continue
-            output = entry.get("result", {}).get("output")
-            rows = output if isinstance(output, list) else [output]
-            for row in rows:
+            for row in evidence_rows(entry.get("result", {}).get("output")):
                 try:
                     event = TelemetryEvent.model_validate_json(json.dumps(row))
                 except ValidationError:
                     continue
                 if event.run_id == handoff.run_id:
                     known[event.id] = event
+        self.evidence_read = tuple(known.values())
         # Evidence the First Responder verified for this run can be cited without re-reading
         # it: a newer page of results may no longer include it.
         prior = set(handoff.evidence_ids)
@@ -187,6 +207,16 @@ class Investigator:
                     questions = questions or ("Insufficient evidence for a supported root cause.",)
             except ValueError:
                 reasoning = "Invalid or unsupported investigation output; no diagnosis confirmed."
+        # Why an investigation stopped short is the question when a run ends without a fix.
+        log.log(
+            logging.INFO if causes else logging.WARNING,
+            "Run %s: investigation %s (confidence=%s, causes kept=%d): %s",
+            handoff.run_id,
+            "resolved" if causes else "inconclusive",
+            confidence,
+            len(causes),
+            (questions[0] if questions and not causes else reasoning)[:300],
+        )
         affected = set(handoff.affected_services)
         for cause in causes:
             affected.update(cause.affected_services)

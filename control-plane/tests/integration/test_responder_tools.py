@@ -329,3 +329,55 @@ def test_a_proposal_past_its_deadline_reads_as_timed_out(
         # Stamped at the deadline, not when it was noticed.
         assert decision.decided_at is not None and decision.shown_at is not None
         assert decision.decided_at - decision.shown_at == timedelta(seconds=20)
+
+
+def test_service_overview_shows_ranges_restarts_and_repeated_errors(
+    sessions: sessionmaker[Session],
+) -> None:
+    """A crash loop in one read: memory climbs past its threshold, falls back (a restart) and
+    climbs again, and the same error repeats. Newest-10 reads can't show either."""
+    tools = ResponderTools(1, ApprovalGate(FakeTargetClient()), sessions)
+    memory = [
+        save({"kind": "metric", "name": "memory_mb", "value": v}, service="inventory")
+        for v in (120, 180, 230, 90, 150)
+    ]
+    oom = [save(log("out of memory", level="error"), service="inventory") for _ in range(3)]
+    save(log("slow response on /catalog", level="warning"), service="inventory")
+    save(log("request handled"), service="inventory")
+    save(log("timeout calling inventory", level="error"))  # orders
+    save({"kind": "metric", "name": "memory_mb", "value": 999}, run_id=2, service="inventory")
+    with sessions.begin() as db:
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        for row in db.scalars(select(Telemetry).order_by(Telemetry.id)):
+            row.recorded_at = start + timedelta(seconds=row.id)
+            if row.data.get("name") == "memory_mb":
+                row.alert_threshold = 200
+
+    overview = tools.service_overview()
+    by_service = {s["service"]: s for s in overview["services"]}
+    assert set(by_service) == {"inventory", "orders"}  # nothing from run 2
+    inventory = by_service["inventory"]
+    [mem] = inventory["metrics"]
+    assert {k: mem[k] for k in ("first", "min", "max", "latest", "threshold")} == {
+        "first": 120,
+        "min": 90,
+        "max": 230,
+        "latest": 150,
+        "threshold": 200,
+    }
+    assert (mem["samples"], mem["above_threshold"], mem["sharp_drops"]) == (5, 1, 1)
+    assert (mem["peak_id"], mem["latest_id"]) == (memory[2], memory[4])
+    assert inventory["logs"] == {"error": 3, "warning": 1, "info": 1}
+    assert inventory["top_messages"][0] == {
+        "level": "error",
+        "message": "out of memory",
+        "count": 3,
+        "latest_id": oom[-1],
+    }
+    # The numbers come with the events behind them, so agents can cite them.
+    cited = {event["id"] for event in overview["events"]}
+    assert {memory[2], memory[4], oom[-1]} <= cited
+    assert all(event["run_id"] == 1 for event in overview["events"])
+    assert [s["service"] for s in tools.service_overview(service="orders")["services"]] == [
+        "orders"
+    ]

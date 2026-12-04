@@ -195,7 +195,15 @@ test("a team handoff reads as one line saying where it went", () => {
   assert.deepEqual(feed.map((item) => [item.title, item.body]).reverse(), [
     ["First Responder handed off to Investigator", ""],
     ["Investigator handed off to Remediator", ""],
-    ["Investigator couldn't confirm a cause", ""],
+    ["Investigator hasn't found the cause yet", ""],
     ["Remediator found no fix to propose", ""],
   ]);
+});
+
+test("a low-risk fix the Gate ran at once doesn't read as an approval request", () => {
+  const [item] = buildFeed([
+    { type: "gate", action_id: 9, stage: "proposed", command: "enable_orders_timeout_fallback",
+      risk: "low", reasoning: "Inventory is slow.", reason: null, recorded_at: at(1) },
+  ]);
+  assert.equal(item.title, "Enable Orders Timeout Fallback ran without approval (low risk)");
 });

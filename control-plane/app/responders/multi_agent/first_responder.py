@@ -4,13 +4,14 @@ import json
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.bus.events import Service, TelemetryEvent
 from app.llm.agent_loop import MAX_TOOL_CALLS, AgentConfig, AgentLoop, StepRecorder, StepState
 from app.llm.client import LLMClient
-from app.responders.agent_tools import evidence_tools
+from app.responders.agent_tools import evidence_rows, evidence_tools
 from app.responders.alerts import AlertSource
 from app.responders.handoff import HandoffRouter, IncidentHandoff, Severity
 from app.responders.tools import ResponderTools
@@ -97,7 +98,7 @@ class FirstResponder:
                 tools=tuple(
                     t
                     for t in evidence_tools(self.tools)
-                    if t.name in {"search_logs", "read_metrics"}
+                    if t.name in {"service_overview", "search_logs", "read_metrics"}
                 ),
                 model=self.model,
                 token_budget=self.token_budget,
@@ -105,20 +106,19 @@ class FirstResponder:
             )
         )
         known = {a.telemetry_id: a.service for a in alerts.values()}
+        read: dict[int, TelemetryEvent] = {}
         # Only actual successful tool outputs can introduce additional evidence IDs.
         for entry in json.loads(result.conversation):
             if entry.get("role") != "tool":
                 continue
-            output = entry.get("result", {}).get("output")
-            if not isinstance(output, list):
-                continue
-            for row in output:
+            for row in evidence_rows(entry.get("result", {}).get("output")):
                 try:
                     event = TelemetryEvent.model_validate_json(json.dumps(row))
                 except ValidationError:
                     continue
                 if event.run_id == run_id:
                     known[event.id] = event.service
+                    read[event.id] = event
         affected = {a.service for a in alerts.values()}
         ids = set(known)
         severity: Severity = "unknown"
@@ -157,6 +157,7 @@ class FirstResponder:
             routing_reason=reason,
             loop_id=result.loop_id,
             stop_reason=result.stop_reason,
+            evidence=_handed_over(read, ids),
         )
         # Persist the exact payload before invoking a downstream specialist.
         await journal.record(
@@ -173,3 +174,12 @@ class FirstResponder:
         if self.router is not None:
             await self.router.dispatch(handoff)
         return handoff
+
+
+HANDED_OVER = 30  # events, about 2k tokens: enough to start from, small enough to send
+
+
+def _handed_over(read: dict[int, TelemetryEvent], cited: set[int]) -> tuple[dict[str, Any], ...]:
+    """What triage read, cited events first, then the newest."""
+    ordered = sorted(read.values(), key=lambda e: (e.id not in cited, -e.id))
+    return tuple(event.model_dump(mode="json") for event in ordered[:HANDED_OVER])

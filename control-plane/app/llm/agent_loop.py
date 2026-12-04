@@ -136,6 +136,12 @@ turn, so when you request tools, stop there: never write conclusions that assume
 """
 
 
+_WRAP_UP = (
+    "No tool calls remain. Reply now with your final answer in message and an empty "
+    "tool_calls list, using only the results above."
+)
+
+
 class AgentLoop:
     def __init__(
         self,
@@ -236,11 +242,21 @@ class AgentLoop:
                 max_tool_calls=config.max_tool_calls,
                 timeout_seconds=config.timeout_seconds,
             )
+            wrapping_up = False
+
+            def blocking() -> StopReason | None:
+                # Out of tool calls: one more model call for the final answer is allowed.
+                reason = limit()
+                return None if reason == "tool_limit" and wrapping_up else reason
+
             while True:
-                if reason := limit():
+                if limit() == "tool_limit" and not wrapping_up:
+                    wrapping_up = True
+                    conversation.append({"role": "user", "content": _WRAP_UP})
+                if reason := blocking():
                     return reason
                 await record("model_requested")
-                if reason := limit():
+                if reason := blocking():
                     return reason
                 remaining_tokens = config.token_budget - tokens
                 if remaining_tokens <= 0:
@@ -275,15 +291,28 @@ class AgentLoop:
                 # tokens are already spent. The budget only stops further calls and tools.
                 if not reply.tool_calls:
                     return "completed"
+                if wrapping_up:
+                    return "tool_limit"  # asked for more tools after being told none remain
                 # Input usage is only available on return. Preserve the full step
                 # and stop even when this call overshot the remaining allowance.
                 if tokens >= config.token_budget:
                     return "token_budget"
-                if reason := limit():
+                if (reason := limit()) and reason != "tool_limit":
                     return reason
                 for call in reply.tool_calls:
                     if reason := limit():
-                        return reason
+                        if reason != "tool_limit":
+                            return reason
+                        # Over the allowance: say so, and let the next call wrap up.
+                        conversation.append(
+                            {
+                                "role": "tool",
+                                "call_id": f"{loop_id}:skipped",
+                                "name": call.name[:100],
+                                "result": {"error": "Skipped: no tool calls remain"},
+                            }
+                        )
+                        continue
                     calls += 1  # Invalid requests consume the same finite allowance.
                     call_id = f"{loop_id}:{calls}"
                     await record(
@@ -384,4 +413,7 @@ def _result_summary(result: dict[str, Any]) -> str:
     output = result.get("output")
     if isinstance(output, list):
         return f"{len(output)} row{'s' if len(output) != 1 else ''}"
+    if isinstance(output, dict) and isinstance(output.get("services"), list):
+        count = len(output["services"])
+        return f"{count} service{'s' if count != 1 else ''}"  # a service overview
     return "no result" if output is None else "ok"
