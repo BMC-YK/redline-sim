@@ -518,3 +518,26 @@ def test_a_reply_that_fits_no_schema_logs_why_without_its_text(
     assert "LLM reply did not match Count: parts=1 problem=int_type at count" in caplog.text
     assert "status=invalid_output" in caplog.text
     assert "private" not in caplog.text
+
+
+def test_the_first_part_that_fits_wins_so_a_tool_request_is_not_lost(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """GPT-5 can put a tool request in the commentary, then answer as if it had returned."""
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        return two_messages(
+            {"text": '{"count":1}', "phase": "commentary"},
+            {"text": '{"count":2}', "phase": "final_answer"},
+        )
+
+    async def verify() -> None:
+        async with client_for(handle) as client:
+            result = await client.generate_structured(
+                "x", Count, model="test", max_output_tokens=32
+            )
+            assert result.output == Count(count=1)
+
+    with caplog.at_level(logging.WARNING, logger="app.llm.client"):
+        asyncio.run(verify())
+    assert "LLM reply came in 2 parts; used part 1 for Count" in caplog.text
