@@ -225,6 +225,7 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
         run = db.get(Run, run_id)
         assert run is not None
         run.tool_calls_cap = 15
+        run.trainee_diagnosis = "Inventory is slow, so Orders times out."
         row.answer_key = {**row.answer_key, "correct_fix": "restart_redis"}
         for command, verdict in (
             ("enable_orders_timeout_fallback", Verdict.deny),
@@ -271,6 +272,7 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
         assert pending.json()["grading_pending"] is True
         assert pending.json()["trainee_score"] is None
         assert all(row["correct"] is None for row in pending.json()["trainee_decisions"])
+        assert pending.json()["trainee_diagnosis"]["correct"] is None
 
         assert asyncio.run(referee.grade(run_id))
         finished = client.get(path)
@@ -278,7 +280,11 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
         report = finished.json()
         assert report["grading_pending"] is False
         assert report["scenario"] == expected_scenario
-        assert report["cause_chain"] == []
+        # Saved and shown, but not graded until the LLM grader exists: no bonus, no penalty.
+        assert report["trainee_diagnosis"] == {
+            "text": "Inventory is slow, so Orders times out.",
+            "correct": None,
+        }
         assert report["tool_calls_cap"] == 15
         assert datetime.fromisoformat(report["started_at"]) <= datetime.fromisoformat(
             report["ended_at"]
@@ -314,6 +320,51 @@ def test_scores_use_frozen_answer_key_and_ignore_ungraded_decisions(
             None,
             False,
         ]
+
+
+def test_the_trainee_diagnosis_saves_while_running_and_closes_at_cleanup(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """US-21: an optional diagnosis at any time during the run, owner-only, never graded live
+    (FR-13), and only ever seen by the Referee and the Debrief."""
+    sessions, spec = database
+    run_id, _, _ = run_lock.claim(spec, "owner", Responder.runbook, 0, "worker", 300)
+
+    def override_db() -> Iterator[Session]:
+        with sessions() as db:
+            yield db
+
+    monkeypatch.setitem(app.dependency_overrides, get_db, override_db)
+    user = ["owner"]
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: user[0])
+    path = f"/runs/{run_id}/diagnosis"
+    with TestClient(app) as client:
+        first = client.post(path, json={"text": "  Something with checkout.  "})
+        assert first.status_code == 200
+        assert set(first.json()) == {"text", "saved_at"}  # no grade
+        assert first.json()["text"] == "Something with checkout."
+        changed = client.post(path, json={"text": "Inventory is slow, so Orders times out."})
+        assert changed.status_code == 200
+        state = run_lock.state(run_id, "owner", "worker")  # what GET /runs/{id} returns
+        assert state is not None
+        assert state["diagnosis"] == "Inventory is slow, so Orders times out."
+        assert client.post(path, json={"text": "x" * 1001}).status_code == 422
+        assert client.post(path, json={"service": "orders"}).status_code == 422
+        user[0] = "someone-else"
+        assert client.post(path, json={"text": "Mine now"}).status_code == 404
+        user[0] = "owner"
+
+        cleared = client.post(path, json={"text": "   "})
+        assert cleared.status_code == 200 and cleared.json()["text"] is None
+        assert client.post(path, json={"text": "Orders' pool, after all."}).status_code == 200
+
+        run_lock.begin_cleanup(run_id, "worker", RunStatus.unresolved)  # freezes the cutoff
+        assert client.post(path, json={"text": "Too late"}).status_code == 409
+
+    with sessions() as db:
+        run = db.get(Run, run_id)
+        assert run is not None
+        assert run.trainee_diagnosis == "Orders' pool, after all."
 
 
 def test_scores_label_every_decision_against_the_answer_key(

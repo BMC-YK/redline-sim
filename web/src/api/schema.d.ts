@@ -247,6 +247,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/diagnosis": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save Diagnosis */
+        post: operations["save_diagnosis_runs__run_id__diagnosis_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/postmortem": {
         parameters: {
             query?: never;
@@ -398,6 +415,16 @@ export interface components {
             kind: "deploy";
             /** Version */
             version: string;
+        };
+        /** Diagnosis */
+        Diagnosis: {
+            /** Text */
+            text: string;
+        };
+        /** DiagnosisClosed */
+        DiagnosisClosed: {
+            /** Detail */
+            detail: string;
         };
         /**
          * Difficulty
@@ -672,8 +699,7 @@ export interface components {
             /** Diagnosis */
             diagnosis: string | null;
             answer_key: components["schemas"]["AnswerKey"] | null;
-            /** Cause Chain */
-            cause_chain: string[];
+            trainee_diagnosis: components["schemas"]["TraineeDiagnosisReport"] | null;
             metrics: components["schemas"]["ResponderMetrics"] | null;
             /** Trainee Score */
             trainee_score: number | null;
@@ -725,12 +751,24 @@ export interface components {
             alert_thresholds: {
                 [key: string]: number;
             };
+            /** Diagnosis */
+            diagnosis?: string | null;
         };
         /**
          * RunStatus
          * @enum {string}
          */
         RunStatus: "running" | "recovered" | "unresolved" | "stopped" | "timed_out";
+        /** SavedDiagnosis */
+        SavedDiagnosis: {
+            /** Text */
+            text: string | null;
+            /**
+             * Saved At
+             * Format: date-time
+             */
+            saved_at: string;
+        };
         /** ScenarioSummary */
         ScenarioSummary: {
             /** Id */
@@ -816,6 +854,13 @@ export interface components {
             shown_at: string;
             /** Decided At */
             decided_at: string | null;
+        };
+        /** TraineeDiagnosisReport */
+        TraineeDiagnosisReport: {
+            /** Text */
+            text: string;
+            /** Correct */
+            correct: boolean | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -1320,6 +1365,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_diagnosis_runs__run_id__diagnosis_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Diagnosis"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedDiagnosis"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosisClosed"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnosisClosed"];
                 };
             };
             /** @description Validation Error */

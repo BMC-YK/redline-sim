@@ -361,16 +361,3 @@ export function agentBars(
     return { agent, name: agentName(agent), status };
   });
 }
-
-// ---------------------------------------------------------------- diagnosis
-
-// A structured guess (US-21) so it can be graded without an LLM. Not saved yet.
-export const DIAGNOSIS_SERVICES = ["Storefront", "Orders", "Inventory"] as const;
-export const DIAGNOSIS_FAILURES = [
-  "Database Connection Failure",
-  "Bad Deploy",
-  "Crash Loop",
-  "Slow Dependency",
-  "Cache Outage",
-  "Something Else",
-] as const;

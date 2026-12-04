@@ -24,17 +24,10 @@ from app.db.models import (
     Verdict,
 )
 from app.db.session import get_db
+from app.referee.diagnosis import saved_diagnosis
 from app.scenarios.spec import AnswerKey
 
 router = APIRouter(prefix="/runs", tags=["runs"])
-
-CURATED_CAUSE_CHAINS = {
-    ("orders-db-pool-v1", "revert_orders_db_config"): (
-        "Pool shrunk",
-        "Orders refuses connections",
-        "Checkout errors",
-    ),
-}
 
 
 class ResponderMetrics(BaseModel):
@@ -110,6 +103,12 @@ def trainee_decisions(db: Session, run: Run, grading_pending: bool) -> list[Trai
     return result
 
 
+class TraineeDiagnosisReport(BaseModel):
+    text: str
+    # None until graded: an LLM grader is still to come (the bonus needs it).
+    correct: bool | None
+
+
 class ReportScenario(BaseModel):
     title: str
     difficulty: Difficulty
@@ -125,7 +124,8 @@ class RunReport(BaseModel):
     scenario: ReportScenario
     diagnosis: str | None
     answer_key: AnswerKey | None
-    cause_chain: tuple[str, ...]
+    # The trainee's optional diagnosis (FR-29), shown beside the answer key.
+    trainee_diagnosis: TraineeDiagnosisReport | None
     metrics: ResponderMetrics | None
     trainee_score: float | None
     tool_calls_cap: int | None
@@ -169,10 +169,13 @@ def get_run_report(
         scenario=ReportScenario(title=run.spec.title, difficulty=run.spec.difficulty),
         diagnosis=run.responder_diagnosis,
         answer_key=answer_key,
-        cause_chain=(
-            CURATED_CAUSE_CHAINS.get((run.spec.curated_key, answer_key.correct_fix), ())
-            if run.spec.curated_key is not None and answer_key is not None
-            else ()
+        trainee_diagnosis=(
+            TraineeDiagnosisReport(
+                text=text,
+                correct=None if grading_pending or score is None else score.t_diagnosis_correct,
+            )
+            if (text := saved_diagnosis(run)) is not None
+            else None
         ),
         metrics=ResponderMetrics.model_validate(score) if score else None,
         trainee_score=(

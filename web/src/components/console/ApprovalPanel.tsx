@@ -2,8 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "r
 import { api } from "../../api/client";
 import type { RunEvent } from "../../api/sse";
 import {
-  DIAGNOSIS_FAILURES,
-  DIAGNOSIS_SERVICES,
   capitalize,
   clock,
   commandTitle,
@@ -106,23 +104,26 @@ type Props = {
   ended: boolean;
   onDecision: (id: number, message: string) => void;
   notice: string;
+  runId: number;
+  diagnosis: string | null | undefined; // undefined until the run's state loads
 };
 
 export default function ApprovalPanel(props: Props) {
-  const { action, waiting, autoApprove, ended, notice } = props;
+  const { action, waiting, autoApprove, ended, notice, runId, token, diagnosis } = props;
   return (
     <aside className="approval-panel" aria-labelledby="approval-heading">
       {action ? (
         <PendingCard key={action.id} {...props} action={action} />
       ) : (
         <div className="approval-idle">
-          <span className="eyebrow" id="approval-heading">APPROVALS</span>
-          <h2>No Action Waiting</h2>
+          {/* The runbook is the special case: it applies its own fixes, so nothing is approved here. */}
+          <span className="eyebrow" id="approval-heading">{autoApprove ? "AUTOMATIC FIXES" : "APPROVALS"}</span>
+          <h2>{autoApprove ? "Nothing to Approve" : "No Action Waiting"}</h2>
           <p>
             {ended
               ? "This run has ended."
               : autoApprove
-                ? "The runbook bot's fixes are approved automatically, so nothing needs your decision."
+                ? "The Runbook Bot applies its own fixes. Follow them in the feed’s Gate tab."
                 : "When an agent proposes a high-risk fix, it appears here for you to approve or deny."}
           </p>
           {notice && <p className="approval-notice" role="status">{notice}</p>}
@@ -130,7 +131,9 @@ export default function ApprovalPanel(props: Props) {
       )}
       {action && notice && <p className="approval-notice" role="status">{notice}</p>}
       {waiting > 1 && <p className="approval-queue">{waiting - 1} more waiting after this one.</p>}
-      <DiagnosisPick />
+      {diagnosis !== undefined && (
+        <DiagnosisNote runId={runId} token={token} saved={diagnosis} ended={ended} />
+      )}
     </aside>
   );
 }
@@ -139,7 +142,6 @@ function PendingCard({
   action, token, events, startedAt, unavailable, onDecision,
 }: Props & { action: PendingAction }) {
   const request = useRef<AbortController | null>(null);
-  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [deadline] = useState(() => {
@@ -215,7 +217,7 @@ function PendingCard({
     try {
       const { data, response } = await api.POST("/actions/{action_id}/decision", {
         params: { path: { action_id: action.id } },
-        body: { verdict, reason: reason.trim() || null },
+        body: { verdict, reason: null },
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         redirect: "error",
@@ -284,15 +286,6 @@ function PendingCard({
           );
         })}
       </div>
-      <label className="deny-reason">
-        REASON IF YOU DENY <span>(SENT TO THE AGENTS)</span>
-        <textarea
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          placeholder="Explain why this action should not proceed…"
-          disabled={busy || expired}
-        />
-      </label>
       {unavailable && <p className="approval-error" role="status">Can’t refresh approvals. Decisions are paused until the connection returns.</p>}
       {expired && <p className="approval-error" role="status">Time’s up: no decision counts as deny.</p>}
       {error && <p className="approval-error" role="alert">{error}</p>}
@@ -318,30 +311,77 @@ function PendingCard({
   );
 }
 
-// US-21 as a structured pick so it can be graded without an LLM. Not saved yet: see
-// handoff/NEXT-LIVE-CONSOLE.md (come back to storing and grading it in the Debrief).
-function DiagnosisPick() {
-  const [service, setService] = useState("");
-  const [failure, setFailure] = useState("");
+type SaveState = "idle" | "saving" | "saved" | "failed" | "closed";
+
+const SAVE_LABELS: Record<SaveState, string> = {
+  idle: "OPTIONAL",
+  saving: "SAVING…",
+  saved: "OPTIONAL · SAVED",
+  failed: "COULDN’T SAVE · KEEP TYPING TO RETRY",
+  closed: "THE RUN HAS ENDED",
+};
+const SAVE_AFTER_MS = 1200; // after typing pauses
+const MAX_CHARS = 1000; // the control plane's limit
+
+/**
+ * The trainee's optional diagnosis (US-21, FR-29): one free-text box, below any approval card.
+ * It's saved as they type and can change until the run ends. Only the Referee and the Debrief
+ * see it: never the responder agents. Leaving it empty costs nothing; a correct one earns a
+ * bonus once AI grading is on.
+ */
+function DiagnosisNote({ runId, token, saved, ended }: {
+  runId: number; token: string; saved: string | null; ended: boolean;
+}) {
+  const [text, setText] = useState(saved ?? "");
+  const [state, setState] = useState<SaveState>(saved ? "saved" : "idle");
+  const latest = useRef(0);
+  const lastSaved = useRef(saved ?? "");
+  const timer = useRef<number | undefined>(undefined);
+
+  async function save(next: string) {
+    window.clearTimeout(timer.current);
+    if (next.trim() === lastSaved.current.trim()) return;
+    const attempt = ++latest.current;
+    setState("saving");
+    try {
+      const { data, response } = await api.POST("/runs/{run_id}/diagnosis", {
+        params: { path: { run_id: runId } },
+        body: { text: next },
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (attempt !== latest.current) return;
+      if (response.ok) {
+        lastSaved.current = data?.text ?? "";
+        setState(data?.text ? "saved" : "idle");
+      } else {
+        setState(response.status === 409 ? "closed" : "failed");
+      }
+    } catch {
+      if (attempt === latest.current) setState("failed");
+    }
+  }
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const locked = ended || state === "closed";
+  const label = ended && state !== "closed" ? (lastSaved.current ? "SAVED" : "NOT RECORDED") : SAVE_LABELS[state];
   return (
-    <fieldset className="diagnosis-pick">
-      <legend>YOUR DIAGNOSIS <span>OPTIONAL · NOT SAVED YET</span></legend>
-      <div className="diagnosis-fields">
-      <label>
-        <span className="visually-hidden">Which service</span>
-        <select value={service} onChange={(event) => setService(event.target.value)}>
-          <option value="">Which service?</option>
-          {DIAGNOSIS_SERVICES.map((name) => <option key={name}>{name}</option>)}
-        </select>
-      </label>
-      <label>
-        <span className="visually-hidden">What failed</span>
-        <select value={failure} onChange={(event) => setFailure(event.target.value)}>
-          <option value="">What failed?</option>
-          {DIAGNOSIS_FAILURES.map((name) => <option key={name}>{name}</option>)}
-        </select>
-      </label>
-      </div>
-    </fieldset>
+    <label className="diagnosis-note">
+      <span className="diagnosis-label">YOUR DIAGNOSIS <span role="status">{label}</span></span>
+      <textarea
+        value={text}
+        maxLength={MAX_CHARS}
+        disabled={locked}
+        placeholder="What do you think is causing this?"
+        onChange={(event) => {
+          const next = event.target.value;
+          setText(next);
+          window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => void save(next), SAVE_AFTER_MS);
+        }}
+        onBlur={() => void save(text)}
+      />
+    </label>
   );
 }

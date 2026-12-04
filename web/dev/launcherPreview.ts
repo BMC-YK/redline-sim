@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
+import { SCENARIOS, gradeReason, pastEvents, pastPostmortem, pastReport, pastState } from "./previewDebrief";
 import { historyPage, pastRuns, type PastRun } from "./previewHistory";
 
 // `npm run dev:preview`: a scripted fake backend, so the Launcher and Live Console can be tried
@@ -45,6 +46,7 @@ type SimRun = {
   lastTick: number; // whole seconds already simulated
   lastErrorRate: number;
   proposals: number;
+  diagnosis: string | null; // the trainee's optional diagnosis (US-21)
 };
 
 let nextRun = 1;
@@ -244,8 +246,61 @@ function advance(run: SimRun): void {
 function state(run: SimRun): Json {
   return {
     id: run.id, status: run.status, phase: run.phase, deadline: iso(run.started + CAP * 1000),
-    title: run.title, responder: run.responder, alert_thresholds: THRESHOLDS,
+    title: run.title, responder: run.responder, alert_thresholds: THRESHOLDS, diagnosis: run.diagnosis,
   };
+}
+
+/** GET /runs/{id}/report for a run finished in this preview. Its fault is always the Orders pool. */
+function report(run: SimRun): Json {
+  const facts = SCENARIOS[1]!;
+  const scenario = scenarios.find(({ title }) => title === run.title) ?? scenarios[0]!;
+  const shown = new Map<number, string>();
+  const decisions: Json[] = [];
+  for (const event of run.events) {
+    if (event.type !== "gate") continue;
+    const { action_id: id, stage, command, recorded_at: at, reason } = event.data as Record<string, string>;
+    if (stage === "proposed") shown.set(Number(id), at!);
+    if ((stage === "approve" || stage === "deny") && run.responder !== "runbook") {
+      const verdict = stage;
+      const correct = (command === facts.answer_key.correct_fix) === (verdict === "approve");
+      decisions.push({
+        id: Number(id), command, verdict, correct, grade_reason: gradeReason({ verdict, correct }),
+        trainee_reason: reason ?? null, shown_at: shown.get(Number(id)) ?? at, decided_at: at,
+      });
+    }
+  }
+  const graded = decisions.filter((decision) => decision.correct !== null);
+  const recovered = run.status === "recovered";
+  const guess = run.diagnosis;
+  return {
+    id: run.id, status: run.status, started_at: iso(run.started), ended_at: iso(run.started + (run.endedAt ?? 0) * 1000),
+    responder: run.responder, mode: "training", scenario: { title: run.title, difficulty: scenario.difficulty },
+    diagnosis: run.fixedAt !== null ? "Orders' database connection pool is exhausted." : null,
+    answer_key: facts.answer_key,
+    trainee_diagnosis: guess ? { text: guess, correct: null } : null,
+    metrics: {
+      recovered, time_to_detect_s: run.alertAt !== null ? run.alertAt - LEAD_IN : null,
+      time_to_mitigate_s: recovered && run.fixedAt !== null ? run.fixedAt + 4 - LEAD_IN : null,
+      r_diagnosis_correct: run.fixedAt !== null ? true : null, decoys_followed: 0, wasted_fixes: 0,
+      tool_calls: run.toolCalls, cost_usd: run.responder === "runbook" ? null : run.cost.toFixed(4),
+      responder_score: recovered ? 100 : 0,
+    },
+    trainee_score: graded.length ? (100 * graded.filter((decision) => decision.correct).length) / graded.length : null,
+    tool_calls_cap: run.responder === "multi" ? 26 : 10,
+    grading_pending: false,
+    trainee_decisions: decisions,
+  };
+}
+
+/** A sample past run's recorded stream: everything at once, then the end. */
+function replay(id: number, events: Json[], response: ServerResponse): void {
+  response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+  response.write(": connected\n\n");
+  events.forEach((event, index) => {
+    response.write(`id: ${id}:${index + 1}:0:0:0:0\nevent: ${String(event.type)}\ndata: ${JSON.stringify({ run_id: id, ...event })}\n\n`);
+  });
+  response.write("event: run-ended\ndata: {}\n\n");
+  response.end();
 }
 
 function progress(run: SimRun): Json {
@@ -351,6 +406,7 @@ export function launcherPreview(): Plugin {
               id: nextRun++, title: scenario.title, responder, started: Date.now(), events: [], telemetryId: 0,
               stepId: 0, toolCalls: 0, cost: 0, alertAt: null, fixedAt: null, endedAt: null, status: "running",
               phase: "running", releasedAt: null, actions: [], script: [], lastTick: 0, lastErrorRate: 0, proposals: 0,
+              diagnosis: null,
             };
             run.script = script(run);
             runs.set(run.id, run);
@@ -359,9 +415,27 @@ export function launcherPreview(): Plugin {
           }
           if ((match = path.match(/^\/api\/runs\/(\d+)(\/[a-z]+)?$/))) {
             const run = runs.get(Number(match[1]));
+            const tail = match[2] ?? "";
+            const past = pastRuns.find(({ id }) => id === Number(match![1]));
+            if (!run && past && method === "GET") {
+              if (tail === "") return send(response, 200, pastState(past));
+              if (tail === "/report") return send(response, 200, pastReport(past));
+              if (tail === "/postmortem") return send(response, 200, pastPostmortem(past));
+              if (tail === "/events") return replay(past.id, pastEvents(past), response);
+            }
             if (!run) return send(response, 404, { detail: "Run not found" });
             advance(run);
-            const tail = match[2] ?? "";
+            const ended = run.endedAt !== null;
+            if (method === "GET" && tail === "/report") {
+              return run.phase === run.status && ended ? send(response, 200, report(run)) : send(response, 409, { detail: "Report is available after the run ends" });
+            }
+            if (method === "GET" && tail === "/postmortem") return send(response, 200, null);
+            if (method === "POST" && tail === "/diagnosis") {
+              const body = await readJson(request);
+              if (ended) return send(response, 409, { detail: "The run has ended, so the diagnosis can no longer change" });
+              run.diagnosis = String(body.text ?? "").trim().slice(0, 1000) || null;
+              return send(response, 200, { text: run.diagnosis, saved_at: iso(Date.now()) });
+            }
             if (method === "GET" && tail === "") return send(response, 200, state(run));
             if (method === "GET" && tail === "/progress") return send(response, 200, progress(run));
             if (method === "GET" && tail === "/events") return stream(run, request, response);
