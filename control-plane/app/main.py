@@ -22,7 +22,7 @@ from app.api import (
 )
 from app.api.ingest import TelemetryRuntime
 from app.benchmark.benchmark_runner import BenchmarkRunner
-from app.config import CORS_ORIGINS, FAULT_LEAD_IN_SECONDS
+from app.config import CORS_ORIGINS, FAULT_LEAD_IN_SECONDS, RECOVERY_SETTLE_SECONDS
 from app.runner.runner import ScenarioRunner
 from app.runner.runtime import production_services
 
@@ -51,7 +51,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 else await stack.enter_async_context(production_services())
             )
             previous_gate = getattr(app.state, "gate", None)
-            runner = ScenarioRunner(runtime.bus, services, lead_in=FAULT_LEAD_IN_SECONDS)
+            runner = ScenarioRunner(
+                runtime.bus, services, lead_in=FAULT_LEAD_IN_SECONDS, settle=RECOVERY_SETTLE_SECONDS
+            )
             app.state.runner = runner
             app.state.benchmark_runner = BenchmarkRunner(runner)
             if services is not None:

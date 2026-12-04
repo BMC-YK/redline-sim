@@ -41,14 +41,22 @@ export function healthTone(ratio: number | null): number {
   return { "No Data": 0, Healthy: 0, Warning: 0.5, Critical: 1 }[healthLabel(ratio)];
 }
 
-/** An SVG path for a sparkline of ratios, scaled so 1 (the threshold) sits near the top. */
+export const SPARK_SLOTS = 90; // one point per telemetry window: about 90 s
+
+/**
+ * An SVG path for a sparkline of ratios. The scale is fixed: every reading has its own slot,
+ * newest at the right edge, and 1 (the threshold) sits at a fixed height, so the line scrolls
+ * left as readings arrive instead of stretching and jumping while the history fills up.
+ */
 export function sparkPath(ratios: readonly number[], width = 220, height = 32): string {
-  if (ratios.length < 2) return "";
-  const top = Math.max(1.2, ...ratios);
-  const step = width / (ratios.length - 1);
-  return ratios
+  const points = ratios.slice(-SPARK_SLOTS);
+  if (points.length < 2) return "";
+  const top = 1.25;
+  const step = width / (SPARK_SLOTS - 1);
+  const offset = width - (points.length - 1) * step;
+  return points
     .map((ratio, index) => {
-      const x = (index * step).toFixed(1);
+      const x = (offset + index * step).toFixed(1);
       const y = (height - (Math.min(ratio, top) / top) * height).toFixed(1);
       return `${index ? "L" : "M"}${x} ${y}`;
     })
@@ -250,6 +258,20 @@ export function filterFeed(items: readonly FeedItem[], tab: FeedKind | "all"): F
 export function clock(at: number, startedAt: number): string {
   const seconds = Math.max(0, Math.floor((at - startedAt) / 1000));
   return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+// ---------------------------------------------------------------- pacing
+
+// Live feed events enter one at a time so a burst reads as a sequence. The feed never falls
+// more than MAX_BACKLOG steps (about 2 s) behind the stream. Replayed history and metrics are
+// never delayed: the service panel is the real-time truth.
+export const STAGGER_MS = 250;
+export const MAX_BACKLOG = 8;
+
+/** How many queued events to release on a tick: one, or more to keep the backlog capped. */
+export function releaseCount(queued: number): number {
+  if (queued === 0) return 0;
+  return Math.max(1, queued - MAX_BACKLOG);
 }
 
 // ---------------------------------------------------------------- agents row

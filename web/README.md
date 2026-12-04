@@ -62,6 +62,8 @@ the middle, and approvals on the right.
 - **Feed.** Newest first, with All, Alerts, Agents, Tools, Gate and Logs tabs. Each tool call's
   request and result show as one item. Log lines only show on the Logs tab, with repeats grouped
   ("× 12"). The feed shows the latest 150 items of the current tab.
+  Live events enter one at a time, 250 ms apart, and never fall more than about 2 s behind;
+  replayed history (after a refresh or reconnect) and metrics are never delayed.
 - **Agents row.** One bar per team role, or one bar for the single agent or the runbook bot. The
   agent with the latest step is Working, or Waiting on You while its fix is pending. Agents that
   worked earlier are Done. Once the run is resolved or stopped, every bar is Idle, except the
@@ -92,6 +94,7 @@ Every Launcher request sends the Firebase ID token as a bearer token:
 | --- | --- |
 | `GET /scenarios` | A JSON array with positive integer `id`, string `title`, and `difficulty` of `easy`, `medium`, or `hard`. |
 | `POST /runs` | Sends `spec_id`, `responder`, `mode: "training"`, `approval_policy: "manual"`, and an integer `seed`. Expects a JSON object with a positive integer `id`. On `409`, the Launcher asks `GET /runs/active` and reopens the user's own active run if there is one. |
+| `GET /runs/responders` | The responders this deployment can run. Others are shown as unavailable ("needs an OpenAI key") and can't be chosen. |
 | `POST /environment/reset` | Sends an empty request and expects `204 No Content` to confirm completion. |
 
 With the control plane running on port 8000, run `npm run generate:api` from `web/` and commit the updated `src/api/schema.d.ts`. Run `npm run check:api` to check the generated types against the live OpenAPI schema. A clean `npm ci` and `npm run build` use the committed types and can run with the control plane offline.

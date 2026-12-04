@@ -164,9 +164,10 @@ function script(run: SimRun): SimRun["script"] {
     say(14, () => step(run, "single_agent", "model_returned", "model", "Orders' database pool is exhausted; the memory warnings are noise."));
     say(15, () => propose(run, "single_agent"));
   } else {
-    say(1, () => toolCall(run, "runbook", "search_logs", "query='QueuePool limit reached' service=orders", "9 events"));
-    say(2, () => step(run, "runbook", "model_returned", "rule", "Orders' database connection pool is exhausted."));
-    say(3, () => propose(run, "runbook"));
+    // The real runbook pauses 2 s before each step (RUNBOOK_STEP_SECONDS).
+    say(2, () => toolCall(run, "runbook", "search_logs", "query='QueuePool limit reached' service=orders", "9 events"));
+    say(4, () => step(run, "runbook", "model_returned", "rule", "Orders' database connection pool is exhausted."));
+    say(6, () => propose(run, "runbook"));
   }
   // Agents start when the first alert pages them.
   return agentSteps.map(({ offset, act }) => ({ at: -offset, done: false, run: act }));
@@ -314,6 +315,7 @@ export function launcherPreview(): Plugin {
           let match: RegExpMatchArray | null;
 
           if (method === "GET" && path === "/api/scenarios") return send(response, 200, scenarios);
+          if (method === "GET" && path === "/api/runs/responders") return send(response, 200, ["single", "multi", "runbook"]);
           if (method === "GET" && path === "/api/runs/active") return send(response, 200, activeRun === null ? null : { id: activeRun });
           if (method === "POST" && path === "/api/environment/reset") {
             request.resume();

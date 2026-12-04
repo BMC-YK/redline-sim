@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  MAX_BACKLOG,
+  SPARK_SLOTS,
   agentBars,
   buildFeed,
   commandTitle,
   filterFeed,
   healthLabel,
   healthTone,
+  releaseCount,
   serviceRatio,
+  sparkPath,
 } from "../src/console/consoleModel.ts";
 
 const at = (second) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
@@ -81,4 +85,23 @@ test("events from the same moment list the later one first", () => {
 
 test("command names read as titles", () => {
   assert.equal(commandTitle("enable_orders_timeout_fallback"), "Enable Orders Timeout Fallback");
+});
+
+test("sparklines keep a fixed scale while the history fills", () => {
+  // The newest point always sits at the right edge, and a reading's height never changes as
+  // more arrive, so the line scrolls instead of stretching.
+  const short = sparkPath([0.1, 0.2]);
+  const longer = sparkPath([0.1, 0.2, 0.3]);
+  assert.ok(short.endsWith("220.0 26.9"));
+  assert.ok(longer.endsWith("220.0 24.3"));
+  assert.ok(longer.includes(" 26.9 L220.0"));
+  assert.equal(sparkPath(Array(SPARK_SLOTS + 10).fill(0)).split("L").length, SPARK_SLOTS);
+});
+
+test("a burst is released one event per tick, but never falls far behind", () => {
+  assert.equal(releaseCount(0), 0);
+  assert.equal(releaseCount(1), 1);
+  assert.equal(releaseCount(MAX_BACKLOG), 1);
+  // A large burst catches up so at most MAX_BACKLOG events wait after this tick.
+  assert.equal(releaseCount(MAX_BACKLOG + 12), 12);
 });

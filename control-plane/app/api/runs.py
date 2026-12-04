@@ -157,6 +157,13 @@ def list_runs(
     )
 
 
+@router.get("/responders")
+async def available_responders(_user_id: UserId, runner: Runner) -> list[Responder]:
+    """The responders that can start a run here. The AI ones need a working OpenAI key."""
+    services = runner.services
+    return [] if services is None else [r for r in Responder if r in services.responders]
+
+
 @router.get("/active")
 async def get_active_run(user_id: UserId, response: Response) -> RunId | None:
     response.headers["Cache-Control"] = "no-store"

@@ -20,7 +20,7 @@ from app import main as app_main
 from app.api import auth
 from app.api.auth import current_user_id
 from app.api.run_progress import progress
-from app.bus.events import AlertEvent
+from app.bus.events import AlertEvent, Metric, TelemetryEvent
 from app.commands.remediations import RevertOrdersDbConfig
 from app.db.models import (
     Action,
@@ -679,3 +679,60 @@ def test_runbook_runs_auto_approve_after_a_healthy_lead_in(
                 select(Action).where(Action.run_id == run_id, Action.origin == ActionOrigin.agent)
             ).one()
             assert action.status is ActionStatus.executed
+
+
+class NoisyAdapters(Adapters):
+    """Real targets send telemetry every second: over the lead-in that is more than any bus
+    queue holds unless the runner keeps reading. The alert comes after the flood."""
+
+    async def start(self, run_id: int) -> None:
+        self.calls.append("start traffic")
+
+        async def flood() -> None:
+            bus = app.state.telemetry.bus
+            for batch in range(30):
+                for index in range(200):
+                    bus.publish(
+                        TelemetryEvent(
+                            run_id=run_id,
+                            service="orders",
+                            id=batch * 200 + index + 1,
+                            recorded_at=datetime.now(UTC),
+                            data=Metric(kind="metric", name="request_count", value=15.0),
+                        )
+                    )
+                await asyncio.sleep(0.03)
+            await Adapters.start(self, run_id)
+
+        self.flood = asyncio.get_running_loop().create_task(flood())
+
+    async def respond(self, run_id: int) -> None:
+        self.calls.append("respond")
+        self.respond_started.set()
+
+    async def recovered(self, run_id: int) -> bool:
+        return True
+
+
+def test_a_busy_lead_in_still_reaches_the_responder_and_recovery_settles(
+    database: tuple[sessionmaker[Session], int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, spec_id = database
+    adapters = NoisyAdapters()
+    services = runner.RunnerServices(
+        ApprovalGate(adapters.target), adapters, {Responder.runbook: adapters.respond}, adapters
+    )
+    monkeypatch.setattr(app.state, "runner_services", services, raising=False)
+    monkeypatch.setattr(app_main, "FAULT_LEAD_IN_SECONDS", 1.5)
+    monkeypatch.setattr(app_main, "RECOVERY_SETTLE_SECONDS", 0.6)
+    monkeypatch.setitem(app.dependency_overrides, current_user_id, lambda: "owner")
+    with TestClient(app) as client:
+        assert client.get("/runs/responders").json() == ["runbook"]
+        response = client.post("/runs", json={**start_body(spec_id), "responder": "runbook"})
+        assert response.status_code == 201
+        run_id = response.json()["id"]
+        # Before the fix the full queue dropped the runner and the run ended unresolved here.
+        assert adapters.respond_started.wait(5)
+        paged = time.monotonic()
+        wait_phase(client, run_id, "recovered")
+        assert time.monotonic() - paged >= 0.6  # traffic kept running while readings settle

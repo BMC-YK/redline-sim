@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { readRunEvents, StreamError, type AgentStepEvent, type Metric, type RunEvent } from "../api/sse";
+import { SPARK_SLOTS, STAGGER_MS, releaseCount } from "../console/consoleModel";
 import { recordMetric, type HealthMetrics } from "./runMetrics";
 
 type Connection = "connecting" | "live" | "reconnecting" | "unavailable" | "ended";
 // Feed events (logs, alerts, agent steps, gate). Metrics go to `latestMetrics` and `history`
 // instead, so their once-a-second readings can't push the feed out.
 const MAX_EVENTS = 1500;
-const MAX_HISTORY = 90; // about 90 s of readings per service and metric, for sparklines
+const MAX_HISTORY = SPARK_SLOTS; // about 90 s of readings per service and metric, for sparklines
 
 export type MetricHistory = Record<string, Partial<Record<Metric, number[]>>>;
 
@@ -19,6 +20,23 @@ export function useRunEvents(runId: string, token: string) {
   const [gap, setGap] = useState(false);
   const previousToken = useRef(token);
   const cursor = useRef<string | undefined>(undefined);
+  const queue = useRef<RunEvent[]>([]);
+  const live = useRef(false);
+
+  function show(batch: RunEvent[]) {
+    if (!batch.length) return;
+    const newSteps = batch.filter((event): event is AgentStepEvent => event.type === "agent-step");
+    if (newSteps.length) setSteps((previous) => [...previous, ...newSteps]);
+    setEvents((previous) => [...previous, ...batch].slice(-MAX_EVENTS));
+  }
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const count = releaseCount(queue.current.length);
+      if (count) show(queue.current.splice(0, count));
+    }, STAGGER_MS);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (previousToken.current !== token) {
@@ -31,11 +49,14 @@ export function useRunEvents(runId: string, token: string) {
     let delay = 1000;
 
     async function connect(credential: string) {
+      // Until the server says it has caught up, events are history: show them at once.
+      live.current = false;
       try {
         const outcome = await readRunEvents(
           runId, credential, controller.signal,
           () => {
             if (!controller.signal.aborted) {
+              live.current = true;
               setConnection("live");
               setGap(false);
             }
@@ -57,13 +78,14 @@ export function useRunEvents(runId: string, token: string) {
               });
               return;
             }
-            if (event.type === "agent-step") setSteps((previous) => [...previous, event]);
-            setEvents((previous) => [...previous.slice(1 - MAX_EVENTS), event]);
+            if (live.current) queue.current.push(event);
+            else show([...queue.current.splice(0), event]);
           },
           cursor.current,
         );
         if (outcome === "ended") {
           if (!controller.signal.aborted) {
+            show(queue.current.splice(0));
             setConnection("ended");
             setGap(false);
           }

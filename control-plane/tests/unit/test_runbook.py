@@ -176,3 +176,18 @@ def test_every_responder_implements_the_shared_interface() -> None:
         SingleAgentResponder(FakeLLMClient([]), model="test", max_output_tokens=16),
     ]
     assert len(strategies) == 2
+
+
+def test_runbook_steps_are_paced_so_the_console_can_follow_them() -> None:
+    """One pause before each step: here a search, the rule match and the proposal."""
+    tools = FakeTools()
+    tools.log("orders", "error", "QueuePool limit reached: size 1")
+    elapsed = asyncio.run(_timed(RunbookResponder(step_delay=0.05), tools))
+    assert tools.proposals and elapsed >= 0.15
+
+
+async def _timed(responder: RunbookResponder, tools: FakeTools) -> float:
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    await responder.respond("checkout_error_rate high", tools)
+    return loop.time() - began
