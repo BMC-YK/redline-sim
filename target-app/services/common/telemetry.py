@@ -12,8 +12,9 @@ Metrics first, computed over the last 5 s of the current run's requests (a rolli
 values stay steady at a few checkouts a second): ``checkout_error_rate`` and
 ``checkout_p95_latency_ms`` over the service's own checkout step (storefront ``POST /checkout``,
 orders ``POST /orders``, inventory ``POST /reserve``), when it had any; ``request_count``,
-``error_count`` and ``memory_mb`` when the window had any requests. Then up to 20 log lines
-logged since the last send.
+``error_count`` and ``memory_mb`` every time during a run (counts of 0 when no requests came in,
+so a service whose traffic stops still reports), and outside a run only when the window had any
+requests. Then up to 20 log lines logged since the last send.
 Events are POSTed to ``TELEMETRY_URL`` with ``Authorization: Bearer <SERVICE_TOKEN>``, and
 only while a run is set. With ``TELEMETRY_URL`` unset they go to stdout, one JSON line each.
 A failed send (2 s timeout) logs a warning and drops the rest of the window; it never
@@ -174,7 +175,9 @@ class Telemetry:
             p95 = latencies[max(1, math.ceil(0.95 * len(latencies))) - 1]
             metrics["checkout_error_rate"] = round(checkout_errors / len(latencies), 4)
             metrics["checkout_p95_latency_ms"] = round(p95, 2)
-        if count:  # a window with no requests sends no metrics
+        # During a run these go out every second even when the window had no requests (a count
+        # of 0), so a service that stops getting traffic shows that instead of going silent.
+        if count or self.run_context.run_id is not None:
             metrics.update(request_count=count, error_count=errors, memory_mb=memory_mb())
         data: list[dict[str, Any]] = [
             {"kind": "metric", "name": n, "value": v} for n, v in metrics.items()

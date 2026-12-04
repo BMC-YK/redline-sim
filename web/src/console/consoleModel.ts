@@ -9,7 +9,7 @@ export type Responder = "single" | "multi" | "runbook";
 
 // ---------------------------------------------------------------- service health
 
-export type HealthLabel = "Healthy" | "Warning" | "Critical" | "No Data";
+export type HealthLabel = "Healthy" | "Warning" | "Critical" | "No Data" | "No Traffic";
 
 /** How close a reading is to its alert threshold: 1 means at the threshold. */
 export function thresholdRatio(value: number | undefined, threshold: number | undefined): number | null {
@@ -38,7 +38,53 @@ export function healthLabel(ratio: number | null): HealthLabel {
  * console animates between them, so a change glides but every state settles on its own color.
  */
 export function healthTone(ratio: number | null): number {
-  return { "No Data": 0, Healthy: 0, Warning: 0.5, Critical: 1 }[healthLabel(ratio)];
+  return { "No Data": 0, "No Traffic": 0, Healthy: 0, Warning: 0.5, Critical: 1 }[healthLabel(ratio)];
+}
+
+/**
+ * A service's label from its latest reading. A service that served no requests in the last
+ * 5 s reads No Traffic (a real clue: a broken deploy upstream cuts it off), not Healthy.
+ */
+export function serviceLabel(reading: Reading | undefined, thresholds: Thresholds): HealthLabel {
+  if (reading?.request_count === 0) return "No Traffic";
+  return healthLabel(reading ? serviceRatio(reading, thresholds) : null);
+}
+
+// ---------------------------------------------------------------- readings
+
+/** One telemetry send from one service: every metric it reported that second. */
+export type Reading = Partial<Record<Metric, number>>;
+
+// During a run every send ends with memory (target-app telemetry.py), so it closes the reading.
+const LAST_METRIC: Metric = "memory_mb";
+
+/**
+ * Adds one metric event to the service's reading in progress. Returns the readings it
+ * completed: the send closes on its last metric, or when a metric repeats (a new send began).
+ * Points are made per send, so a sparkline never mixes one second's metrics with the next.
+ */
+export function addMetric(
+  pending: Reading,
+  name: Metric,
+  value: number,
+): { pending: Reading; done: Reading[] } {
+  const done: Reading[] = [];
+  let next = pending;
+  if (name in next) {
+    done.push(next);
+    next = {};
+  }
+  next = { ...next, [name]: value };
+  if (name === LAST_METRIC) {
+    done.push(next);
+    next = {};
+  }
+  return { pending: next, done };
+}
+
+/** One sparkline point per reading: the service's worst threshold ratio that second. */
+export function ratioSeries(readings: readonly Reading[] | undefined, thresholds: Thresholds): number[] {
+  return (readings ?? []).map((reading) => serviceRatio(reading, thresholds) ?? 0);
 }
 
 export const SPARK_SLOTS = 90; // one point per telemetry window: about 90 s
@@ -241,7 +287,8 @@ function addStep(
       key: `step-${event.step_id}`,
       kind: "agent",
       at,
-      title: event.agent === "runbook" ? `${who} matched a rule` : `${who} formed a hypothesis`,
+      title: event.agent !== "runbook" ? `${who} formed a hypothesis`
+        : event.tool === RUNBOOK_NO_MATCH ? `${who} found no matching rule` : `${who} matched a rule`,
       body: summary,
       mono: false,
       count: 1,
@@ -276,6 +323,9 @@ export function releaseCount(queued: number): number {
 
 // ---------------------------------------------------------------- agents row
 
+// The runbook's closing step when none of its rules applied (control-plane runbook.NO_MATCH).
+export const RUNBOOK_NO_MATCH = "no_match";
+
 export type AgentStatus = "Idle" | "Working" | "Waiting on You" | "Done";
 export type AgentBar = { agent: string; name: string; status: AgentStatus };
 
@@ -285,7 +335,7 @@ const TEAM = ["first_responder", "investigator", "remediator"];
  * One bar per team role, or a single bar for the single agent or runbook bot. The agent with
  * the latest step is working (or waiting on you, while its proposed fix is pending); agents
  * that worked before are done. When the run ends, all are idle, except the runbook bot: it has
- * nothing left to do once its fix has executed, so from then on it reads Done.
+ * nothing left to do once its fix has executed or it found no rule, so from then on it reads Done.
  */
 export function agentBars(
   responder: Responder,
@@ -296,11 +346,12 @@ export function agentBars(
   const roster = responder === "multi" ? TEAM : [responder === "single" ? "single_agent" : "runbook"];
   const latest = steps.at(-1)?.agent ?? null;
   const seen = new Set(steps.map((step) => step.agent));
-  const runbookFixed = steps.some((step) =>
-    step.agent === "runbook" && step.phase === "tool_returned" && step.tool === "propose_fix" &&
-    step.summary === "executed");
+  // The runbook is finished once its fix executes, or once it has found no rule to apply.
+  const runbookFinished = steps.some((step) => step.agent === "runbook" && (
+    (step.phase === "tool_returned" && step.tool === "propose_fix" && step.summary === "executed") ||
+    step.tool === RUNBOOK_NO_MATCH));
   return roster.map((agent) => {
-    if (agent === "runbook" && runbookFixed) return { agent, name: agentName(agent), status: "Done" };
+    if (agent === "runbook" && runbookFinished) return { agent, name: agentName(agent), status: "Done" };
     // Once the run is resolved or stopped, every agent is idle again.
     let status: AgentStatus = "Idle";
     if (ended) return { agent, name: agentName(agent), status };

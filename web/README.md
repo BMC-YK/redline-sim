@@ -53,7 +53,10 @@ the middle, and approvals on the right.
 - **Live stream.** `GET /runs/{run_id}/events` carries telemetry, alerts, agent steps
   (`agent-step`) and gate events (`gate`: an agent's proposed fix and the decision on it).
   Reconnects resume from the last frame's ID. Metrics update the service panel and its
-  sparklines; everything else goes to the feed.
+  sparklines; everything else goes to the feed. Each service sends its metrics once a second as
+  separate events; the console groups each send into one reading (memory closes it), so a
+  sparkline point never mixes one second's metrics with the next. A service with no requests in
+  the last 5 s reads No Traffic.
 - **Service health.** Latency, error rate and memory per service. The label and color come from
   the worst reading against its alert threshold (`alert_thresholds` on `GET /runs/{run_id}`):
   Healthy below 75%, Warning from 75%, Critical at or above the threshold. Each label has one

@@ -1,26 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { readRunEvents, StreamError, type AgentStepEvent, type Metric, type RunEvent } from "../api/sse";
-import { SPARK_SLOTS, STAGGER_MS, releaseCount } from "../console/consoleModel";
-import { recordMetric, type HealthMetrics } from "./runMetrics";
+import { readRunEvents, StreamError, type AgentStepEvent, type RunEvent } from "../api/sse";
+import { SPARK_SLOTS, STAGGER_MS, addMetric, releaseCount, type Reading } from "../console/consoleModel";
 
 type Connection = "connecting" | "live" | "reconnecting" | "unavailable" | "ended";
-// Feed events (logs, alerts, agent steps, gate). Metrics go to `latestMetrics` and `history`
-// instead, so their once-a-second readings can't push the feed out.
+// Feed events (logs, alerts, agent steps, gate). Metrics go to `readings` instead, so their
+// once-a-second readings can't push the feed out.
 const MAX_EVENTS = 1500;
-const MAX_HISTORY = SPARK_SLOTS; // about 90 s of readings per service and metric, for sparklines
+const MAX_READINGS = SPARK_SLOTS; // about 90 s per service, for sparklines
 
-export type MetricHistory = Record<string, Partial<Record<Metric, number[]>>>;
+/** Per service, its last readings (one per telemetry send), oldest first. */
+export type ServiceReadings = Record<string, Reading[]>;
 
 export function useRunEvents(runId: string, token: string) {
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [steps, setSteps] = useState<AgentStepEvent[]>([]);
-  const [latestMetrics, setLatestMetrics] = useState<HealthMetrics>({});
-  const [history, setHistory] = useState<MetricHistory>({});
+  const [readings, setReadings] = useState<ServiceReadings>({});
   const [connection, setConnection] = useState<Connection>("connecting");
   const [gap, setGap] = useState(false);
   const previousToken = useRef(token);
   const cursor = useRef<string | undefined>(undefined);
   const queue = useRef<RunEvent[]>([]);
+  const pending = useRef<Record<string, Reading>>({}); // each service's send in progress
   const live = useRef(false);
 
   function show(batch: RunEvent[]) {
@@ -66,16 +66,16 @@ export function useRunEvents(runId: string, token: string) {
             cursor.current = id;
             delay = 1000;
             if (event.type === "telemetry" && event.data.kind === "metric") {
-              const { name, value } = event.data;
               const { service } = event;
-              setLatestMetrics((previous) => recordMetric(previous, name, service, value));
-              setHistory((previous) => {
-                const series = previous[service]?.[name] ?? [];
-                return {
+              const { pending: next, done } = addMetric(
+                pending.current[service] ?? {}, event.data.name, event.data.value);
+              pending.current[service] = next;
+              if (done.length) {
+                setReadings((previous) => ({
                   ...previous,
-                  [service]: { ...previous[service], [name]: [...series.slice(1 - MAX_HISTORY), value] },
-                };
-              });
+                  [service]: [...(previous[service] ?? []), ...done].slice(-MAX_READINGS),
+                }));
+              }
               return;
             }
             if (live.current) queue.current.push(event);
@@ -112,5 +112,5 @@ export function useRunEvents(runId: string, token: string) {
     };
   }, [runId, token]);
 
-  return { events, steps, connection, gap, latestMetrics, history };
+  return { events, steps, connection, gap, readings };
 }

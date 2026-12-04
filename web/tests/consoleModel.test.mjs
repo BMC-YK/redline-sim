@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   MAX_BACKLOG,
+  RUNBOOK_NO_MATCH,
   SPARK_SLOTS,
+  addMetric,
   agentBars,
   buildFeed,
   commandTitle,
@@ -10,6 +12,8 @@ import {
   healthLabel,
   healthTone,
   releaseCount,
+  ratioSeries,
+  serviceLabel,
   serviceRatio,
   sparkPath,
 } from "../src/console/consoleModel.ts";
@@ -104,4 +108,46 @@ test("a burst is released one event per tick, but never falls far behind", () =>
   assert.equal(releaseCount(MAX_BACKLOG), 1);
   // A large burst catches up so at most MAX_BACKLOG events wait after this tick.
   assert.equal(releaseCount(MAX_BACKLOG + 12), 12);
+});
+
+test("a sparkline point is made per send, never mixing one second's metrics with the next", () => {
+  const thresholds = { checkout_error_rate: 0.05, checkout_p95_latency_ms: 1000, memory_mb: 200 };
+  let pending = {};
+  const readings = [];
+  const send = (metrics) => {
+    for (const [name, value] of metrics) {
+      const result = addMetric(pending, name, value);
+      pending = result.pending;
+      readings.push(...result.done);
+    }
+  };
+  send([["checkout_error_rate", 0.01], ["request_count", 9], ["memory_mb", 120]]);
+  // Partway through the next send, no point is made yet: the line can't dip to the error rate alone.
+  send([["checkout_error_rate", 0.02]]);
+  assert.deepEqual(ratioSeries(readings, thresholds), [0.6]);
+  send([["request_count", 9], ["memory_mb", 100]]);
+  assert.deepEqual(ratioSeries(readings, thresholds), [0.6, 0.5]);
+  // A send that is missing its memory still closes when the next one repeats a metric.
+  send([["checkout_error_rate", 0.025]]);
+  send([["checkout_error_rate", 0.03]]);
+  assert.equal(readings.length, 3);
+  assert.equal(ratioSeries(readings, thresholds)[2], 0.5);
+});
+
+test("a service with no requests reads No Traffic instead of Healthy", () => {
+  const thresholds = { checkout_error_rate: 0.05, checkout_p95_latency_ms: 1000, memory_mb: 200 };
+  assert.equal(serviceLabel({ request_count: 0, error_count: 0, memory_mb: 90 }, thresholds), "No Traffic");
+  assert.equal(serviceLabel({ request_count: 4, memory_mb: 90 }, thresholds), "Healthy");
+  assert.equal(serviceLabel(undefined, thresholds), "No Data");
+});
+
+test("the runbook reads Done and says so when none of its rules match", () => {
+  const steps = [
+    step(1, "runbook", "tool_requested", "search_logs", "query='QueuePool' service=orders", 1),
+    step(2, "runbook", "tool_returned", "search_logs", "0 events", 2),
+    step(3, "runbook", "model_returned", RUNBOOK_NO_MATCH, "None of the runbook's rules match.", 3),
+  ];
+  assert.deepEqual(agentBars("runbook", steps, false, false).map((bar) => bar.status), ["Done"]);
+  const item = buildFeed(steps).find((entry) => entry.kind === "agent");
+  assert.equal(item?.title, "Runbook Bot found no matching rule");
 });

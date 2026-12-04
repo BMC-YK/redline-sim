@@ -80,6 +80,17 @@ def test_bus_disconnects_slow_subscriber_and_isolates_runs() -> None:
         assert other.get_nowait() is None
 
 
+def test_a_filtered_subscriber_only_gets_its_types_and_others_still_get_everything() -> None:
+    bus = EventBus()
+    alert = build_alert(sample(0.09), 0.05, DecoyRegistry())
+    with bus.subscribe(1, capacity=1, types={"alert"}) as alerts, bus.subscribe(1) as everything:
+        for _ in range(5):  # telemetry never fills the filtered queue
+            bus.publish(sample(0.01))
+        bus.publish(alert)
+        assert alerts.get_nowait() == alert and alerts.empty()
+        assert everything.qsize() == 6
+
+
 def test_sse_heartbeat_delivery_and_disconnect(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events_sse, "HEARTBEAT_SECONDS", 0.01)
     monkeypatch.setattr(events_sse, "owned_run_status", lambda *_: RunStatus.running)

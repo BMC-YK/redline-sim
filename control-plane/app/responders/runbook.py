@@ -19,6 +19,8 @@ from app.responders.contracts import ResponderLimits, ResponderResult, Responder
 from app.responders.journal import StepJournal
 
 DEPLOY_WINDOW = timedelta(seconds=60)  # F2: the error must follow a deploy within this
+NO_MATCH = "no_match"  # the step's tool when every rule was checked and none applied
+NO_MATCH_SUMMARY = "None of the runbook's rules match these symptoms. A human needs to take over."
 MAX_PROPOSALS = 2  # one retry when the target call fails; a denial is never re-proposed
 
 
@@ -116,7 +118,11 @@ class RunbookResponder:
             return ResponderResult(None, calls.used, (), "budget_exhausted", "tool_call_limit")
         except Exception:
             return ResponderResult(None, calls.used, (), "failed", "tool_error")
-        return ResponderResult(None, calls.used, (), "finished")  # no rule matched
+        # No rule matched (F5 on purpose). Say so, or the console just goes quiet until the run
+        # ends unresolved and the trainee can't tell why.
+        await asyncio.sleep(self.step_delay)
+        await journal.record("model_returned", NO_MATCH, NO_MATCH_SUMMARY)
+        return ResponderResult(None, calls.used, (), "finished")
 
     async def _match(
         self, rule: Rule, tools: ResponderTools, calls: _Budget, journal: StepJournal

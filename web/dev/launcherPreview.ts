@@ -191,15 +191,19 @@ function advance(run: SimRun): void {
     const recovery = run.fixedAt === null ? 1 : Math.max(0, 1 - (t - run.fixedAt) / 4);
     const severity = broken ? ramp * recovery : 0;
     const jitter = () => 0.9 + Math.random() * 0.2;
+    // The real target POSTs each metric separately, so they reach the console a little apart.
+    let gap = 0;
+    const spaced = () => at + (gap += 60);
     for (const service of SERVICES) {
       const orders = service === "orders";
       const errorRate = orders ? +(0.004 * jitter() + 0.3 * severity).toFixed(4) : +(0.002 * jitter() + (service === "storefront" ? 0.03 * severity : 0)).toFixed(4);
       const latency = +(orders ? 140 * jitter() + 1500 * severity : service === "storefront" ? 110 * jitter() + 700 * severity : 90 * jitter()).toFixed(1);
       const memory = +(service === "inventory" ? 105 + Math.min(40, t * 0.3) * jitter() : 95 * jitter()).toFixed(1);
-      telemetry(run, service, { kind: "metric", name: "checkout_p95_latency_ms", value: latency }, at);
-      const rateId = telemetry(run, service, { kind: "metric", name: "checkout_error_rate", value: errorRate }, at);
-      telemetry(run, service, { kind: "metric", name: "memory_mb", value: memory }, at);
-      telemetry(run, service, { kind: "metric", name: "request_count", value: 15 }, at);
+      // The target's order: checkout metrics, counts, then memory, which closes each send.
+      const rateId = telemetry(run, service, { kind: "metric", name: "checkout_error_rate", value: errorRate }, spaced());
+      telemetry(run, service, { kind: "metric", name: "checkout_p95_latency_ms", value: latency }, spaced());
+      telemetry(run, service, { kind: "metric", name: "request_count", value: 15 }, spaced());
+      telemetry(run, service, { kind: "metric", name: "memory_mb", value: memory }, spaced());
       if (orders) {
         if (errorRate > THRESHOLDS.checkout_error_rate && run.lastErrorRate <= THRESHOLDS.checkout_error_rate) {
           push(run, "alert", {
@@ -282,6 +286,7 @@ function stream(run: SimRun, request: IncomingMessage, response: ServerResponse)
   const flush = () => {
     advance(run);
     for (const event of run.events.slice(sent)) {
+      if (Date.parse(String(event.data.recorded_at)) > Date.now()) break; // not sent yet
       response.write(`id: ${run.id}:${event.seq}:0:0:0:0\nevent: ${event.type}\ndata: ${JSON.stringify(event.data)}\n\n`);
       sent = event.seq;
     }
@@ -294,7 +299,7 @@ function stream(run: SimRun, request: IncomingMessage, response: ServerResponse)
       stop();
     }
   };
-  const timer = setInterval(flush, 250);
+  const timer = setInterval(flush, 50);
   const stop = () => { clearInterval(timer); response.end(); };
   request.on("close", () => clearInterval(timer));
   flush();
