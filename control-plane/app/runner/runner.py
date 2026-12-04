@@ -85,8 +85,10 @@ class ScenarioRunner:
         timeout: float = 300,
         cleanup_timeout: float = 30,
         poll_interval: float = 0.25,
+        lead_in: float = 0.0,
     ) -> None:
         self.bus = bus
+        self.lead_in = lead_in
         self.services = services
         if services is not None:
             services.gate.require_reservation = True
@@ -181,6 +183,8 @@ class ScenarioRunner:
             return RunStatus.stopped
         with self.bus.subscribe(run_id) as events:
             await services.traffic.start(run_id)
+            if not await self._lead_in(run_id):
+                return RunStatus.stopped
             for sequence in range(command_count):
                 if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
                     return RunStatus.stopped
@@ -320,6 +324,16 @@ class ScenarioRunner:
         except Exception:
             # A missing postmortem never affects the run's outcome or the environment lock.
             log.exception("Postmortem for run %s was not written", run_id)
+
+    async def _lead_in(self, run_id: int) -> bool:
+        """Let traffic run on the healthy store first. False if the run was stopped meanwhile."""
+        loop = asyncio.get_running_loop()
+        until = loop.time() + self.lead_in
+        while (left := until - loop.time()) > 0:
+            await asyncio.sleep(min(self.poll_interval, left))
+            if await run_in_threadpool(run_lock.stopping, run_id, self.owner):
+                return False
+        return True
 
     def _inject(self, run_id: int, sequence: int, gate: ApprovalGate) -> bool:
         with SessionLocal.begin() as db:

@@ -94,16 +94,6 @@ export async function findActiveRun(signal: AbortSignal, token?: string): Promis
   return data.id;
 }
 
-// Asks the runner to stop. The run stays active while it cleans up.
-export async function stopRun(runId: number, signal: AbortSignal, token?: string): Promise<void> {
-  await request(`/runs/${runId}/stop`, {
-    method: "POST",
-    redirect: "error",
-    signal,
-    headers: bearer(token),
-  });
-}
-
 export async function resetEnvironment(signal: AbortSignal, token?: string): Promise<void> {
   const response = await request("/environment/reset", {
     method: "POST",

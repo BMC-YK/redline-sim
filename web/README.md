@@ -41,81 +41,50 @@ testing production sign-in.
 
 ### Launcher preview
 
-From `web/`, run `npm run dev:preview` to try the Launcher without a control plane or sign-in. This opt-in Vite development mode skips the sign-in requirement, serves fixture scenarios, and simulates Start and Reset on the same origin, regardless of `VITE_API_BASE_URL`. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
+From `web/`, run `npm run dev:preview` to try the Launcher and Live Console without a control plane, sign-in or OpenAI credits. This opt-in Vite development mode skips the sign-in requirement and serves a scripted fake backend (`dev/launcherPreview.ts`) on the same origin, regardless of `VITE_API_BASE_URL`: fixture scenarios, Reset, and a simulated run with a 10-second healthy lead-in, an alert, agent steps for the chosen responder, an approval that counts down (approve, deny or let it time out), recovery and Stop. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
 
 ## API types and build
 
-### Timers and budget bars
+### Live Console
 
-Live Console polls the owner-scoped `GET /runs/{run_id}/progress` endpoint once
-per second, separately from the existing telemetry SSE stream. Timers tick every
-250 ms using server time plus monotonic elapsed browser time, avoiding browser
-wall-clock skew. Errors retain the last snapshot and show a stale-data message.
+The console follows the Figma design: service health on the left, the incident activity feed in
+the middle, and approvals on the right.
 
-Both timers measure from `Run.started_at`. Detection uses the recorded score's
-TTD if available, otherwise the first saved alert threshold crossing. Mitigation
-uses the scored TTM if available, otherwise the Referee's execution cutoff only
-when recovery was confirmed before restoration. This is the recorded confirmation
-boundary, not an exact inferred recovery instant. Cleanup completion and a mere
-approved/executed command never count as mitigation. Completed values freeze;
-unconfirmed timers freeze at execution end with “Ended without confirmation”.
-Before timestamps are available they show “Pending start”. Polling continues so
-late scoring can replace provisional durations with final scores.
+- **Live stream.** `GET /runs/{run_id}/events` carries telemetry, alerts, agent steps
+  (`agent-step`) and gate events (`gate`: an agent's proposed fix and the decision on it).
+  Reconnects resume from the last frame's ID. Metrics update the service panel and its
+  sparklines; everything else goes to the feed.
+- **Service health.** Latency, error rate and memory per service. The label and color come from
+  the worst reading against its alert threshold (`alert_thresholds` on `GET /runs/{run_id}`):
+  Healthy below 75%, Warning from 75%, Critical at or above the threshold. Each label has one
+  color (green, amber, red); a change animates between them through a registered `--tone`
+  custom property, so it glides but always settles on the label's color.
+- **Feed.** Newest first, with All, Alerts, Agents, Tools, Gate and Logs tabs. Each tool call's
+  request and result show as one item. Log lines only show on the Logs tab, with repeats grouped
+  ("× 12"). The feed shows the latest 150 items of the current tab.
+- **Agents row.** One bar per team role, or one bar for the single agent or the runbook bot. The
+  agent with the latest step is Working, or Waiting on You while its fix is pending. Agents that
+  worked earlier are Done. Once the run is resolved or stopped, every bar is Idle, except the
+  runbook bot, which reads Done from the moment its fix executes.
+- **Response metrics.** `GET /runs/{run_id}/progress` is polled each second; the clock ticks from
+  server time plus monotonic browser time. Elapsed time counts from the run start against the
+  5-minute cap. Time to detect and time to mitigate count from fault injection (`injected_at`),
+  after the 10-second healthy lead-in. Tool calls and LLM cost are hidden for the runbook bot.
+- **Approvals.** `GET /actions?run_id=` is polled each second. The panel shows the command, risk,
+  reasoning, cited evidence and a 20-second countdown ring. Clicking a cited event opens a small
+  popup at the pointer, loading older events from the saved run if needed. Deny takes an optional
+  reason, which is sent to the agents. Runbook runs are approved automatically, so no card shows.
+  A fix still waiting when the run ends is cancelled; the panel says so. Fixes that fail on the
+  target are not shown (the service panel shows the real health) but stay saved for the Debrief.
+- **Stop Run** asks for confirmation first ("End this drill?"); Escape or Keep Running cancels.
+- **Diagnosis.** A structured pick (which service, what failed). It is not saved yet.
+- **Navigation lock.** While the user has an active run (`GET /runs/active`, checked on every
+  navigation and every 3 seconds), every page redirects to its console and the top bar shows
+  "Run in progress · navigation locked". The console offers **Open debrief** once the
+  environment is released.
 
-Execution time uses the actual reservation deadline minus run start as its cap,
-and freezes at the Referee cutoff (or run end). The mounted view retains a known
-time cap when cleanup releases the reservation. Historical runs without a stored
-deadline show “cap unavailable”. No default five-minute cap is guessed.
-
-Tool usage uses the scored count or recorded tool steps, excluding loop journal
-bookkeeping. Cost uses scored USD or the sum of recorded step costs and is labelled
-as a recorded estimate: absent pricing and unreported retries may be excluded.
-No steps/score means usage is unavailable, not zero. Tool-call caps are saved when
-the run starts: the default single-agent/runbook limit is 10; the multi-agent
-team allows 26 across its triage and three investigation/remediation cycles.
-Configured responder overrides are reflected in the saved cap; an explicitly
-unlimited responder returns null. USD cost remains a recorded estimate with no
-configured cap (`cost_cap_usd` is null), not OpenAI account credits.
-
-Bars clamp only their fill to 0–100%; usage labels retain overshoot. Warning starts
-at 75%, critical at 90%, and capped at 100%. A zero cap is treated as already
-reached; missing/nonfinite/negative values show unavailable progress. Progressbars
-expose accessible names and value text, omitting `aria-valuenow` for unknown usage
-or caps. Text labels accompany warning colors, and panels stack on narrow screens.
-
-No frontend test runner, linter, or formatter is configured. Verification uses
-`npm run typecheck` and `npm run build`; no dependencies were added.
-
-### Evidence Card approvals
-
-Live Console polls the owner-scoped `GET /actions?run_id=...` endpoint once per
-second for pending approvals. The current SSE stream carries telemetry and alerts,
-not actions; polling keeps approvals separate from the telemetry replay cursor.
-The oldest pending action opens automatically. Close/Escape dismisses the modal
-without deciding; use “Review pending action” to reopen it. Multiple approvals
-are shown in creation order and retain their original deadlines.
-
-The card displays the command, exact settings, risk, reasoning, and clickable
-citations. Citations preview the matching telemetry or alert in the current
-100-event buffer; older references load from the owner-scoped saved-run endpoint
-and are cached in the card, with loading, not-found, and retry states. The
-Agent Timeline component is currently a placeholder, so no timeline contract is
-invented. The native modal dialog traps focus and restores it on close.
-
-The countdown uses the server's deadline (20 seconds by default), or creation time
-plus 20 seconds, falling back to 20 seconds on first display if neither is usable.
-It never restarts on polling updates. Expiry disables decisions; the next successful
-poll removes expired/nonpending actions. The Gate remains authoritative about expiry.
-Client/server clocks should be synchronized. APPROVE/DENY sends the generated
-`DecisionIn` contract `{ verdict: "approve" | "deny", reason: string | null }`
-to `POST /actions/{action_id}/decision` with the existing bearer session. Success
-displays the returned action status, which may be `failed` even after approval.
-404/409 dismiss stale actions; other errors remain inline. Polling failure disables
-submission until status refresh succeeds. Timed-out requests may have reached the
-server; subsequent polls reconcile status, and the Gate rejects repeated decisions.
-
-There is no frontend test runner, linter, or formatter configured in package.json.
-Verification uses `npm run typecheck` and `npm run build`. No dependencies were added.
+Pure display logic lives in `src/console/consoleModel.ts`, tested with
+`node --test tests/*.mjs`. Verification also uses `npm run typecheck` and `npm run build`.
 
 Every Launcher request sends the Firebase ID token as a bearer token:
 
@@ -123,8 +92,6 @@ Every Launcher request sends the Firebase ID token as a bearer token:
 | --- | --- |
 | `GET /scenarios` | A JSON array with positive integer `id`, string `title`, and `difficulty` of `easy`, `medium`, or `hard`. |
 | `POST /runs` | Sends `spec_id`, `responder`, `mode: "training"`, `approval_policy: "manual"`, and an integer `seed`. Expects a JSON object with a positive integer `id`. On `409`, the Launcher asks `GET /runs/active` and reopens the user's own active run if there is one. |
-| `GET /runs/active` | Checked on load, then every few seconds while a run is active. While the user has an active run, the Launcher shows it with **Open** and **Stop run** and disables Start and Reset. This guard is temporary, until the Live Console redesign locks navigation during a run. |
-| `POST /runs/{run_id}/stop` | Sent by **Stop run**. The run stays active while it cleans up. |
 | `POST /environment/reset` | Sends an empty request and expects `204 No Content` to confirm completion. |
 
 With the control plane running on port 8000, run `npm run generate:api` from `web/` and commit the updated `src/api/schema.d.ts`. Run `npm run check:api` to check the generated types against the live OpenAPI schema. A clean `npm ci` and `npm run build` use the committed types and can run with the control plane offline.

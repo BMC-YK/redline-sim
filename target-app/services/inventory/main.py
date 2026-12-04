@@ -173,7 +173,7 @@ def create_app(
             now = time.monotonic()
             if (
                 used > MEMORY_LIMIT_MB * MEMORY_WARN_FRACTION
-                and now - last_memory_warning[0] >= cfg.common.telemetry.interval_s
+                and now - last_memory_warning[0] >= cfg.common.telemetry.window_s
             ):
                 last_memory_warning[0] = now
                 logger.warning(f"memory usage high: {used:.0f} MB of {MEMORY_LIMIT_MB} MB")

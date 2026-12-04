@@ -4,6 +4,8 @@ Rules for a submitted command:
   system command            -> executed immediately
   agent, low risk           -> executed immediately
   agent, high risk, bench.  -> executed immediately, logged as auto_approve
+  agent, high risk, auto    -> the same, for a run whose approval policy is auto (the
+                               runbook bot's training runs)
   agent, high risk, training-> held as pending until a human decides, or it is
                                denied automatically after `timeout`
 
@@ -34,6 +36,7 @@ from app.db.models import (
     ActionOrigin,
     ActionRisk,
     ActionStatus,
+    ApprovalPolicy,
     Decision,
     Run,
     RunMode,
@@ -194,7 +197,7 @@ class ApprovalGate:
 
         if origin is ActionOrigin.system or command.risk is ActionRisk.low:
             self._execute(action, command)
-        elif run.mode is RunMode.benchmark:
+        elif run.mode is RunMode.benchmark or run.approval_policy is ApprovalPolicy.auto:
             self._record_decision(db, action, Verdict.auto_approve, user_id=None, now=now)
             self._execute(action, command)
         else:

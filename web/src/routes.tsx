@@ -28,7 +28,7 @@ export const router = createBrowserRouter([
             element: (
               <div className="ds page-title">
                 <div>
-                  <h1>Page not found</h1>
+                  <h1>Page Not Found</h1>
                   <p><Link to="/">Back to the Launcher</Link></p>
                 </div>
               </div>

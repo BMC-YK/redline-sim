@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import current_user_id
-from app.db.models import Responder, Run, RunMode, RunStatus, ScenarioSpec
+from app.db.models import ApprovalPolicy, Responder, Run, RunMode, RunStatus, ScenarioSpec
 from app.db.session import get_db
 from app.runner import run_lock
 from app.runner.runner import RunnerUnavailable, ScenarioRunner
@@ -36,6 +36,10 @@ class RunState(RunId):
     status: RunStatus
     phase: str
     deadline: datetime | None
+    title: str
+    responder: Responder
+    # Alert thresholds by metric, for the Live Console's health colors. Not run-specific.
+    alert_thresholds: dict[str, float] = {}
 
 
 def get_runner(request: Request) -> ScenarioRunner:
@@ -48,7 +52,13 @@ Runner = Annotated[ScenarioRunner, Depends(get_runner)]
 @router.post("", status_code=201)
 async def start(body: StartRun, user_id: UserId, runner: Runner) -> RunId:
     try:
-        run_id = await runner.start(body.spec_id, user_id, body.responder, body.seed)
+        # The runbook bot has no reasoning to review, so its fixes are approved automatically.
+        policy = (
+            ApprovalPolicy.auto if body.responder is Responder.runbook else ApprovalPolicy.manual
+        )
+        run_id = await runner.start(
+            body.spec_id, user_id, body.responder, body.seed, approval_policy=policy
+        )
     except RunnerUnavailable as exc:
         raise HTTPException(503, str(exc)) from None
     except run_lock.EnvironmentBusy:
@@ -155,8 +165,12 @@ async def get_active_run(user_id: UserId, response: Response) -> RunId | None:
 
 
 @router.get("/{run_id}")
-async def get_run(run_id: int, user_id: UserId, runner: Runner) -> RunState:
-    return await status_for(run_id, user_id, runner, False)
+async def get_run(run_id: int, user_id: UserId, runner: Runner, request: Request) -> RunState:
+    state = await status_for(run_id, user_id, runner, False)
+    telemetry = getattr(request.app.state, "telemetry", None)
+    if telemetry is not None:
+        state.alert_thresholds = dict(telemetry.detector.thresholds)
+    return state
 
 
 @router.post("/{run_id}/stop", responses={202: {"model": RunState}})

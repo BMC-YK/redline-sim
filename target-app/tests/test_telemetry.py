@@ -259,3 +259,28 @@ async def test_injected_faults_and_decoys_are_never_named_in_telemetry(
     for secret in ("f2_bad_deploy", "d1_noisy_warnings", "restart_redis", "op-1"):
         assert secret not in sent
     assert "deploy: storefront version broken" in sent  # the deploy itself is visible
+
+
+def test_metrics_cover_a_rolling_window_of_the_current_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sent every second, but over the last 5 s, so a few checkouts a second stay steady."""
+    clock = [100.0]
+    monkeypatch.setattr("services.common.telemetry.time.monotonic", lambda: clock[0])
+    telemetry = make_telemetry(tmp_path)
+    telemetry.run_context.set(None)
+    telemetry.record(900.0, error=True, checkout=True)  # before the run: never counted
+    telemetry.run_context.set(7)
+    telemetry.record(10.0, error=False, checkout=True)
+    clock[0] = 103.0
+    telemetry.record(20.0, error=True, checkout=True)
+
+    first = metrics(telemetry.build_events())
+    assert (first["request_count"], first["checkout_error_rate"]) == (2, 0.5)
+    assert metrics(telemetry.build_events()) == first  # the window is not drained by a send
+
+    clock[0] = 106.0  # the 100 s request has left the 5 s window
+    later = metrics(telemetry.build_events())
+    assert (later["request_count"], later["checkout_error_rate"]) == (1, 1.0)
+    clock[0] = 109.0
+    assert metrics(telemetry.build_events()) == {}

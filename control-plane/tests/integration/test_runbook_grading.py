@@ -16,6 +16,7 @@ from app.bus.alert_detector import AlertDetector
 from app.db.models import (
     Action,
     ActionOrigin,
+    AgentStep,
     Base,
     Decision,
     RefereeRecord,
@@ -27,6 +28,7 @@ from app.db.models import (
     Verdict,
 )
 from app.gate.approval_gate import ApprovalGate
+from app.llm.step_recorder import DatabaseStepRecorder
 from app.referee.decision_grading import suitable_fix
 from app.referee.journal import freeze_cutoff
 from app.referee.scoring import score_run
@@ -85,9 +87,21 @@ def test_an_approved_runbook_fix_is_graded_correct(
     gate = ApprovalGate(target)
     tools = AsyncResponderTools(ResponderTools(run_id, gate, sessions))
 
-    result = asyncio.run(RunbookResponder().respond("checkout errors", tools))
+    responder = RunbookResponder(recorder=DatabaseStepRecorder(sessions))
+    result = asyncio.run(responder.respond("checkout errors", tools))
 
     assert result.status == "finished"
+    with sessions() as db:
+        # Its searches, the matched rule and the proposal are journaled for the Live Console.
+        steps = db.scalars(
+            select(AgentStep).where(AgentStep.run_id == run_id).order_by(AgentStep.step_number)
+        ).all()
+        assert {step.agent for step in steps} == {"runbook"}
+        assert [(step.args["phase"], step.tool) for step in steps][-3:] == [
+            ("model_returned", "rule"),
+            ("tool_requested", "propose_fix"),
+            ("tool_returned", "propose_fix"),
+        ]
     with sessions() as db:
         action = db.scalars(select(Action).where(Action.run_id == run_id)).one()
         assert (action.command, action.settings, action.origin) == (
@@ -126,7 +140,9 @@ def test_a_rollback_proposal_has_no_settings_so_it_can_be_graded(
     error = save_log(run_id, "storefront", "error", "error calling orders /orders: ConnectError")
     tools = AsyncResponderTools(ResponderTools(run_id, ApprovalGate(FakeTargetClient()), sessions))
 
-    asyncio.run(RunbookResponder().respond("checkout errors", tools))
+    asyncio.run(
+        RunbookResponder(recorder=DatabaseStepRecorder(sessions)).respond("checkout errors", tools)
+    )
 
     with sessions() as db:
         action = db.scalars(select(Action).where(Action.run_id == run_id)).one()
