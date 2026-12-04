@@ -14,6 +14,7 @@ from app.db.models import (
     Action,
     ActionOrigin,
     Decision,
+    Difficulty,
     RefereeRecord,
     Responder,
     Run,
@@ -26,6 +27,14 @@ from app.db.session import get_db
 from app.scenarios.spec import AnswerKey
 
 router = APIRouter(prefix="/runs", tags=["runs"])
+
+CURATED_CAUSE_CHAINS = {
+    ("orders-db-pool-v1", "revert_orders_db_config"): (
+        "Pool shrunk",
+        "Orders refuses connections",
+        "Checkout errors",
+    ),
+}
 
 
 class ResponderMetrics(BaseModel):
@@ -49,6 +58,8 @@ class TraineeDecisionReport(BaseModel):
     correct: bool | None
     grade_reason: str
     trainee_reason: str | None
+    shown_at: datetime
+    decided_at: datetime | None
 
 
 def explain_grade(verdict: Verdict, correct: bool | None, grading_pending: bool) -> str:
@@ -92,20 +103,32 @@ def trainee_decisions(db: Session, run: Run, grading_pending: bool) -> list[Trai
                 correct=correct,
                 grade_reason=explain_grade(decision.verdict, correct, grading_pending),
                 trainee_reason=decision.reason,
+                shown_at=decision.shown_at,
+                decided_at=decision.decided_at,
             )
         )
     return result
 
 
+class ReportScenario(BaseModel):
+    title: str
+    difficulty: Difficulty
+
+
 class RunReport(BaseModel):
     id: int
     status: RunStatus
+    started_at: datetime
     ended_at: datetime
     responder: Responder
     mode: RunMode
+    scenario: ReportScenario
     diagnosis: str | None
     answer_key: AnswerKey | None
+    cause_chain: tuple[str, ...]
     metrics: ResponderMetrics | None
+    trainee_score: float | None
+    tool_calls_cap: int | None
     grading_pending: bool
     trainee_decisions: list[TraineeDecisionReport]
 
@@ -133,17 +156,31 @@ def get_run_report(
 
     referee = db.get(RefereeRecord, run_id)
     grading_pending = referee is not None and referee.scored_at is None
+    answer_key = AnswerKey.model_validate(referee.answer_key) if referee else None
     score = db.scalar(select(Score).where(Score.run_id == run_id))
     response.headers["Cache-Control"] = "no-store"
     return RunReport(
         id=run.id,
         status=run.status,
+        started_at=run.started_at,
         ended_at=run.ended_at,
         responder=run.responder,
         mode=run.mode,
+        scenario=ReportScenario(title=run.spec.title, difficulty=run.spec.difficulty),
         diagnosis=run.responder_diagnosis,
-        answer_key=AnswerKey.model_validate(referee.answer_key) if referee else None,
+        answer_key=answer_key,
+        cause_chain=(
+            CURATED_CAUSE_CHAINS.get((run.spec.curated_key, answer_key.correct_fix), ())
+            if run.spec.curated_key is not None and answer_key is not None
+            else ()
+        ),
         metrics=ResponderMetrics.model_validate(score) if score else None,
+        trainee_score=(
+            score.trainee_score
+            if score is not None and run.mode is RunMode.training and not grading_pending
+            else None
+        ),
+        tool_calls_cap=run.tool_calls_cap,
         grading_pending=grading_pending,
         trainee_decisions=trainee_decisions(db, run, grading_pending),
     )

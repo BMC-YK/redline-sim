@@ -545,6 +545,12 @@ export interface components {
             /** Citations */
             citations: components["schemas"]["PostmortemCitation"][];
         };
+        /** ReportScenario */
+        ReportScenario: {
+            /** Title */
+            title: string;
+            difficulty: components["schemas"]["Difficulty"];
+        };
         /**
          * Responder
          * @enum {string}
@@ -629,16 +635,28 @@ export interface components {
             id: number;
             status: components["schemas"]["RunStatus"];
             /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
              * Ended At
              * Format: date-time
              */
             ended_at: string;
             responder: components["schemas"]["Responder"];
             mode: components["schemas"]["RunMode"];
+            scenario: components["schemas"]["ReportScenario"];
             /** Diagnosis */
             diagnosis: string | null;
             answer_key: components["schemas"]["AnswerKey"] | null;
+            /** Cause Chain */
+            cause_chain: string[];
             metrics: components["schemas"]["ResponderMetrics"] | null;
+            /** Trainee Score */
+            trainee_score: number | null;
+            /** Tool Calls Cap */
+            tool_calls_cap: number | null;
             /** Grading Pending */
             grading_pending: boolean;
             /** Trainee Decisions */
@@ -659,6 +677,12 @@ export interface components {
             recovered: boolean | null;
             /** Responder Score */
             responder_score: number | null;
+            /** R Diagnosis Correct */
+            r_diagnosis_correct: boolean | null;
+            /** Decoys Followed */
+            decoys_followed: number | null;
+            /** Wasted Fixes */
+            wasted_fixes: number | null;
             /** Time To Detect S */
             time_to_detect_s: number | null;
             /** Time To Mitigate S */
@@ -759,6 +783,13 @@ export interface components {
             grade_reason: string;
             /** Trainee Reason */
             trainee_reason: string | null;
+            /**
+             * Shown At
+             * Format: date-time
+             */
+            shown_at: string;
+            /** Decided At */
+            decided_at: string | null;
         };
         /** ValidationError */
         ValidationError: {
