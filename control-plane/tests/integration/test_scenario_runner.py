@@ -682,8 +682,8 @@ def test_runbook_runs_auto_approve_after_a_healthy_lead_in(
 
 
 class NoisyAdapters(Adapters):
-    """Real targets send telemetry every second: over the lead-in that is more than any bus
-    queue holds unless the runner keeps reading. The alert comes after the flood."""
+    """Real targets send telemetry every second: over the lead-in that is more than a bus
+    queue holds, so the runner subscribes to alerts only. The alert comes after the flood."""
 
     async def start(self, run_id: int) -> None:
         self.calls.append("start traffic")

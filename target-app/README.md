@@ -84,7 +84,9 @@ Every second each service sends its metrics over the last 5 s of the current run
 - `service`: `storefront`, `orders`, or `inventory`.
 - **Metrics:** sent first, covering only the window since the previous send.
   - `checkout_error_rate` and `checkout_p95_latency_ms` cover only the service's own checkout step: storefront `POST /checkout`, orders `POST /orders`, inventory `POST /reserve`. They're sent when that step had requests in the window. The error rate is a fraction from 0 to 1; the latency is the nearest-rank p95.
-  - `request_count`, `error_count` and `memory_mb` are sent when the window had any requests.
+  - `request_count`, `error_count` and `memory_mb` are sent every second during a run (counts of 0
+    when no requests came in, so a service whose traffic stops still reports). Outside a run they
+    are sent only when the window had any requests.
   - `request_count`: requests that are not `/health` or `/admin/*`.
   - `error_count`: responses with status ≥ 500, plus unhandled exceptions. A 4xx such as a 409 out-of-stock is a business outcome, not an error.
   - `memory_mb`: the process's resident memory (VmRSS) at send time.

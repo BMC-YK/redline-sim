@@ -34,7 +34,7 @@ Every responder implements `ResponderStrategy` (`app.responders.base`, FR-06): `
 | F4 | orders error `timeout calling inventory`, or inventory warning `slow response on` | `enable_orders_timeout_fallback` |
 | F3 | inventory warning `memory usage high` | `disable_leak_and_restart` |
 
-Error rules come first because D1 decoys only log warnings. Warnings on other services, such as D3's slow `/catalog` on storefront, are ignored. F5 has no rule on purpose, so benchmarks show a fault the runbook cannot handle. A proposal the target fails is retried once; a denied one is never proposed again. Each search and proposal counts against the tool-call budget.
+Error rules come first because D1 decoys only log warnings. Warnings on other services, such as D3's slow `/catalog` on storefront, are ignored. F5 has no rule on purpose, so benchmarks show a fault the runbook cannot handle. When no rule matches, the runbook's last step says so, so the console shows why it stopped. A proposal the target fails is retried once; a denied one is never proposed again. Each search and proposal counts against the tool-call budget.
 
 ## Single-agent baseline
 
@@ -470,8 +470,9 @@ The FastAPI server that runs on Cloud Run and orchestrates every drill. It serve
 
 A run starts shopper traffic on the healthy store and waits `FAULT_LEAD_IN_SECONDS` (default 10)
 before injecting the fault, so the Live Console shows a normal baseline first. The lead-in counts
-toward the run's 5-minute cap. The runner keeps reading the event bus during the lead-in, so a full
-second-by-second telemetry stream can't get it dropped as a slow subscriber. After a confirmed
+toward the run's 5-minute cap. The runner subscribes to alerts only (the bus can filter a
+subscription by event type), so second-by-second telemetry can't fill its queue while it waits.
+The console's stream is its own subscription and still gets every event. After a confirmed
 recovery, traffic keeps running for `RECOVERY_SETTLE_SECONDS` (default 10) so readings settle
 back to baseline before the run ends; time to mitigate is still measured from the fix.
 

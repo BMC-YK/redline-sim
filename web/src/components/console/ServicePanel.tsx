@@ -1,20 +1,18 @@
 import type { CSSProperties } from "react";
-import type { Metric } from "../../api/sse";
 import {
   HEALTH_METRICS,
   SERVICES,
   capitalize,
   formatMetric,
-  healthLabel,
   healthTone,
+  ratioSeries,
+  serviceLabel,
   serviceRatio,
   sparkPath,
-  thresholdRatio,
   type Responder,
   type Thresholds,
 } from "../../console/consoleModel";
-import type { MetricHistory } from "../../hooks/useRunEvents";
-import type { HealthMetrics } from "../../hooks/runMetrics";
+import type { ServiceReadings } from "../../hooks/useRunEvents";
 import { formatDuration } from "../budgetMath";
 
 const METRIC_HEADINGS: Record<(typeof HEALTH_METRICS)[number], string> = {
@@ -23,20 +21,8 @@ const METRIC_HEADINGS: Record<(typeof HEALTH_METRICS)[number], string> = {
   memory_mb: "MEMORY",
 };
 
-/** Each point is the service's worst threshold ratio, aligned from the newest reading. */
-function ratioSeries(history: Partial<Record<Metric, number[]>> | undefined, thresholds: Thresholds) {
-  const series = HEALTH_METRICS.map((metric) =>
-    (history?.[metric] ?? []).map((value) => thresholdRatio(value, thresholds[metric]) ?? 0),
-  );
-  const length = Math.max(0, ...series.map((points) => points.length));
-  return Array.from({ length }, (_, index) =>
-    Math.max(0, ...series.map((points) => points[points.length - length + index] ?? 0)),
-  );
-}
-
 type Props = {
-  latest: HealthMetrics;
-  history: MetricHistory;
+  readings: ServiceReadings;
   thresholds: Thresholds;
   stale: boolean;
   responder: Responder | undefined;
@@ -47,7 +33,7 @@ type Props = {
 };
 
 export default function ServicePanel({
-  latest, history, thresholds, stale, responder, toolCalls, cost, detection, mitigation,
+  readings, thresholds, stale, responder, toolCalls, cost, detection, mitigation,
 }: Props) {
   const showUsage = responder !== undefined && responder !== "runbook";
   const callPercent = toolCalls.used != null && toolCalls.cap
@@ -60,12 +46,9 @@ export default function ServicePanel({
       </h2>
       <div className="service-list">
         {SERVICES.map((service) => {
-          const readings = Object.fromEntries(
-            HEALTH_METRICS.map((metric) => [metric, latest[metric]?.get(service)]),
-          ) as Partial<Record<Metric, number>>;
-          const ratio = serviceRatio(readings, thresholds);
-          const label = healthLabel(ratio);
-          const style = { "--tone": healthTone(ratio) } as CSSProperties;
+          const reading = readings[service]?.at(-1) ?? {};
+          const label = serviceLabel(readings[service]?.at(-1), thresholds);
+          const style = { "--tone": healthTone(serviceRatio(reading, thresholds)) } as CSSProperties;
           return (
             <section className="service" key={service} style={style} aria-label={`${service}: ${label}`}>
               <div className="service-title">
@@ -77,13 +60,13 @@ export default function ServicePanel({
                 {HEALTH_METRICS.map((metric) => (
                   <div key={metric}>
                     <dt>{METRIC_HEADINGS[metric]}</dt>
-                    <dd className="mono">{formatMetric(metric, readings[metric])}</dd>
+                    <dd className="mono">{formatMetric(metric, reading[metric])}</dd>
                   </div>
                 ))}
               </dl>
               <div className="spark" aria-hidden="true">
                 <svg viewBox="0 0 220 32" preserveAspectRatio="none">
-                  <path d={sparkPath(ratioSeries(history[service], thresholds))} />
+                  <path d={sparkPath(ratioSeries(readings[service], thresholds))} />
                 </svg>
               </div>
             </section>

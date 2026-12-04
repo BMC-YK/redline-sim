@@ -36,7 +36,7 @@ const STREAM: Record<string, string> = {
 function Console({ runId, token }: { runId: string; token: string }) {
   const { run, phase, loadFailed, stopState, canStop, stop } = useRunState(runId, token);
   const { progress, elapsed, error: progressError } = useRunProgress(runId, token);
-  const { events, steps, connection, gap, latestMetrics, history } = useRunEvents(runId, token);
+  const { events, steps, connection, gap, readings } = useRunEvents(runId, token);
   const ended = connection === "ended" || (run !== undefined && run.status !== "running");
   const { actions, error: approvalsError, complete } = usePendingActions(runId, token, ended);
   const [notice, setNotice] = useState("");
@@ -132,8 +132,7 @@ function Console({ runId, token }: { runId: string; token: string }) {
       ) : null}
       <div className="console-grid">
         <ServicePanel
-          latest={latestMetrics}
-          history={history}
+          readings={readings}
           thresholds={(run?.alert_thresholds ?? {}) as Thresholds}
           stale={connection !== "live" || gap}
           responder={responder}

@@ -267,6 +267,7 @@ def test_metrics_cover_a_rolling_window_of_the_current_run(
     """Sent every second, but over the last 5 s, so a few checkouts a second stay steady."""
     clock = [100.0]
     monkeypatch.setattr("services.common.telemetry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("services.common.telemetry.memory_mb", lambda: 50.0)
     telemetry = make_telemetry(tmp_path)
     telemetry.run_context.set(None)
     telemetry.record(900.0, error=True, checkout=True)  # before the run: never counted
@@ -282,5 +283,11 @@ def test_metrics_cover_a_rolling_window_of_the_current_run(
     clock[0] = 106.0  # the 100 s request has left the 5 s window
     later = metrics(telemetry.build_events())
     assert (later["request_count"], later["checkout_error_rate"]) == (1, 1.0)
-    clock[0] = 109.0
-    assert metrics(telemetry.build_events()) == {}
+    clock[0] = 109.0  # nothing left in the window, but the run is on: it still reports
+    assert metrics(telemetry.build_events()) == {
+        "request_count": 0,
+        "error_count": 0,
+        "memory_mb": 50.0,
+    }
+    telemetry.run_context.set(None)
+    assert metrics(telemetry.build_events()) == {}  # outside a run, an empty window stays quiet

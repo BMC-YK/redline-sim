@@ -210,6 +210,13 @@ async def stream(
     with bus.subscribe(run_id) as queue:
         yield ": connected\n\n"
         while True:
+            # The next database read covers every event published so far, so clear the waiting
+            # notifications first. Left to pile up (a busy run publishes dozens a second, more
+            # than one per read while replaying), the queue fills and the bus drops the stream
+            # as a slow subscriber, which the console shows as a reconnect gap.
+            while not queue.empty():
+                if queue.get_nowait() is None:
+                    return
             batch = await run_in_threadpool(replay_batch, run_id, cursor)
             if batch:
                 for cursor, event in batch:
