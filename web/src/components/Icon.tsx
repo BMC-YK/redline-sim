@@ -9,6 +9,7 @@ export type IconName =
   | "plus"
   | "reset"
   | "shield"
+  | "stop"
   | "terminal";
 
 const paths: Record<IconName, ReactNode> = {
@@ -40,6 +41,7 @@ const paths: Record<IconName, ReactNode> = {
       <path d="m9 12 2 2 4-4" />
     </>
   ),
+  stop: <rect x="6" y="6" width="12" height="12" rx="1" />,
   terminal: <path d="m5 7 4 4-4 4M11 16h7" />,
 };
 

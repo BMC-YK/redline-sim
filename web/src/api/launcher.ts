@@ -65,6 +65,16 @@ export async function listScenarios(signal: AbortSignal, token?: string): Promis
   return data.map(({ id, title, difficulty }) => ({ id, title, difficulty }));
 }
 
+const RESPONDERS: readonly Responder[] = ["single", "multi", "runbook"];
+
+/** The responders this deployment can run. The AI ones need a working OpenAI key. */
+export async function listResponders(signal: AbortSignal, token?: string): Promise<Responder[]> {
+  const response = await request("/runs/responders", { headers: bearer(token), redirect: "error", signal });
+  const data: unknown = await response.json();
+  if (!Array.isArray(data)) throw new Error("Invalid responder list");
+  return RESPONDERS.filter((value) => data.includes(value));
+}
+
 export async function startRun(body: StartRun, signal: AbortSignal, token?: string): Promise<number> {
   const response = await request("/runs", {
     method: "POST",
@@ -92,16 +102,6 @@ export async function findActiveRun(signal: AbortSignal, token?: string): Promis
     throw new Error("Invalid active run response");
   }
   return data.id;
-}
-
-// Asks the runner to stop. The run stays active while it cleans up.
-export async function stopRun(runId: number, signal: AbortSignal, token?: string): Promise<void> {
-  await request(`/runs/${runId}/stop`, {
-    method: "POST",
-    redirect: "error",
-    signal,
-    headers: bearer(token),
-  });
 }
 
 export async function resetEnvironment(signal: AbortSignal, token?: string): Promise<void> {

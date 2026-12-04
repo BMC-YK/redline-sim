@@ -4,10 +4,10 @@ import { isLauncherPreview } from "../api/client";
 import {
   LauncherRequestError,
   findActiveRun,
+  listResponders,
   listScenarios,
   resetEnvironment,
   startRun,
-  stopRun,
   type Responder,
   type Scenario,
 } from "../api/launcher";
@@ -18,21 +18,18 @@ type ScenarioList =
   | { status: "loading" | "error" }
   | { status: "ready"; scenarios: Scenario[] };
 
-type Operation = "start" | "reset" | "stop";
-
-type ActiveRun = { id: number; stopping: boolean };
+type Operation = "start" | "reset";
 
 const responders: { value: Responder; title: string; detail: string; tag: string }[] = [
-  { value: "multi", title: "3-agent team", detail: "First Responder, Investigator, and Remediator", tag: "03" },
-  { value: "single", title: "Single agent", detail: "One AI agent handles the incident", tag: "01" },
-  { value: "runbook", title: "Runbook bot", detail: "No AI · fixed runbook steps", tag: "RB" },
+  { value: "multi", title: "3-Agent Team", detail: "First Responder, Investigator, and Remediator", tag: "03" },
+  { value: "single", title: "Single Agent", detail: "One AI agent handles the incident", tag: "01" },
+  { value: "runbook", title: "Runbook Bot", detail: "No AI · Fixed runbook steps", tag: "RB" },
 ];
 
 // The list shows this many scenarios until "View all" is chosen.
 const SHORT_LIST = 5;
 
 function operationError(operation: Operation, error: unknown): string {
-  if (operation === "stop") return "Couldn’t stop the run. Try again, or open it and stop it there.";
   if (error instanceof LauncherRequestError) {
     if (error.status === 409) {
       return operation === "start"
@@ -61,10 +58,10 @@ export default function Launcher() {
   const [showAll, setShowAll] = useState(false);
   const [scenarioId, setScenarioId] = useState<number | null>(null);
   const [responder, setResponder] = useState<Responder>("multi");
+  // Unknown until loaded; then only these can start a run (the rest need an OpenAI key).
+  const [available, setAvailable] = useState<Responder[] | null>(null);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
-  const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
-  const [activeCheck, setActiveCheck] = useState(0);
   const pending = useRef<AbortController | null>(null);
   const scenariosHeading = useRef<HTMLHeadingElement>(null);
 
@@ -101,31 +98,20 @@ export default function Launcher() {
     };
   }, [loadAttempt, userId, canRun]);
 
-  // TEMPORARY guard until the Live Console redesign locks navigation during a run: show the
-  // user's active run here so one left running (a closed tab, say) can be found and stopped.
-  // Polls while a run is active and stops once it has ended.
   useEffect(() => {
     if (!canRun) return;
     const controller = new AbortController();
-    let timer: number | undefined;
-    async function check() {
-      try {
-        const id = await findActiveRun(controller.signal, tokenRef.current);
-        if (controller.signal.aborted) return;
-        setActiveRun((current) =>
-          id === null ? null : { id, stopping: current?.id === id && current.stopping },
-        );
-        if (id !== null) timer = window.setTimeout(() => void check(), 3000);
-      } catch {
-        if (!controller.signal.aborted) timer = window.setTimeout(() => void check(), 10000);
-      }
-    }
-    void check();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [userId, canRun, activeCheck]);
+    void listResponders(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]), tokenRef.current)
+      .then((values) => {
+        setAvailable(values);
+        setResponder((current) =>
+          values.includes(current) ? current : responders.find(({ value }) => values.includes(value))?.value ?? current);
+      })
+      .catch(() => {
+        // Leave every option enabled; the server still refuses a responder it can't run.
+      });
+    return () => controller.abort();
+  }, [userId, canRun]);
 
   useEffect(() => {
     setOperation(null);
@@ -164,7 +150,6 @@ export default function Launcher() {
 
   async function perform(kind: Operation) {
     if (!canRun || pending.current || (kind === "start" && scenarioId === null)) return;
-    if (kind === "stop" ? !activeRun || activeRun.stopping : activeRun) return;
     const controller = new AbortController();
     pending.current = controller;
     setOperation(kind);
@@ -172,13 +157,7 @@ export default function Launcher() {
     const timer = window.setTimeout(() => controller.abort(), 15000);
 
     try {
-      if (kind === "stop" && activeRun) {
-        await stopRun(activeRun.id, controller.signal, token);
-        if (pending.current === controller) {
-          setActiveRun({ id: activeRun.id, stopping: true });
-          setActiveCheck((attempt) => attempt + 1);
-        }
-      } else if (kind === "reset") {
+      if (kind === "reset") {
         await resetEnvironment(controller.signal, token);
         if (pending.current === controller) setFeedback({ message: "Environment reset.", error: false });
       } else {
@@ -207,11 +186,11 @@ export default function Launcher() {
       <div className="page-title">
         <div>
           <span className="eyebrow">TRAINING ENVIRONMENT</span>
-          <h1>Start an incident drill</h1>
+          <h1>Start an Incident Drill</h1>
           <p>Choose a scenario and responder configuration. The failure remains hidden until debrief.</p>
         </div>
         <div>
-          <Link className="secondary" to="/runs"><Icon name="history" /> Run history</Link>
+          <Link className="secondary" to="/runs"><Icon name="history" /> Run History</Link>
           <Link className="secondary" to="/benchmark"><Icon name="lab" /> Benchmark</Link>
         </div>
       </div>
@@ -221,38 +200,13 @@ export default function Launcher() {
           Your session couldn’t be refreshed. Check your connection, or sign out and sign in again.
         </p>
       )}
-      {activeRun && (
-        <div className="active-run" role="status">
-          <span className="active-dot" aria-hidden="true" />
-          <p>
-            <b>
-              {activeRun.stopping ? `Run #${activeRun.id} is stopping…` : `Run #${activeRun.id} is still running.`}
-            </b>
-            <small>
-              {activeRun.stopping
-                ? "It’s cleaning up the environment. This banner clears when it’s done."
-                : "Only one run can use the environment at a time. Open it, or stop it here."}
-            </small>
-          </p>
-          <Link className="secondary" to={`/runs/${activeRun.id}`}>Open</Link>
-          <button
-            type="button"
-            className="primary"
-            disabled={activeRun.stopping}
-            aria-disabled={busy}
-            onClick={() => void perform("stop")}
-          >
-            {operation === "stop" ? "Stopping…" : "Stop run"}
-          </button>
-        </div>
-      )}
       <div className="launcher-layout">
         <section aria-labelledby="scenarios-heading">
           <div className="section-heading">
-            <h2 id="scenarios-heading" ref={scenariosHeading} tabIndex={-1}>Saved scenarios</h2>
+            <h2 id="scenarios-heading" ref={scenariosHeading} tabIndex={-1}>Saved Scenarios</h2>
             {scenarios.length > SHORT_LIST && (
               <button type="button" aria-expanded={showAll} onClick={() => setShowAll((all) => !all)}>
-                {showAll ? "Show fewer" : `View all ${scenarios.length}`} <Icon name="arrow" />
+                {showAll ? "Show Fewer" : `View All ${scenarios.length}`} <Icon name="arrow" />
               </button>
             )}
           </div>
@@ -296,7 +250,7 @@ export default function Launcher() {
           <div className="generate-row">
             <span className="generate-icon" aria-hidden="true"><Icon name="plus" /></span>
             <span>
-              <b id="generate-heading">Generate a new scenario</b>
+              <b id="generate-heading">Generate a New Scenario</b>
               <small>Coming soon. Pick a difficulty and the Red Director builds one.</small>
             </span>
             <select aria-labelledby="generate-heading" defaultValue="medium" disabled>
@@ -312,25 +266,32 @@ export default function Launcher() {
             <h2 id="config-heading">DRILL CONFIGURATION</h2>
           </div>
           <fieldset disabled={busy}>
-            <legend><h3>Responder mode</h3></legend>
+            <legend><h3>Responder Mode</h3></legend>
             <div className="mode-list">
-              {responders.map(({ value, title, detail, tag }) => (
-                <label key={value} className={responder === value ? "active" : undefined}>
+              {responders.map(({ value, title, detail, tag }) => {
+                const off = available !== null && !available.includes(value);
+                return (
+                <label
+                  key={value}
+                  className={[responder === value ? "active" : "", off ? "unavailable" : ""].join(" ").trim() || undefined}
+                >
                   <input
                     className="visually-hidden"
                     type="radio"
                     name="responder"
                     checked={responder === value}
+                    disabled={off}
                     onChange={() => setResponder(value)}
                   />
                   <span className="mode-radio" aria-hidden="true"><i /></span>
                   <span>
                     <b>{title}</b>
-                    <small>{detail}</small>
+                    <small>{off ? "Unavailable: needs an OpenAI key" : detail}</small>
                   </span>
                   <em aria-hidden="true">{tag}</em>
                 </label>
-              ))}
+                );
+              })}
             </div>
           </fieldset>
           <dl className="config-details">
@@ -346,18 +307,18 @@ export default function Launcher() {
           <div className="hidden-fault">
             <Icon name="shield" />
             <p>
-              <b>Blind investigation</b>
+              <b>Blind Investigation</b>
               <small>The root cause stays hidden until the debrief.</small>
             </p>
           </div>
           <button
             type="button"
             className="primary start-button"
-            disabled={!canRun || scenarioId === null || activeRun !== null}
+            disabled={!canRun || scenarioId === null || (available !== null && !available.includes(responder))}
             aria-disabled={busy}
             onClick={() => void perform("start")}
           >
-            <Icon name="play" /> {operation === "start" ? "Starting…" : "Start drill"}
+            <Icon name="play" /> {operation === "start" ? "Starting…" : "Start Drill"}
           </button>
           <p className="launcher-status" role="status">
             {operation === "reset" && "Resetting…"}
@@ -366,13 +327,13 @@ export default function Launcher() {
           {feedback?.error && <p className="launcher-error" role="alert">{feedback.message}</p>}
           <div className="reset-environment">
             <p>
-              <b>Environment stuck?</b>
+              <b>Environment Stuck?</b>
               <small>Reset clears faults left behind by a previous run.</small>
             </p>
             <button
               type="button"
               className="secondary"
-              disabled={!canRun || activeRun !== null}
+              disabled={!canRun}
               aria-disabled={busy}
               onClick={() => void perform("reset")}
             >

@@ -606,6 +606,8 @@ export interface components {
              * Format: date-time
              */
             started_at: string;
+            /** Injected At */
+            injected_at?: string | null;
             /** Execution Ended At */
             execution_ended_at: string | null;
             /** Detection Seconds */
@@ -675,6 +677,16 @@ export interface components {
             phase: string;
             /** Deadline */
             deadline: string | null;
+            /** Title */
+            title: string;
+            responder: components["schemas"]["Responder"];
+            /**
+             * Alert Thresholds
+             * @default {}
+             */
+            alert_thresholds: {
+                [key: string]: number;
+            };
         };
         /**
          * RunStatus

@@ -5,11 +5,13 @@ from typing import Any
 
 import pytest
 
+from app.llm.agent_loop import StepState
 from app.llm.fake_client import FakeLLMClient
 from app.responders.base import ResponderStrategy
 from app.responders.contracts import ResponderLimits, ResponderResult
-from app.responders.runbook import RunbookResponder
+from app.responders.runbook import NO_MATCH, NO_MATCH_SUMMARY, RunbookResponder
 from app.responders.single_agent import SingleAgentResponder
+from app.responders.tools import AsyncResponderTools
 
 START = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
 
@@ -176,3 +178,45 @@ def test_every_responder_implements_the_shared_interface() -> None:
         SingleAgentResponder(FakeLLMClient([]), model="test", max_output_tokens=16),
     ]
     assert len(strategies) == 2
+
+
+def test_runbook_steps_are_paced_so_the_console_can_follow_them() -> None:
+    """One pause before each step: here a search, the rule match and the proposal."""
+    tools = FakeTools()
+    tools.log("orders", "error", "QueuePool limit reached: size 1")
+    elapsed = asyncio.run(_timed(RunbookResponder(step_delay=0.05), tools))
+    assert tools.proposals and elapsed >= 0.15
+
+
+async def _timed(responder: RunbookResponder, tools: FakeTools) -> float:
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    await responder.respond("checkout_error_rate high", tools)
+    return loop.time() - began
+
+
+class _Steps:
+    def __init__(self) -> None:
+        self.steps: list[StepState] = []
+
+    async def record(self, step: StepState) -> None:
+        self.steps.append(step)
+
+
+class _QuietRun:
+    """A run's synchronous tools where no log line matches any rule (as in F5)."""
+
+    run_id = 7
+
+    def search_logs(self, query: str, *, service: object, limit: int) -> list[dict[str, Any]]:
+        return []
+
+
+def test_when_no_rule_matches_the_runbook_says_so_as_its_last_step() -> None:
+    recorder = _Steps()
+    responder = RunbookResponder(recorder=recorder)
+    tools = AsyncResponderTools(_QuietRun())  # type: ignore[arg-type]
+    result = asyncio.run(responder.respond("checkout latency high", tools))
+    assert (result.diagnosis, result.status) == (None, "finished")
+    last = recorder.steps[-1]
+    assert (last.phase, last.tool, last.summary) == ("model_returned", NO_MATCH, NO_MATCH_SUMMARY)

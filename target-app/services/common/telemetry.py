@@ -1,17 +1,20 @@
 """Telemetry sender (T-2).
 
-Every 5 s each service drains the window since the last send into events in the
-control plane's ``/ingest`` format, one event per POST:
+Every second each service sends events in the control plane's ``/ingest`` format, one event
+per POST, so the Live Console updates steadily rather than in bursts:
 
     {"run_id": 42, "service": "orders",
      "data": {"kind": "metric", "name": "request_count", "value": 12}}
     {"run_id": 42, "service": "orders",
      "data": {"kind": "log", "level": "error", "message": "..."}}
 
-Metrics first: ``checkout_error_rate`` and ``checkout_p95_latency_ms`` over the service's own
-checkout step (storefront ``POST /checkout``, orders ``POST /orders``, inventory
-``POST /reserve``), when it had any; ``request_count``, ``error_count`` and ``memory_mb`` when
-the window had any requests. Then up to 20 log lines.
+Metrics first, computed over the last 5 s of the current run's requests (a rolling window, so
+values stay steady at a few checkouts a second): ``checkout_error_rate`` and
+``checkout_p95_latency_ms`` over the service's own checkout step (storefront ``POST /checkout``,
+orders ``POST /orders``, inventory ``POST /reserve``), when it had any; ``request_count``,
+``error_count`` and ``memory_mb`` every time during a run (counts of 0 when no requests came in,
+so a service whose traffic stops still reports), and outside a run only when the window had any
+requests. Then up to 20 log lines logged since the last send.
 Events are POSTed to ``TELEMETRY_URL`` with ``Authorization: Bearer <SERVICE_TOKEN>``, and
 only while a run is set. With ``TELEMETRY_URL`` unset they go to stdout, one JSON line each.
 A failed send (2 s timeout) logs a warning and drops the rest of the window; it never
@@ -42,6 +45,7 @@ logger = logging.getLogger(__name__)
 SEND_TIMEOUT_S = 2.0
 SLOW_RESPONSE_MS = 1000.0
 LOG_BUFFER_MAX = 500
+SAMPLE_BUFFER_MAX = 10_000  # far more than 5 s of requests at the load generator's rate
 MAX_LOGS_PER_WINDOW = 20
 MAX_LOG_CHARS = 1000
 MAX_RUN_ID = 2_147_483_647  # /ingest takes a positive 32-bit run id
@@ -59,7 +63,8 @@ def valid_run_id(value: object) -> int | None:
 class TelemetryConfig:
     url: str | None = None
     service_token: str = ""
-    interval_s: float = 5.0
+    interval_s: float = 1.0  # how often events are sent
+    window_s: float = 5.0  # how far back the metrics look
 
     @classmethod
     def from_env(cls) -> TelemetryConfig:
@@ -83,6 +88,15 @@ class RunContext:
 # ..."). Those lines stay in the container's own logs but are never sent: agents and the Live
 # Console must see only symptoms, and decoys must stay unlabeled (FR-13).
 PRIVATE_LOGGERS = frozenset({"services.common.knobs", "services.common.admin_api"})
+
+
+@dataclass(frozen=True)
+class _Sample:
+    at: float  # time.monotonic()
+    run_id: int | None
+    latency_ms: float
+    error: bool
+    checkout: bool
 
 
 class _LogBuffer(logging.Handler):
@@ -132,27 +146,27 @@ class Telemetry:
         self.run_context = run_context
         # The service's step in a checkout, e.g. ("POST", "/reserve"); only it feeds checkout_*.
         self.checkout_route = checkout_route
-        self.request_count = 0
-        self.error_count = 0
-        self.checkout_errors = 0
-        self.checkout_latencies_ms: list[float] = []
+        self.samples: deque[_Sample] = deque(maxlen=SAMPLE_BUFFER_MAX)
         self.logs = _LogBuffer()
         self._client = httpx.AsyncClient(timeout=SEND_TIMEOUT_S)
         self._task: asyncio.Task[None] | None = None
 
     def record(self, latency_ms: float, error: bool, checkout: bool = False) -> None:
-        self.request_count += 1
-        self.error_count += int(error)
-        if checkout:
-            self.checkout_errors += int(error)
-            self.checkout_latencies_ms.append(latency_ms)
+        self.samples.append(
+            _Sample(time.monotonic(), self.run_context.run_id, latency_ms, error, checkout)
+        )
 
     def build_events(self) -> list[dict[str, Any]]:
-        """Drain the window into /ingest events: metrics first, then logs."""
-        count, errors = self.request_count, self.error_count
-        checkout_errors, latencies = self.checkout_errors, sorted(self.checkout_latencies_ms)
-        self.request_count, self.error_count = 0, 0
-        self.checkout_errors, self.checkout_latencies_ms = 0, []
+        """The current window as /ingest events: metrics first, then the logs since last time."""
+        cutoff = time.monotonic() - self.config.window_s
+        while self.samples and self.samples[0].at < cutoff:
+            self.samples.popleft()
+        # Requests from before the current run (or between runs) never count toward it.
+        window = [s for s in self.samples if s.run_id == self.run_context.run_id]
+        count, errors = len(window), sum(s.error for s in window)
+        checkout = [s for s in window if s.checkout]
+        checkout_errors = sum(s.error for s in checkout)
+        latencies = sorted(s.latency_ms for s in checkout)
         records = list(self.logs.records)
         self.logs.records.clear()
 
@@ -161,7 +175,9 @@ class Telemetry:
             p95 = latencies[max(1, math.ceil(0.95 * len(latencies))) - 1]
             metrics["checkout_error_rate"] = round(checkout_errors / len(latencies), 4)
             metrics["checkout_p95_latency_ms"] = round(p95, 2)
-        if count:  # a window with no requests sends no metrics
+        # During a run these go out every second even when the window had no requests (a count
+        # of 0), so a service that stops getting traffic shows that instead of going silent.
+        if count or self.run_context.run_id is not None:
             metrics.update(request_count=count, error_count=errors, memory_mb=memory_mb())
         data: list[dict[str, Any]] = [
             {"kind": "metric", "name": n, "value": v} for n, v in metrics.items()

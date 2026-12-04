@@ -63,10 +63,10 @@ export default function AccountMenu() {
       </button>
       {open && (
         <div className="account-menu" id="account-menu">
-          <b>{profile?.name || "Signed in"}</b>
+          <b>{profile?.name || "Signed In"}</b>
           {profile?.email && <small>{profile.email}</small>}
           <button type="button" className="secondary" disabled={busy} onClick={() => void leave()}>
-            <Icon name="logout" /> {busy ? "Signing out…" : "Sign out"}
+            <Icon name="logout" /> {busy ? "Signing out…" : "Sign Out"}
           </button>
           {error && <p role="alert">Couldn’t sign out. Try again.</p>}
         </div>

@@ -34,11 +34,11 @@ Every responder implements `ResponderStrategy` (`app.responders.base`, FR-06): `
 | F4 | orders error `timeout calling inventory`, or inventory warning `slow response on` | `enable_orders_timeout_fallback` |
 | F3 | inventory warning `memory usage high` | `disable_leak_and_restart` |
 
-Error rules come first because D1 decoys only log warnings. Warnings on other services, such as D3's slow `/catalog` on storefront, are ignored. F5 has no rule on purpose, so benchmarks show a fault the runbook cannot handle. A proposal the target fails is retried once; a denied one is never proposed again. Each search and proposal counts against the tool-call budget.
+Error rules come first because D1 decoys only log warnings. Warnings on other services, such as D3's slow `/catalog` on storefront, are ignored. F5 has no rule on purpose, so benchmarks show a fault the runbook cannot handle. When no rule matches, the runbook's last step says so, so the console shows why it stopped. A proposal the target fails is retried once; a denied one is never proposed again. Each search and proposal counts against the tool-call budget.
 
 ## Single-agent baseline
 
-`SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. Its budget (FR-09) is ten tool calls and 30,000 reported tokens for the run; each reply's output limit shrinks to what is left of the token budget. In a real run (`AsyncResponderTools`) every model reply and tool call is journaled as an agent step under the agent name `single_agent` (FR-08), with the same phases as the team's agent loop, so run progress and scoring count it the same way. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
+`SingleAgentResponder` uses the shared LLM client and the responder tool contract to investigate an incident, cite observed evidence, and propose a remediation through an injected Approval Gate adapter. Its budget (FR-09) is ten tool calls and 30,000 reported tokens for the run; each reply's output limit shrinks to what is left of the token budget. In a real run (`AsyncResponderTools`) every model reply and tool call is journaled as an agent step under the agent name `single_agent` (FR-08). Each evidence read carries a one-sentence `reason`, journaled as the reply's summary so the Live Console feed shows the agent's thinking, with the same phases as the team's agent loop, so run progress and scoring count it the same way. The result includes the diagnosis, tool-call count, and LLM usage for benchmark reporting.
 
 The Runner must supply a run-scoped tool adapter. The multi-agent responder should use the same tool contract and limits so the benchmark can compare both strategies under the same conditions.
 
@@ -456,7 +456,7 @@ Example metric body for an active run:
 
 Supported services are `storefront`, `orders`, and `inventory`. A log uses `data: {"kind":"log","level":"warning","message":"..."}`. Checkout error rate is a fraction from 0 to 1. Checkout p95 latency uses `checkout_p95_latency_ms` and is measured in milliseconds. Thresholds default to 0.05 and 1000, configurable via `CHECKOUT_ERROR_RATE_THRESHOLD` and `CHECKOUT_P95_LATENCY_THRESHOLD_MS`. A service's `memory_mb` alerts above 200 MB (`MEMORY_THRESHOLD_MB`), so F3's leak alerts before the crashes start. An alert fires strictly above the threshold and re-arms at or below it. Its threshold is stored atomically with the triggering telemetry.
 
-`GET /runs/{id}/events` sends stored telemetry and alerts to the authenticated run owner before switching to live delivery. Reconnect with the last processed frame ID in `Last-Event-ID`; cursors belong to one run and distinguish telemetry from its alert. The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record.
+`GET /runs/{id}/events` sends stored telemetry, alerts, agent steps (`agent-step`: agent, phase, tool and one-line summary) and gate events (`gate`: an agent's proposed fix, then its approve, deny, timeout or auto-approve decision) to the authenticated run owner before switching to live delivery. Scenario (system) commands are never sent, since they name the fault, and neither is whether a decision was correct (FR-13). Reconnect with the last processed frame ID in `Last-Event-ID`. A frame ID is `run:telemetry:alert:step:action:decision`, one position per source; the older `run:telemetry:alert` form still resumes. Agent steps and gate events are read from PostgreSQL, so streams check for new rows every second (US-03 asks for 2 s). The in-process bus wakes streams for live updates and still requires one worker and one replica. Idle streams also check PostgreSQL for writes whose notification was missed. Alerts predating this migration and future approval prompts have no replay record.
 
 The stream checks run status on idle heartbeats (every 15 seconds) and sends `run-ended` after delivering the remaining frames. A reconnect can therefore recover events missed just before a run finished. The server closes blocked sends after 10 seconds, and Live Console reconnects after 35 seconds without stream bytes.
 
@@ -465,6 +465,27 @@ To run the PostgreSQL telemetry tests, point `TELEMETRY_TEST_DATABASE_URL` at a 
 
 The FastAPI server that runs on Cloud Run and orchestrates every drill. It serves the REST API and the live SSE stream, receives telemetry from the target app, and hosts the in-process Event Bus. Inside it, the Runner starts and stops runs, the Approval Gate is the only code allowed to change the target, and the Referee holds the answer key, grades responders and trainees, and guarantees cleanup. It also contains the three responders (runbook bot, single agent, 3-agent team), the Red Director and its validator, the Scribe that writes postmortems, the benchmark runner, and the database models and migrations.
 
+
+### Healthy lead-in and runbook approvals
+
+A run starts shopper traffic on the healthy store and waits `FAULT_LEAD_IN_SECONDS` (default 10)
+before injecting the fault, so the Live Console shows a normal baseline first. The lead-in counts
+toward the run's 5-minute cap. The runner subscribes to alerts only (the bus can filter a
+subscription by event type), so second-by-second telemetry can't fill its queue while it waits.
+The console's stream is its own subscription and still gets every event. After a confirmed
+recovery, traffic keeps running for `RECOVERY_SETTLE_SECONDS` (default 10) so readings settle
+back to baseline before the run ends; time to mitigate is still measured from the fix.
+
+`GET /runs/responders` lists the responders this deployment can run. The single agent, the team
+and the Scribe need `OPENAI_API_KEY`; `AI_RESPONDERS_ENABLED=false` keeps them off even when the
+key holds a value. Progress (`injected_at`) and scoring measure time to detect and
+time to mitigate from the injection (US-18). Stopping during the lead-in injects nothing.
+
+Runbook runs use the `auto` approval policy: the Gate approves their high-risk fixes at once, as
+in benchmark mode, so the trainee sees no approval card. `POST /runs` sets it from the responder.
+The runbook journals its log searches, the matched rule and its proposal as agent steps (agent
+`runbook`), so its work shows in the console feed. It pauses `RUNBOOK_STEP_SECONDS` (default 2) before each step, like an operator working a checklist, so its steps unfold in the feed rather than landing within a second. `GET /runs/{id}` also returns the scenario
+title, the responder and the alert thresholds.
 
 ### Progress tool-call budgets
 

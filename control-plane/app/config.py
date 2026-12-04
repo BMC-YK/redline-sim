@@ -9,6 +9,26 @@ DATABASE_URL: str = os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)
 # How long a high-risk action waits for a human before it is denied automatically.
 APPROVAL_TIMEOUT_SECONDS: int = int(os.environ.get("APPROVAL_TIMEOUT_SECONDS", "20"))
 
+# How long shopper traffic runs on a healthy store before the fault is injected, so the
+# Live Console shows a normal baseline first. It counts toward the run's time cap.
+FAULT_LEAD_IN_SECONDS: float = float(os.environ.get("FAULT_LEAD_IN_SECONDS", "10"))
+
+# After a confirmed recovery, traffic keeps running this long before the run ends, so the
+# Live Console's readings settle back to baseline. Time to mitigate is unaffected.
+RECOVERY_SETTLE_SECONDS: float = float(os.environ.get("RECOVERY_SETTLE_SECONDS", "10"))
+
+# The runbook bot pauses this long before each step, so its work unfolds visibly in the Live
+# Console instead of landing all at once (AI agents are paced by their model calls).
+RUNBOOK_STEP_SECONDS: float = float(os.environ.get("RUNBOOK_STEP_SECONDS", "2"))
+
+# The single agent, the team and the Scribe need a working OpenAI key. Set this to false to keep
+# them off even when OPENAI_API_KEY holds a value (e.g. a placeholder or a key without credit).
+AI_RESPONDERS_ENABLED: bool = os.environ.get("AI_RESPONDERS_ENABLED", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+
 # Browser origins allowed to call the API (comma-separated), e.g. the Firebase
 # Hosting URLs. Empty = no cross-origin access (same-origin and local dev only).
 CORS_ORIGINS: list[str] = [

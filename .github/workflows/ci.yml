@@ -1,9 +1,6 @@
 # Runs on every pull request (any target branch, so stacked PRs are checked too)
 # and on every push to main. Make these jobs "required status checks" on main
 # so a PR cannot merge until they pass.
-#
-# Web (eslint + tsc) jobs are not here yet: web/ has no package.json. Add them
-# once the web app is scaffolded.
 name: CI
 
 on:
@@ -58,6 +55,31 @@ jobs:
 
       - name: Tests (pytest)
         run: uv run pytest
+
+  # The web app: type check, production build and the console's logic tests.
+  web:
+    name: Web checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # same as the deploy build; runs the .ts imports in tests directly
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check and build
+        run: npm run build
+
+      - name: Tests (node --test)
+        run: npm test
 
   # Applies every migration to a real Postgres, then checks that the models
   # and the migrations agree. Fails if someone changes models.py without

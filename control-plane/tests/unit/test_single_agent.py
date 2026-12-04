@@ -14,7 +14,7 @@ from app.responders.tools import AsyncResponderTools
 def test_single_agent_investigates_proposes_and_finishes() -> None:
     fake = FakeLLMClient(
         [
-            '{"action":{"kind":"search_logs","query":"pool","service":"orders"}}',
+            '{"action":{"kind":"search_logs","reason":"Errors?","query":"pool","service":"orders"}}',
             '{"action":{"kind":"propose_fix","command":"revert_orders_db_config",'
             '"reasoning":"Pool exhaustion in Orders","cited_event_ids":[7]}}',
             '{"action":{"kind":"finish","diagnosis":"Orders pool exhaustion"}}',
@@ -44,7 +44,7 @@ def test_single_agent_rejects_unseen_evidence_and_unapproved_fixes() -> None:
         [
             '{"action":{"kind":"propose_fix","command":"revert_orders_db_config",'
             '"reasoning":"Unseen evidence","cited_event_ids":[99]}}',
-            '{"action":{"kind":"search_logs","query":"","service":null}}',
+            '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null}}',
             '{"action":{"kind":"propose_fix","command":"unexpected",'
             '"reasoning":"Unapproved fix","cited_event_ids":[7]}}',
         ]
@@ -63,7 +63,7 @@ def test_single_agent_rejects_unseen_evidence_and_unapproved_fixes() -> None:
 
 
 def test_single_agent_enforces_tool_budget() -> None:
-    log_read = '{"action":{"kind":"search_logs","query":"","service":null}}'
+    log_read = '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null}}'
     fake = FakeLLMClient([log_read, log_read])
     tools = AsyncMock()
     tools.search_logs.return_value = []
@@ -81,7 +81,10 @@ def test_single_agent_enforces_tool_budget() -> None:
 def test_failure_keeps_prior_usage_and_shows_the_targets_deploy_lines() -> None:
     failed = CallMetadata("test", attempts=1, input_tokens=10)
     fake = FakeLLMClient(
-        ['{"action":{"kind":"list_deploys","service":"storefront"}}', LLMError("refused", failed)]
+        [
+            '{"action":{"kind":"list_deploys","reason":"Deploy?","service":"storefront"}}',
+            LLMError("refused", failed),
+        ]
     )
     tools = AsyncMock()
     tools.list_deploys.return_value = [
@@ -112,7 +115,7 @@ def test_duplicate_fix_and_metadata_only_evidence_do_not_reach_gate() -> None:
 
     fake = FakeLLMClient(
         [
-            '{"action":{"kind":"search_logs","query":"","service":null}}',
+            '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null}}',
             proposal(8),
             proposal(7),
             proposal(7),
@@ -157,7 +160,11 @@ def test_a_runs_model_replies_and_tool_calls_are_journaled_as_agent_steps() -> N
     usage = CallMetadata("test", attempts=1, input_tokens=5, output_tokens=2)
     fake = FakeLLMClient(
         [
-            LLMResult('{"action":{"kind":"search_logs","query":"pool","service":null}}', usage),
+            LLMResult(
+                '{"action":{"kind":"search_logs","reason":"Look for pool exhaustion",'
+                '"query":"pool","service":null}}',
+                usage,
+            ),
             '{"action":{"kind":"propose_fix","command":"revert_orders_db_config",'
             '"reasoning":"Pool exhaustion","cited_event_ids":[7]}}',
             '{"action":{"kind":"finish","diagnosis":"Orders pool exhaustion"}}',
@@ -171,13 +178,13 @@ def test_a_runs_model_replies_and_tool_calls_are_journaled_as_agent_steps() -> N
     assert result.status == "finished"
     steps = [(s.phase, s.tool, s.summary) for s in recorder.steps]
     assert steps == [
-        ("model_returned", "model", "search_logs"),
+        ("model_returned", "model", "Look for pool exhaustion"),
         ("tool_requested", "search_logs", "query='pool' service=None"),
         ("tool_returned", "search_logs", "1 events"),
-        ("model_returned", "model", "propose_fix"),
+        ("model_returned", "model", "Pool exhaustion"),
         ("tool_requested", "propose_fix", "revert_orders_db_config"),
         ("tool_returned", "propose_fix", "pending"),
-        ("model_returned", "model", "finish"),
+        ("model_returned", "model", "Orders pool exhaustion"),
     ]
     assert {s.run_id for s in recorder.steps} == {42}
     assert [s.sequence for s in recorder.steps] == list(range(1, 8))
@@ -193,7 +200,7 @@ def test_other_tools_are_not_journaled() -> None:
 
 
 def test_the_run_token_budget_stops_the_agent_and_caps_each_reply() -> None:
-    log_read = '{"action":{"kind":"search_logs","query":"","service":null}}'
+    log_read = '{"action":{"kind":"search_logs","reason":"Scan","query":"","service":null}}'
     heavy = CallMetadata("test", attempts=1, input_tokens=80, output_tokens=15)
     fake = FakeLLMClient([LLMResult(log_read, heavy), LLMResult(log_read, heavy)])
     tools = AsyncMock()
