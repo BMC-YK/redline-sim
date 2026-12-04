@@ -3,12 +3,12 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import current_user_id
-from app.db.models import Responder, Run, RunMode, RunStatus, ScenarioSpec
+from app.db.models import Difficulty, Responder, Run, RunMode, RunStatus, ScenarioSpec, Score
 from app.db.session import get_db
 from app.runner import run_lock
 from app.runner.runner import RunnerUnavailable, ScenarioRunner
@@ -79,12 +79,25 @@ class HistoryRun(BaseModel):
     mode: RunMode
     status: RunStatus
     ended_at: datetime
+    difficulty: Difficulty
+    responder_score: float | None
+    trainee_score: float | None
+
+
+class HistorySummary(BaseModel):
+    total: int
+    training: int
+    benchmark: int
+    recovered: int
+    average_trainee_score: float | None
+    average_mitigation_seconds: float | None
 
 
 class RunHistory(BaseModel):
     runs: list[HistoryRun]
     scenarios: list[HistoryScenario]
     has_more: bool
+    summary: HistorySummary
 
 
 @router.get("")
@@ -112,15 +125,16 @@ def list_runs(
         filters.append(Run.mode == mode)
 
     rows = db.execute(
-        select(Run, ScenarioSpec.title)
+        select(Run, ScenarioSpec.title, ScenarioSpec.difficulty, Score)
         .join(ScenarioSpec, ScenarioSpec.id == Run.spec_id)
+        .outerjoin(Score, Score.run_id == Run.id)
         .where(*filters)
         .order_by(Run.ended_at.desc(), Run.id.desc())
         .offset(offset)
         .limit(limit + 1)
     ).all()
     history = []
-    for run, title in rows[:limit]:
+    for run, title, difficulty, score in rows[:limit]:
         assert run.ended_at is not None
         history.append(
             HistoryRun(
@@ -130,6 +144,13 @@ def list_runs(
                 mode=run.mode,
                 status=run.status,
                 ended_at=run.ended_at,
+                difficulty=difficulty,
+                responder_score=score.responder_score if score is not None else None,
+                trainee_score=(
+                    score.trainee_score
+                    if score is not None and run.mode == RunMode.training
+                    else None
+                ),
             )
         )
     options = db.execute(
@@ -139,11 +160,29 @@ def list_runs(
         .distinct()
         .order_by(ScenarioSpec.title, ScenarioSpec.id)
     )
+    summary = db.execute(
+        select(
+            func.count().label("total"),
+            func.count().filter(Run.mode == RunMode.training).label("training"),
+            func.count().filter(Run.mode == RunMode.benchmark).label("benchmark"),
+            func.count().filter(Run.status == RunStatus.recovered).label("recovered"),
+            func.avg(Score.trainee_score)
+            .filter(Run.mode == RunMode.training)
+            .label("average_trainee_score"),
+            func.avg(Score.time_to_mitigate_s)
+            .filter(Run.status == RunStatus.recovered)
+            .label("average_mitigation_seconds"),
+        )
+        .select_from(Run)
+        .outerjoin(Score, Score.run_id == Run.id)
+        .where(*completed)
+    ).mappings().one()
     response.headers["Cache-Control"] = "no-store"
     return RunHistory(
         runs=history,
         scenarios=[HistoryScenario(id=ident, title=title) for ident, title in options],
         has_more=len(rows) > limit,
+        summary=HistorySummary.model_validate(summary),
     )
 
 
