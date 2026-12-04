@@ -59,6 +59,24 @@ test("a tool call is one item, plain tool choices are hidden, and logs group", (
   assert.deepEqual(filterFeed(feed, "log").map((item) => item.kind), ["log"]);
 });
 
+test("an agent's words merge into the tool call they introduce", () => {
+  const feed = buildFeed([
+    step(1, "single_agent", "model_returned", "model", "Checking Orders' errors; the spike started there.", 1),
+    step(2, "single_agent", "tool_requested", "search_logs", "query='pool' service=orders", 2),
+    step(3, "single_agent", "tool_returned", "search_logs", "4 events", 3),
+    step(4, "single_agent", "model_returned", "model", "Orders' pool is exhausted.", 4),
+    step(5, "runbook", "model_returned", "rule", "Orders' database connection pool is exhausted.", 5),
+    step(6, "runbook", "tool_requested", "propose_fix", "revert_orders_db_config", 6),
+  ]);
+  // One item for the read (its words above the call), a hypothesis with no call after it, and
+  // the runbook's rule kept apart from its proposal.
+  assert.deepEqual(feed.map((item) => item.kind), ["tool", "agent", "agent", "tool"]);
+  const read = feed.at(-1);
+  assert.equal(read.note, "Checking Orders' errors; the spike started there.");
+  assert.equal(read.body, "search_logs(query='pool' service=orders) → 4 events");
+  assert.equal(feed[0].note, undefined);
+});
+
 test("agent bars show who is working and who waits on the trainee", () => {
   const steps = [
     step(1, "first_responder", "model_returned", "model", "x", 1),

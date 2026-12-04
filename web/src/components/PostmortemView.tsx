@@ -3,13 +3,29 @@ import ReactMarkdown from "react-markdown";
 import type { Link, Parent, Root, RootContent, Text } from "mdast";
 import { api } from "../api/client";
 import type { components } from "../api/schema";
+import type { Metric } from "../api/sse";
+import { capitalize, clock, formatAny, metricLabel } from "../console/consoleModel";
 
 type Postmortem = components["schemas"]["PostmortemView"];
 
 const citationGroup = /\[((?:(?:event|evidence)[ :#]+|[#^])?[1-9][0-9]{0,18}(?:[ \t]*,[ \t]*#[1-9][0-9]{0,18})*)\]/gi;
 const evidencePrefix = "#postmortem-evidence-";
 
-function linkCitations(ids: ReadonlySet<string>) {
+/**
+ * Citations read as footnotes, [1], [2], numbered in the order they first appear, instead of
+ * the database ids the markdown holds ([#16863]): those mean nothing to a trainee.
+ */
+function citationNumbers(markdown: string, ids: ReadonlySet<string>): Map<string, number> {
+  const numbers = new Map<string, number>();
+  for (const group of markdown.matchAll(citationGroup)) {
+    for (const [id] of (group[1] ?? "").matchAll(/[1-9][0-9]{0,18}/g)) {
+      if (ids.has(id) && !numbers.has(id)) numbers.set(id, numbers.size + 1);
+    }
+  }
+  return numbers;
+}
+
+function linkCitations(numbers: ReadonlyMap<string, number>) {
   return () => (tree: Root) => {
     function visit(parent: Parent) {
       parent.children = parent.children.flatMap<RootContent>((node) => {
@@ -25,23 +41,21 @@ function linkCitations(ids: ReadonlySet<string>) {
         for (const group of node.value.matchAll(citationGroup)) {
           const [, citations] = group;
           if (!citations) continue;
-          const entries = [...citations.matchAll(/[1-9][0-9]{0,18}/g)];
-          for (const entry of entries) {
-            const [id] = entry;
-            if (!ids.has(id)) continue;
-            const single = entries.length === 1;
-            const start = single ? group.index : group.index + 1 + entry.index;
-            const label = single ? group[0] : id;
-            if (start > offset) {
-              parts.push({ type: "text", value: node.value.slice(offset, start) });
-            }
+          const known = [...citations.matchAll(/[1-9][0-9]{0,18}/g)]
+            .map(([id]) => id)
+            .filter((id) => numbers.has(id));
+          if (!known.length) continue;
+          if (group.index > offset) {
+            parts.push({ type: "text", value: node.value.slice(offset, group.index) });
+          }
+          for (const id of known) {
             parts.push({
               type: "link",
               url: `${evidencePrefix}${id}`,
-              children: [{ type: "text", value: label }],
+              children: [{ type: "text", value: `[${numbers.get(id)}]` }],
             });
-            offset = start + label.length;
           }
+          offset = group.index + group[0].length;
         }
         if (!parts.length) return [node];
         if (offset < node.value.length) {
@@ -65,8 +79,9 @@ function requestOptions(runId: number, token: string, signal: AbortSignal) {
 }
 
 /** `scribeOn` is false when this deployment runs without the AI Scribe (no OpenAI key). */
-export default function PostmortemView({ runId, token, scribeOn, number }: {
+export default function PostmortemView({ runId, token, scribeOn, number, startedAt }: {
   runId: number; token: string; scribeOn: boolean | undefined; number: string;
+  startedAt: string; // the run's start, so evidence reads as time into the run
 }) {
   const [postmortem, setPostmortem] = useState<Postmortem | null>();
   const [draft, setDraft] = useState<string>();
@@ -137,6 +152,9 @@ export default function PostmortemView({ runId, token, scribeOn, number }: {
   }
 
   const citation = postmortem?.citations.find(({ id }) => id === citationId);
+  const numbers = postmortem
+    ? citationNumbers(postmortem.markdown, new Set(postmortem.citations.map(({ id }) => id)))
+    : new Map<string, number>();
   return (
     <section className="launcher-panel debrief-section" aria-labelledby="postmortem-heading">
       <div className="postmortem-heading">
@@ -182,13 +200,13 @@ export default function PostmortemView({ runId, token, scribeOn, number }: {
           <div className="postmortem-markdown">
             <ReactMarkdown
               skipHtml
-              remarkPlugins={[linkCitations(new Set(postmortem.citations.map(({ id }) => id)))]}
+              remarkPlugins={[linkCitations(numbers)]}
               components={{
                 a({ href, children }) {
                   const id = href?.startsWith(evidencePrefix) ? href.slice(evidencePrefix.length) : undefined;
                   return id && postmortem.citations.some((item) => item.id === id) ? (
                     <button type="button" className="postmortem-citation"
-                      onClick={() => setCitationId(id)} aria-label={`View evidence ${id}`}>
+                      onClick={() => setCitationId(id)} aria-label={`View evidence ${numbers.get(id) ?? ""}`}>
                       {children}
                     </button>
                   ) : <a href={href}>{children}</a>;
@@ -199,17 +217,27 @@ export default function PostmortemView({ runId, token, scribeOn, number }: {
           {citation && (
             <section className="postmortem-evidence" ref={citationPanel} tabIndex={-1}
               aria-labelledby="postmortem-evidence-heading">
-              <h3 id="postmortem-evidence-heading">Evidence #{citation.id}</h3>
-              <p>{citation.service} · {citation.kind} ·{" "}
+              <h3 id="postmortem-evidence-heading">Evidence {numbers.get(citation.id)}</h3>
+              <p>{capitalize(citation.service)} {citation.kind === "log" ? "Log" : "Metric"} ·{" "}
                 <time dateTime={citation.recorded_at}>
-                  {new Date(citation.recorded_at).toLocaleString()}
+                  {clock(Date.parse(citation.recorded_at), Date.parse(startedAt))} into the run
                 </time>
               </p>
-              <p>{citation.summary}</p>
+              <p>{evidenceText(citation)}</p>
             </section>
           )}
         </>
       ))}
     </section>
   );
+}
+
+/** A metric reads like the console shows it ("Checkout Error Rate: 100%"), not "name: 1.0". */
+function evidenceText(citation: Postmortem["citations"][number]): string {
+  if (citation.kind === "log") return citation.summary;
+  const [name = "", value = ""] = citation.summary.split(": ");
+  const number = Number(value);
+  return Number.isFinite(number) && value !== ""
+    ? `${metricLabel(name)}: ${formatAny(name as Metric, number)}`
+    : citation.summary;
 }

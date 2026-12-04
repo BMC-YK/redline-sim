@@ -74,39 +74,61 @@ def test_draft_schema_is_accepted_by_strict_structured_output() -> None:
 
 def test_markdown_cites_event_ids_after_each_claim() -> None:
     markdown = render_markdown(evidence(), draft())
-    assert markdown.startswith("# Postmortem: Checkout latency\n")
+    assert markdown.startswith("## What Happened\n")  # the Debrief already shows the title
     assert "- Checkout slowed down. [#11]" in markdown
+    assert "- Inventory was slow. [#11]" in markdown  # the root cause joins What Happened
     assert "1. Orders timed out calling inventory. [#11]" in markdown  # duplicate id once
     assert "2. Latency recovered. [#12]" in markdown
-    assert "**Correct fix:** `enable_orders_timeout_fallback`" in markdown
-    assert "## Response\n\n_No supported findings._" in markdown
+    assert "Correct fix" not in markdown  # shown by the Debrief's Answer Key
 
 
-def test_decoy_section_has_explanation_and_evidence_for_each_decoy() -> None:
+def test_decoys_are_one_line_each_in_the_response_with_no_internal_names() -> None:
     markdown = render_markdown(evidence(), draft())
-    decoys = markdown.split("## Decoys", 1)[1].split("## Follow-ups", 1)[0]
-    assert "### Innocent deploy (`d2_innocent_deploy`)" in decoys
-    assert "**Why it was a red herring:** It was unrelated." in decoys
-    assert "- A storefront deploy happened. [#13]" in decoys
+    response = markdown.split("## How the Response Went", 1)[1].split("## Lessons", 1)[0]
+    assert "- **Innocent Deploy:** A storefront deploy happened. [#13]" in response
+    assert "d2_innocent_deploy" not in markdown
+    assert "It was unrelated." not in markdown  # the Debrief explains each decoy
 
 
-def test_decoy_without_notes_still_gets_a_section() -> None:
-    markdown = render_markdown(evidence(), draft(decoys=[]))
-    assert "### Innocent deploy (`d2_innocent_deploy`)" in markdown
-    assert "_No telemetry from this run shows the decoy._" in markdown
+def test_internal_names_the_model_writes_read_as_plain_words() -> None:
+    leaky = Claim(
+        text="The d1_noisy_warnings looked bad, but `rollback_deployment` fixed it.",
+        cited_event_ids=[11],
+    )
+    markdown = render_markdown(
+        evidence(),
+        draft(response=[leaky], follow_ups=["Try disable_leak_and_restart sooner."]),
+    )
+    assert "The Noisy Warnings looked bad, but Rollback Deployment fixed it. [#11]" in markdown
+    assert "- Try Disable Leak and Restart sooner." in markdown
+    for name in ("d1_noisy_warnings", "rollback_deployment", "disable_leak_and_restart"):
+        assert name not in markdown
 
 
-def test_notes_for_decoys_not_in_the_scenario_are_ignored() -> None:
+def test_sections_are_capped_so_the_postmortem_stays_short() -> None:
+    many = [Claim(text=f"Moment {n}.", cited_event_ids=[11]) for n in range(1, 9)]
+    markdown = render_markdown(
+        evidence(), draft(timeline=many, response=many, follow_ups=["One.", "Two.", "Three."])
+    )
+    assert "5. Moment 5." in markdown and "6. Moment 6." not in markdown
+    response = markdown.split("## How the Response Went", 1)[1].split("## Lessons", 1)[0]
+    assert "Moment 3." in response and "Moment 4." not in response
+    assert markdown.endswith("## Lessons\n\n- One.\n- Two.\n")
+
+
+def test_a_decoy_without_notes_adds_nothing_and_made_up_decoys_are_ignored() -> None:
+    assert "Innocent Deploy" not in render_markdown(evidence(), draft(decoys=[]))
     note = DecoyNote(kind="d9_made_up", claims=[Claim(text="Invented.", cited_event_ids=[11])])
     markdown = render_markdown(evidence(decoys=[]), draft(decoys=[note]))
-    assert "This scenario had no decoys." in markdown
     assert "Invented." not in markdown
 
 
-def test_blank_follow_ups_are_dropped() -> None:
+def test_blank_lessons_are_dropped() -> None:
     markdown = render_markdown(evidence(), draft())
-    assert markdown.endswith("## Follow-ups\n\n- Check dependencies before rolling back.\n")
-    assert render_markdown(evidence(), draft(follow_ups=[])).endswith("_None._\n")
+    assert markdown.endswith("## Lessons\n\n- Check dependencies before rolling back.\n")
+    assert render_markdown(evidence(), draft(follow_ups=[])).endswith(
+        "_Nothing the evidence supports._\n"
+    )
 
 
 def test_claims_lists_every_claim_that_needs_a_citation() -> None:

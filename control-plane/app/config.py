@@ -39,3 +39,13 @@ CORS_ORIGINS: list[str] = [
 # {"gpt-5-mini": {"input": 0.25, "cached_input": 0.025, "output": 2.0}}.
 # A model left out still runs; its calls just report no cost. Bad JSON fails at startup.
 LLM_MODEL_RATES: dict[str, ModelRates] = parse_model_rates(os.environ.get("LLM_MODEL_RATES", ""))
+
+# How long one OpenAI call may take, and all its retries together. The team's calls carry
+# bigger prompts than the single agent's, and a reasoning model thinks before answering, so
+# 15 s / 30 s timed them out ("LLM call failed: deadline").
+LLM_ATTEMPT_TIMEOUT_SECONDS = float(os.environ.get("LLM_ATTEMPT_TIMEOUT_SECONDS") or "45")
+LLM_TOTAL_TIMEOUT_SECONDS = float(os.environ.get("LLM_TOTAL_TIMEOUT_SECONDS") or "90")
+# Optional: "minimal", "low", "medium" or "high" for reasoning models; unset sends nothing.
+LLM_REASONING_EFFORT = os.environ.get("LLM_REASONING_EFFORT", "").strip().lower() or None
+if LLM_REASONING_EFFORT not in (None, "minimal", "low", "medium", "high"):
+    raise ValueError("LLM_REASONING_EFFORT must be minimal, low, medium or high")

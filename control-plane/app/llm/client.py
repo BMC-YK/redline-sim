@@ -177,8 +177,12 @@ class OpenAILLMClient:
         api_key: str | None = None,
         rates: Mapping[str, ModelRates] | None = None,
         retry: RetryPolicy = RetryPolicy(),
+        reasoning_effort: str | None = None,
     ) -> None:
         self._owns_sdk = sdk is None
+        # Sent only when set: reasoning models think less (and answer faster) at "low", but a
+        # model without reasoning rejects the parameter.
+        self._reasoning: Any = {"effort": reasoning_effort} if reasoning_effort else omit
         self._sdk = sdk if sdk is not None else AsyncOpenAI(api_key=api_key, max_retries=0)
         self._rates = dict(rates or {})
         self._retry = retry
@@ -309,6 +313,7 @@ class OpenAILLMClient:
                         max_output_tokens=max_output_tokens,
                         store=False,
                         service_tier="default",
+                        reasoning=self._reasoning,
                         text=format_config if format_config is not None else omit,
                     )
                 metadata = CallMetadata(

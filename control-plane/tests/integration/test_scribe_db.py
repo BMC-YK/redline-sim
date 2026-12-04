@@ -230,9 +230,10 @@ def test_scribe_saves_postmortem_once_and_cites_events(sessions: sessionmaker[Se
         markdown = postmortem.markdown
         assert db.scalar(select(func.count()).select_from(Postmortem)) == 1
     assert f"- Checkout slowed down. [#{event_id}]" in markdown
-    assert "### Innocent deploy (`d2_innocent_deploy`)" in markdown
-    assert "### Slow side endpoint (`d3_slow_side_endpoint`)" in markdown
-    assert markdown.count("_No telemetry from this run shows the decoy._") == 2
+    # A short recap: the Debrief shows the decoys' explanations, and internal names never show.
+    assert markdown.startswith("## What Happened")
+    for name in ("d2_innocent_deploy", "d3_slow_side_endpoint", "Postmortem:", "Correct fix"):
+        assert name not in markdown
 
 
 def test_scribe_does_not_save_a_draft_citing_events_it_was_not_given(
