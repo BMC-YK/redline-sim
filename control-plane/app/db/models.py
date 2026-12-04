@@ -157,6 +157,11 @@ class ScenarioSpec(Base):
     source: Mapped[SpecSource] = mapped_column(Enum(SpecSource, name="spec_source"))
     validated: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # What generating it cost (US-08), for specs the Red Director made; all attempts summed.
+    generation_model: Mapped[str | None] = mapped_column(String(100))
+    generation_input_tokens: Mapped[int | None]
+    generation_output_tokens: Mapped[int | None]
+    generation_cost_usd: Mapped[Decimal | None] = mapped_column(MONEY)
 
     runs: Mapped[list["Run"]] = relationship(back_populates="spec")
 
@@ -417,5 +422,10 @@ class Postmortem(Base):
     generated_at: Mapped[datetime] = mapped_column(server_default=func.now())
     edited_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     edited_at: Mapped[datetime | None]
+    # What writing it cost (US-08); every Scribe attempt summed, including a regeneration.
+    model: Mapped[str | None] = mapped_column(String(100))
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    cost_usd: Mapped[Decimal | None] = mapped_column(MONEY)
 
     run: Mapped[Run] = relationship(back_populates="postmortem")

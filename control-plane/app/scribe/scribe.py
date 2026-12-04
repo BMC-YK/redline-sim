@@ -2,15 +2,17 @@
 
 It reads the run's evidence (telemetry, proposed fixes and decisions, the responder's steps,
 the score and the answer key), asks the LLM for claims that each cite telemetry event ids,
-renders them as markdown with a section on the decoys, and saves the result to
-``postmortems``. Claims use the same shape as ``citation_verifier.PostmortemClaim``
-(``text`` and ``cited_event_ids``), so the citation check (RL-63) can wrap ``draft``.
+renders them as markdown, and saves the result to ``postmortems`` with what it cost (US-08).
+The citation check (RL-63, FR-12) rejects a draft with an uncited claim or an id that wasn't
+in the evidence, and the Scribe regenerates once, told exactly which claims failed.
 """
 
 import json
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -31,10 +33,12 @@ from app.db.models import (
     Telemetry,
     TelemetryKind,
 )
-from app.llm.client import LLMClient
+from app.llm.client import CallMetadata, LLMClient, LLMError
 from app.scenarios.spec import EXPECTED_FIXES, AnswerKey
 
 PROMPT = Path(__file__).with_name("prompts") / "scribe.md"
+log = logging.getLogger(__name__)
+MAX_ATTEMPTS = 2  # the first draft, plus one regeneration (FR-12)
 MAX_EVENTS = 200  # distinct events sent to the LLM; repeats of a log line are collapsed
 MAX_STEPS = 100
 NOTABLE_LEVELS = ("warning", "error")
@@ -279,9 +283,11 @@ def _score_view(score: Score | None) -> dict[str, Any] | None:
     return {name: getattr(score, name) for name in fields if getattr(score, name) is not None}
 
 
-def build_prompt(evidence: Evidence) -> str:
+def build_prompt(evidence: Evidence, problems: list[str] | None = None) -> str:
     return json.dumps(
         {
+            # Set on the regeneration: what the citation check rejected in the first draft.
+            "problems_with_your_last_draft": problems or [],
             "scenario": {
                 "title": evidence.title,
                 "alert_text": evidence.alert_text,
@@ -392,6 +398,17 @@ def _citations(claim: Claim) -> str:
 # ------------------------------------------------------------ the agent
 
 
+def log_usage(run_id: int, calls: list[CallMetadata]) -> None:
+    """A postmortem that wasn't saved still cost something (US-08): log it."""
+    costs = [c.estimated_cost_usd for c in calls if c.estimated_cost_usd is not None]
+    log.warning(
+        "Postmortem for run %s not saved after %s call(s); cost $%s",
+        run_id,
+        len(calls),
+        sum(costs, Decimal(0)) if costs else "unknown",
+    )
+
+
 class Scribe:
     def __init__(
         self,
@@ -406,16 +423,18 @@ class Scribe:
         self.model = model
         self.max_output_tokens = max_output_tokens
 
-    async def draft(self, evidence: Evidence) -> PostmortemDraft:
+    async def draft(
+        self, evidence: Evidence, problems: list[str] | None = None
+    ) -> tuple[PostmortemDraft, CallMetadata]:
         """One LLM call. Raises ``LLMError`` if the model fails or returns invalid output."""
         result = await self.llm.generate_structured(
-            build_prompt(evidence),
+            build_prompt(evidence, problems),
             PostmortemDraft,
             model=self.model,
             max_output_tokens=self.max_output_tokens,
             instructions=PROMPT.read_text(encoding="utf-8"),
         )
-        return result.output
+        return result.output, result.metadata
 
     async def write(self, run_id: int) -> int:
         """Write and save the run's postmortem; return its id. Safe to repeat: a run that
@@ -426,11 +445,22 @@ class Scribe:
         if existing is not None:
             return existing
         evidence = await run_in_threadpool(self._gather, run_id)
-        draft = await self.draft(evidence)
-        problems = citation_problems(draft, evidence.event_ids)
-        if problems:
-            raise InvalidCitations(problems)
-        return await run_in_threadpool(self._save, run_id, render_markdown(evidence, draft))
+        calls: list[CallMetadata] = []
+        problems: list[str] = []
+        for _ in range(MAX_ATTEMPTS):
+            try:
+                draft, metadata = await self.draft(evidence, problems)
+            except LLMError as error:
+                calls.append(error.metadata)
+                log_usage(run_id, calls)
+                raise
+            calls.append(metadata)
+            problems = citation_problems(draft, evidence.event_ids)
+            if not problems:
+                markdown = render_markdown(evidence, draft)
+                return await run_in_threadpool(self._save, run_id, markdown, calls)
+        log_usage(run_id, calls)
+        raise InvalidCitations(problems)
 
     def _existing(self, run_id: int) -> int | None:
         with self.sessions() as db:
@@ -440,10 +470,18 @@ class Scribe:
         with self.sessions() as db:
             return gather_evidence(db, run_id)
 
-    def _save(self, run_id: int, markdown: str) -> int:
+    def _save(self, run_id: int, markdown: str, calls: list[CallMetadata]) -> int:
+        costs = [c.estimated_cost_usd for c in calls if c.estimated_cost_usd is not None]
         try:
             with self.sessions.begin() as db:
-                postmortem = Postmortem(run_id=run_id, markdown=markdown)
+                postmortem = Postmortem(
+                    run_id=run_id,
+                    markdown=markdown,
+                    model=next((c.model for c in reversed(calls) if c.model), self.model),
+                    input_tokens=sum(c.input_tokens or 0 for c in calls),
+                    output_tokens=sum(c.output_tokens or 0 for c in calls),
+                    cost_usd=sum(costs, Decimal(0)) if costs else None,
+                )
                 db.add(postmortem)
                 db.flush()
                 return postmortem.id

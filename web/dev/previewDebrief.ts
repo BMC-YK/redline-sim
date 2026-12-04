@@ -237,6 +237,7 @@ export function pastReport(run: PastRun): Json {
       responder_score: run.responder_score,
     },
     trainee_score: training ? run.trainee_score : null,
+    postmortem_cost_usd: run.id === 907 ? "0.0011" : null,
     tool_calls_cap: run.responder === "multi" ? 26 : 10,
     grading_pending: false,
     trainee_decisions: training ? details.decisions.map((decision, index) => ({

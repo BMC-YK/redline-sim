@@ -390,6 +390,17 @@ export function launcherPreview(): Plugin {
           let match: RegExpMatchArray | null;
 
           if (method === "GET" && path === "/api/scenarios") return send(response, 200, scenarios);
+          if (method === "POST" && path === "/api/scenarios/generate") {
+            // A stand-in for the Red Director: a new symptom-titled scenario after a short wait.
+            const body = await readJson(request);
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            const made = {
+              id: 100 + scenarios.length, title: `Checkout Wobbles #${scenarios.length - 2}`,
+              difficulty: String(body.difficulty ?? "medium"), generated: true,
+            };
+            scenarios.push(made);
+            return send(response, 201, made);
+          }
           if (method === "GET" && path === "/api/runs/responders") return send(response, 200, ["single", "multi", "runbook"]);
           if (method === "GET" && path === "/api/runs") return send(response, 200, historyPage([...pastRuns, ...finishedRuns()], query));
           if (method === "GET" && path === "/api/runs/active") return send(response, 200, activeRun === null ? null : { id: activeRun });

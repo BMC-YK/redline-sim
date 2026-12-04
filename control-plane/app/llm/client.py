@@ -400,18 +400,33 @@ class OpenAILLMClient:
     def _parse_structured[T: BaseModel](
         parts: list[str], metadata: CallMetadata, schema: type[T]
     ) -> T:
-        if len(parts) != 1 or not parts[0].strip():
-            raise LLMError("invalid_output", metadata)
-        try:
-            return schema.model_validate_json(parts[0], strict=True)
-        except ValidationError:
-            raise LLMError("invalid_output", metadata) from None
+        # Usually one part. If a model splits its reply, the answer is the last part that fits
+        # the schema (or all of them joined); the reply's text is never logged.
+        candidates = [*reversed(parts), "".join(parts)] if len(parts) > 1 else parts
+        problem = "no text"
+        for candidate in candidates:
+            if not candidate.strip():
+                continue
+            try:
+                return schema.model_validate_json(candidate, strict=True)
+            except ValidationError as error:
+                first = error.errors()[0]
+                problem = f"{first['type']} at {'.'.join(map(str, first['loc'])) or 'root'}"
+        log.warning(
+            "LLM reply did not match %s: parts=%d problem=%s output_tokens=%s",
+            schema.__name__,
+            len(parts),
+            problem,
+            metadata.output_tokens,
+        )
+        raise LLMError("invalid_output", metadata)
 
     @staticmethod
     def _completed_text(response: Response, metadata: CallMetadata) -> list[str]:
         parts: list[str] = []
         for item in response.output:
-            if item.type != "message":
+            # GPT-5 models may send a "commentary" preamble before the "final_answer" message.
+            if item.type != "message" or getattr(item, "phase", None) == "commentary":
                 continue
             for content in item.content:
                 if content.type == "refusal":

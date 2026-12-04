@@ -145,12 +145,13 @@ def test_claims_lists_every_claim_that_needs_a_citation() -> None:
 def test_draft_sends_the_run_record_and_instructions_to_the_llm() -> None:
     llm = FakeLLMClient([draft().model_dump_json()])
     scribe = Scribe(llm, sessions=None, model="test-model")  # type: ignore[arg-type]
-    result = asyncio.run(scribe.draft(evidence()))
-    assert result == draft()
+    result, metadata = asyncio.run(scribe.draft(evidence()))
+    assert result == draft() and metadata.model == "test-model"
     [call] = llm.calls
     assert call.model == "test-model" and call.schema is PostmortemDraft
     assert call.instructions is not None and "cited_event_ids" in call.instructions
     sent = json.loads(call.prompt)
+    assert sent["problems_with_your_last_draft"] == []
     assert sent["scenario"]["true_cause"] == "Inventory answers slowly."
     assert sent["scenario"]["decoys"] == [
         {"kind": "d2_innocent_deploy", "why_misleading": "It was unrelated."}

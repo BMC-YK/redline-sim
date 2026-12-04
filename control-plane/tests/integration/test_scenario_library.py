@@ -99,7 +99,12 @@ def test_import_and_public_list(sessions: sessionmaker[Session], tmp_path: Path)
                 rows = db.scalars(select(ScenarioSpec).order_by(ScenarioSpec.id)).all()
                 assert len(rows) == 5
                 public = [
-                    {"id": row.id, "title": row.title, "difficulty": row.difficulty.value}
+                    {
+                        "id": row.id,
+                        "title": row.title,
+                        "difficulty": row.difficulty.value,
+                        "generated": False,
+                    }
                     for row in rows
                 ]
                 for row in rows:
@@ -124,7 +129,8 @@ def test_import_and_public_list(sessions: sessionmaker[Session], tmp_path: Path)
             properties = client.get("/openapi.json").json()["components"]["schemas"][
                 "ScenarioSummary"
             ]["properties"]
-            assert set(properties) == {"id", "title", "difficulty"}
+            # Never anything from the answer key; "generated" only says who made it.
+            assert set(properties) == {"id", "title", "difficulty", "generated"}
 
             original = (SPEC_DIRECTORY / "f1_db_failure.yaml").read_text(encoding="utf-8")
             (tmp_path / "new.yaml").write_text(
@@ -164,12 +170,19 @@ def test_generated_scenario_is_saved_and_returns_only_summary(
 
     from app.api.auth import current_user_id
     from app.api.scenarios import get_director_client
-    from app.db.models import Difficulty
     from app.llm.fake_client import FakeLLMClient
-    from app.red_director.director import scenario_choices
 
-    choice, expected = next(iter(scenario_choices(Difficulty.hard).items()))
-    fake = FakeLLMClient([json.dumps({"choice": choice})])
+    draft = {
+        "title": "Checkout Grinds to a Halt",
+        "alert_text": "Checkout latency rose above its threshold.",
+        "learning_goal": "Trace slow checkouts to a slow downstream service.",
+        "true_cause": "Inventory answers slowly, so Orders waits on it.",
+        "fault_kind": "f4_slow_dependency",
+        "delay_ms": 3000,
+        "leak_kib_per_request": None,
+        "decoys": [],
+    }
+    fake = FakeLLMClient([json.dumps(draft)])
 
     def override_db() -> Iterator[Session]:
         with sessions() as db:
@@ -181,16 +194,32 @@ def test_generated_scenario_is_saved_and_returns_only_summary(
     monkeypatch.setitem(app.dependency_overrides, get_director_client, lambda: fake)
 
     with TestClient(app) as client:
-        response = client.post("/scenarios/generate", json={"difficulty": "hard"})
+        response = client.post("/scenarios/generate", json={"difficulty": "easy"})
+        listed = client.get("/scenarios").json()
     assert response.status_code == 201
     summary = response.json()
-    assert summary == {"id": summary["id"], "title": expected.title, "difficulty": "hard"}
+    assert summary == {
+        "id": summary["id"],
+        "title": "Checkout Grinds to a Halt",
+        "difficulty": "easy",
+        "generated": True,
+    }
+    assert {
+        "id": summary["id"],
+        "title": "Checkout Grinds to a Halt",
+        "difficulty": "easy",
+        "generated": True,
+    } in listed  # no answer key in the library either
 
     with sessions() as db:
         saved = db.get(ScenarioSpec, summary["id"])
         assert saved is not None
         assert saved.source is SpecSource.generated
         assert saved.validated is True
-        assert saved.fault == expected.fault.model_dump(mode="json")
-        assert saved.decoys == [decoy.model_dump(mode="json") for decoy in expected.decoys]
-        assert saved.answer_key == expected.answer_key.model_dump(mode="json")
+        assert saved.fault == {"kind": "f4_slow_dependency", "delay_ms": 3000}
+        assert saved.decoys == []
+        assert saved.answer_key == {
+            "true_cause": "Inventory answers slowly, so Orders waits on it.",
+            "correct_fix": "enable_orders_timeout_fallback",
+            "decoy_explanations": {},
+        }

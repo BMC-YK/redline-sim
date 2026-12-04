@@ -8,6 +8,7 @@ export type Scenario = {
   id: number;
   title: string;
   difficulty: Difficulty;
+  generated?: boolean; // made by the Red Director rather than curated
 };
 
 type StartRun = {
@@ -62,7 +63,25 @@ export async function listScenarios(signal: AbortSignal, token?: string): Promis
   if (!Array.isArray(data) || !data.every(isScenario)) {
     throw new Error("Invalid scenario list");
   }
-  return data.map(({ id, title, difficulty }) => ({ id, title, difficulty }));
+  return data.map(({ id, title, difficulty, generated }) => ({
+    id, title, difficulty, generated: generated === true,
+  }));
+}
+
+/** POST /scenarios/generate: the Red Director builds and validates a new scenario (US-11). */
+export async function generateScenario(
+  difficulty: Difficulty, signal: AbortSignal, token?: string,
+): Promise<Scenario> {
+  const response = await request("/scenarios/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...bearer(token) },
+    body: JSON.stringify({ difficulty }),
+    redirect: "error",
+    signal,
+  });
+  const data: unknown = await response.json();
+  if (!isScenario(data)) throw new Error("Invalid generated scenario");
+  return { id: data.id, title: data.title, difficulty: data.difficulty, generated: true };
 }
 
 const RESPONDERS: readonly Responder[] = ["single", "multi", "runbook"];

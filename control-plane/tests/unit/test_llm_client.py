@@ -451,3 +451,70 @@ def test_a_failed_call_is_logged_at_warning_with_its_kind(
     assert any("status=incomplete" in message for message in warnings)
     assert any("LLM reply incomplete" in message for message in warnings)
     assert "private" not in caplog.text
+
+
+def two_messages(first: dict[str, object], second: dict[str, object]) -> httpx2.Response:
+    """A reply with two assistant messages (GPT-5 models may send a preamble first)."""
+    base = response()
+    body = base.json()
+    body["output"] = [
+        {
+            "id": f"msg_{n}",
+            "type": "message",
+            "role": "assistant",
+            "status": "completed",
+            "content": [{"type": "output_text", "text": item.pop("text"), "annotations": []}],
+            **item,
+        }
+        for n, item in enumerate((dict(first), dict(second)))
+    ]
+    return httpx2.Response(200, headers=base.headers, json=body)
+
+
+def test_a_commentary_preamble_is_not_part_of_the_structured_reply() -> None:
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        return two_messages(
+            {"text": "Let me check the logs first.", "phase": "commentary"},
+            {"text": '{"count":3}', "phase": "final_answer"},
+        )
+
+    async def verify() -> None:
+        async with client_for(handle) as client:
+            result = await client.generate_structured(
+                "x", Count, model="test", max_output_tokens=32
+            )
+            assert result.output == Count(count=3)
+
+    asyncio.run(verify())
+
+
+def test_a_split_reply_uses_the_part_that_fits_the_schema() -> None:
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        return two_messages({"text": "Checking."}, {"text": '{"count":3}'})
+
+    async def verify() -> None:
+        async with client_for(handle) as client:
+            result = await client.generate_structured(
+                "x", Count, model="test", max_output_tokens=32
+            )
+            assert result.output == Count(count=3)
+
+    asyncio.run(verify())
+
+
+def test_a_reply_that_fits_no_schema_logs_why_without_its_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        return response('{"count":"private"}')
+
+    async def verify() -> None:
+        async with client_for(handle) as client:
+            with pytest.raises(LLMError, match="invalid_output"):
+                await client.generate_structured("x", Count, model="test", max_output_tokens=32)
+
+    with caplog.at_level(logging.WARNING, logger="app.llm.client"):
+        asyncio.run(verify())
+    assert "LLM reply did not match Count: parts=1 problem=int_type at count" in caplog.text
+    assert "status=invalid_output" in caplog.text
+    assert "private" not in caplog.text

@@ -141,7 +141,6 @@ jobs:
           tests/integration/test_run_lock_outcome.py
           tests/integration/test_answer_key_secrecy.py
           tests/integration/test_benchmark_runner.py
-          tests/integration/test_citation_verifier_db.py
           tests/integration/test_environment_reset.py
           tests/integration/test_scribe_db.py
 

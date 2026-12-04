@@ -4,6 +4,7 @@ import { isLauncherPreview } from "../api/client";
 import {
   LauncherRequestError,
   findActiveRun,
+  generateScenario,
   listResponders,
   listScenarios,
   resetEnvironment,
@@ -25,6 +26,12 @@ const responders: { value: Responder; title: string; detail: string; tag: string
   { value: "single", title: "Single Agent", detail: "One AI agent handles the incident", tag: "01" },
   { value: "runbook", title: "Runbook Bot", detail: "No AI · Fixed runbook steps", tag: "RB" },
 ];
+
+const GENERATE_ERRORS: Record<number, string> = {
+  502: "Couldn’t generate a valid scenario. Try again.",
+  503: "Scenario generation isn’t available on this deployment.",
+  504: "Generating took too long. Try again.",
+};
 
 // The list shows this many scenarios until "View all" is chosen.
 const SHORT_LIST = 5;
@@ -62,6 +69,9 @@ export default function Launcher() {
   const [available, setAvailable] = useState<Responder[] | null>(null);
   const [operation, setOperation] = useState<Operation | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; error: boolean } | null>(null);
+  const [genDifficulty, setGenDifficulty] = useState<Scenario["difficulty"]>("medium");
+  const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
   const pending = useRef<AbortController | null>(null);
   const scenariosHeading = useRef<HTMLHeadingElement>(null);
 
@@ -112,6 +122,28 @@ export default function Launcher() {
       });
     return () => controller.abort();
   }, [userId, canRun]);
+
+  // The Red Director (US-11) needs the OpenAI key, like the AI responders.
+  const canGenerate = available === null || available.includes("single");
+
+  async function generate() {
+    if (generating) return;
+    setGenerating(true);
+    setGenError(null);
+    try {
+      const made = await generateScenario(genDifficulty, AbortSignal.timeout(30000), tokenRef.current);
+      setList((current) => current.status === "ready"
+        ? { status: "ready", scenarios: [...current.scenarios, made] }
+        : current);
+      setScenarioId(made.id);
+      setShowAll(true);
+    } catch (error) {
+      const status = error instanceof LauncherRequestError ? error.status : 0;
+      setGenError(GENERATE_ERRORS[status] ?? "Couldn’t generate a scenario. Try again.");
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   useEffect(() => {
     setOperation(null);
@@ -241,6 +273,7 @@ export default function Launcher() {
                   </span>
                   <span className="scenario-main">
                     <b>{scenario.title}</b>
+                    {scenario.generated && <small className="generated-tag">Generated</small>}
                   </span>
                   <span className={`difficulty ${scenario.difficulty}`}>{scenario.difficulty}</span>
                 </label>
@@ -251,15 +284,32 @@ export default function Launcher() {
             <span className="generate-icon" aria-hidden="true"><Icon name="plus" /></span>
             <span>
               <b id="generate-heading">Generate a New Scenario</b>
-              <small>Coming soon. Pick a difficulty and the Red Director builds one.</small>
+              <small>
+                {generating ? "The Red Director is building one…"
+                  : !canGenerate ? "Unavailable: needs an OpenAI key"
+                  : "Pick a difficulty and the Red Director builds one."}
+              </small>
             </span>
-            <select aria-labelledby="generate-heading" defaultValue="medium" disabled>
+            <select
+              aria-labelledby="generate-heading"
+              value={genDifficulty}
+              disabled={!canGenerate || generating || busy}
+              onChange={(event) => setGenDifficulty(event.target.value as Scenario["difficulty"])}
+            >
               <option value="easy">Easy</option>
               <option value="medium">Medium</option>
               <option value="hard">Hard</option>
             </select>
-            <button type="button" className="secondary" disabled>Generate</button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={!canGenerate || generating || busy}
+              onClick={() => void generate()}
+            >
+              {generating ? "Generating…" : "Generate"}
+            </button>
           </div>
+          {genError && <p className="generate-error" role="alert">{genError}</p>}
         </section>
         <aside className="drill-config" aria-labelledby="config-heading">
           <div className="config-head">
