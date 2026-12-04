@@ -23,6 +23,20 @@ npm run dev
 
 Open the URL printed by Vite. Launcher calls `GET /api/health`. The development proxy forwards it to `GET /health` on port 8000. Stop the control plane to see the failure state, then restart it and choose Retry.
 
+### Google sign-in
+
+Enable the Google sign-in provider in Firebase Authentication and authorize the web host you use
+(`localhost` for local development). Add the public Firebase web configuration to `web/.env.local`
+as `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, and `VITE_FIREBASE_PROJECT_ID`.
+Run the local control plane with `FIREBASE_PROJECT_ID` set to that same project and Application
+Default Credentials available to the server process. Open **Sign-In** and use **Sign in with
+Google**, then open **Run History** to check your session.
+
+The deployed frontend reads Firebase Hosting's same-origin `/__/firebase/init.json`. The Cloud
+Run workflow supplies the project ID and Cloud Run provides credentials through its service
+account. Enable the Google provider and confirm the Hosting domain is authorized before
+testing production sign-in.
+
 ### Launcher preview
 
 From `web/`, run `npm run dev:preview` to try the Launcher without a control plane. This opt-in Vite development mode serves fixture scenarios and simulates Start and Reset on the same origin, regardless of `VITE_API_BASE_URL`. Normal development uses the backend proxy. Production builds and `vite preview` serve no Launcher fixtures.
