@@ -250,7 +250,10 @@ class AgentLoop:
                     )
                 except LLMError as error:
                     usage(error.metadata)
-                    await record("model_error", error.metadata, error=error.kind)
+                    # The kind is the summary, so the Live Console can say what went wrong.
+                    await record(
+                        "model_error", error.metadata, summary=error.kind, error=error.kind
+                    )
                     return limit() or "llm_error"
                 known_usage = usage(response.metadata)
                 reply = response.output

@@ -169,3 +169,15 @@ test("the runbook reads Done and says so when none of its rules match", () => {
   const item = buildFeed(steps).find((entry) => entry.kind === "agent");
   assert.equal(item?.title, "Runbook Bot found no matching rule");
 });
+
+test("the agent loop's bookkeeping is hidden and a failed model call says why", () => {
+  const feed = buildFeed([
+    step(1, "investigator", "started", "", "started", 1),
+    step(2, "investigator", "model_requested", "", "model_requested", 2),
+    step(3, "investigator", "model_error", "", "incomplete", 3),
+    step(4, "investigator", "stopped", "", "stopped", 4),
+  ]);
+  assert.deepEqual(feed.map((item) => [item.title, item.body]), [
+    ["Investigator's model call failed", "The reply was cut off before it finished."],
+  ]);
+});
