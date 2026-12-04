@@ -12,9 +12,9 @@ type Mode = components["schemas"]["RunMode"];
 
 const pageSize = 25;
 const responders: Record<Responder, string> = {
-  runbook: "Runbook",
+  runbook: "Runbook bot",
   single: "Single agent",
-  multi: "Multi-agent",
+  multi: "3-agent team",
 };
 const modes: Record<Mode, string> = { training: "Training", benchmark: "Benchmark" };
 const modeFilters = [
@@ -24,6 +24,8 @@ const modeFilters = [
 ] as const;
 const scoreFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const percentFormat = new Intl.NumberFormat(undefined, { style: "percent" });
+
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
 function scoreLabel(score: number | null | undefined) {
   return score == null ? "—" : scoreFormat.format(score);
@@ -45,13 +47,13 @@ function HistorySummary({ summary }: { summary?: History["summary"] }) {
         <dd>{summary ? `${summary.recovered} of ${summary.total} runs` : "All completed runs"}</dd>
       </div>
       <div>
-        <dt>Average trainee score</dt>
-        <dd>{scoreLabel(summary?.average_trainee_score)}</dd><dd>Scored training runs</dd>
+        <dt>Avg trainee score</dt>
+        <dd>{scoreLabel(summary?.average_trainee_score)}</dd><dd>Training runs only</dd>
       </div>
       <div>
-        <dt>Average time to mitigate</dt>
+        <dt>Avg time to mitigate</dt>
         <dd className="mono">{durationLabel(summary?.average_mitigation_seconds)}</dd>
-        <dd>Recovered runs with a recorded time</dd>
+        <dd>Across recovered runs</dd>
       </div>
     </dl>
   );
@@ -124,26 +126,20 @@ function HistoryWorkspace({ token }: { token: string }) {
           ))}
         </div>
         <div className="history-selects" role="group" aria-label="Run history filters">
-          <label>
-            Scenario
-            <select value={scenario} onChange={({ target }) => {
-              setScenario(target.value);
-              setPage(0);
-            }}>
-              <option value="">All scenarios</option>
-              {options.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
-            </select>
-          </label>
-          <label>
-            Responder
-            <select value={responder} onChange={({ target }) => {
-              setResponder(target.value as Responder | "");
-              setPage(0);
-            }}>
-              <option value="">All responders</option>
-              {Object.entries(responders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-            </select>
-          </label>
+          <select aria-label="Scenario" value={scenario} onChange={({ target }) => {
+            setScenario(target.value);
+            setPage(0);
+          }}>
+            <option value="">Scenario</option>
+            {options.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
+          </select>
+          <select aria-label="Responder" value={responder} onChange={({ target }) => {
+            setResponder(target.value as Responder | "");
+            setPage(0);
+          }}>
+            <option value="">Responder</option>
+            {Object.entries(responders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
         </div>
       </div>
 
@@ -168,28 +164,28 @@ function HistoryWorkspace({ token }: { token: string }) {
               <table aria-label="Completed run history">
                 <thead>
                   <tr>
-                    <th scope="col">Finished</th>
+                    <th scope="col">Date</th>
                     <th scope="col">Scenario</th>
                     <th scope="col">Level</th>
                     <th scope="col">Responder</th>
                     <th scope="col">Mode</th>
                     <th scope="col">Outcome</th>
-                    <th scope="col">Responder score</th>
+                    <th scope="col">Agents score</th>
                     <th scope="col">Your score</th>
-                    <th scope="col">Debrief</th>
+                    <th scope="col">Open</th>
                   </tr>
                 </thead>
                 <tbody>
                   {history.runs.map((run) => (
                     <tr key={run.id}>
-                      <td className="mono"><time dateTime={run.ended_at}>{new Date(run.ended_at).toLocaleString()}</time></td>
+                      <td className="mono history-date"><time dateTime={run.ended_at}>{dateFormat.format(new Date(run.ended_at))}</time></td>
                       <th scope="row">{run.scenario.title}</th>
                       <td><span className={`difficulty ${run.difficulty}`}>{run.difficulty}</span></td>
                       <td>{responders[run.responder]}</td>
-                      <td>{modes[run.mode]}</td>
+                      <td><span className="history-mode" data-mode={run.mode}>{modes[run.mode]}</span></td>
                       <td><span className="history-outcome" data-outcome={run.status}>{run.status.replaceAll("_", " ")}</span></td>
-                      <td>{scoreLabel(run.responder_score)}</td>
-                      <td>{scoreLabel(run.trainee_score)}</td>
+                      <td className="history-score">{scoreLabel(run.responder_score)}</td>
+                      <td className="history-score">{scoreLabel(run.trainee_score)}</td>
                       <td><Link to={`/runs/${run.id}/debrief`} aria-label={`Open debrief for run ${run.id}`}>Open <Icon name="arrow" /></Link></td>
                     </tr>
                   ))}
@@ -220,10 +216,11 @@ export default function RunHistory() {
     <section className="ds history-page">
       <div className="page-title">
         <div>
-          <h1>Run History</h1>
-          <p>Review past drills and revisit their debriefs.</p>
+          <span className="eyebrow">PERFORMANCE ARCHIVE</span>
+          <h1>Run history</h1>
+          <p>Review decisions, track improvement, and revisit every incident.</p>
         </div>
-        <Link className="secondary" to="/">Back to Launcher</Link>
+        <Link className="secondary" to="/"><span aria-hidden="true">←</span> Back to launcher</Link>
       </div>
       {session ? <HistoryWorkspace key={session.uid} token={session.token} /> : (
         <p><Link to="/sign-in">Sign in</Link> to see your completed runs.</p>
