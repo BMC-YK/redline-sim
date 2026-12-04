@@ -272,6 +272,22 @@ function addStep(
   // so the feed doesn't read like every thought is said twice.
   const thought = thoughts.get(event.agent);
   thoughts.delete(event.agent);
+  // The agent loop's bookkeeping (started, model_requested, stopped) isn't something the agent
+  // said; a failed model call is shown as what it is.
+  if (LOOP_PHASES.has(event.phase)) return;
+  if (event.phase === "model_error") {
+    items.push({
+      key: `step-${event.step_id}`,
+      kind: "agent",
+      at,
+      title: `${who}'s model call failed`,
+      body: MODEL_ERRORS[summary] ?? "The model call failed.",
+      mono: false,
+      count: 1,
+      eventIds: [],
+    });
+    return;
+  }
   if (event.phase === "tool_requested") {
     if (thought) items.splice(items.indexOf(thought), 1);
     const item: FeedItem = {
@@ -310,6 +326,16 @@ function addStep(
     if (event.tool === "model") thoughts.set(event.agent, item);
   }
 }
+
+const LOOP_PHASES = new Set(["started", "model_requested", "stopped"]);
+const MODEL_ERRORS: Record<string, string> = {
+  incomplete: "The reply was cut off before it finished.",
+  deadline: "No reply came in time.",
+  provider: "OpenAI returned an error.",
+  refused: "The model refused to answer.",
+  invalid_output: "The reply didn't match the expected format.",
+  configuration: "The model isn't configured correctly.",
+};
 
 export function filterFeed(items: readonly FeedItem[], tab: FeedKind | "all"): FeedItem[] {
   return items.filter((item) => (tab === "all" ? item.kind !== "log" : item.kind === tab));

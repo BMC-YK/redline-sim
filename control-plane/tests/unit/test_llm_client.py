@@ -430,3 +430,24 @@ def test_model_rates_come_from_json() -> None:
 def test_bad_model_rates_are_rejected(raw: str) -> None:
     with pytest.raises(ValueError):
         parse_model_rates(raw)
+
+
+def test_a_failed_call_is_logged_at_warning_with_its_kind(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Cloud Run drops INFO, so a failure must log at WARNING to be diagnosable."""
+
+    async def handle(request: httpx2.Request) -> httpx2.Response:
+        return response('{"detail":', status="incomplete")
+
+    async def verify() -> None:
+        async with client_for(handle) as client:
+            with pytest.raises(LLMError):
+                await client.generate_text("private prompt", model="test", max_output_tokens=90)
+
+    with caplog.at_level(logging.WARNING, logger="app.llm.client"):
+        asyncio.run(verify())
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("status=incomplete" in message for message in warnings)
+    assert any("LLM reply incomplete" in message for message in warnings)
+    assert "private" not in caplog.text

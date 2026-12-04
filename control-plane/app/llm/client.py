@@ -265,7 +265,9 @@ class OpenAILLMClient:
             status = "cancelled"
             raise
         finally:
-            log.info(
+            # Failures at WARNING so they show in Cloud Run's logs (INFO doesn't).
+            log.log(
+                logging.INFO if status == "completed" else logging.WARNING,
                 "LLM status=%s model=%s attempts=%d request_id=%s elapsed_ms=%.1f "
                 "input_tokens=%s cached_input_tokens=%s output_tokens=%s estimated_cost_usd=%s "
                 "earlier_attempt_may_be_billable=%s",
@@ -344,6 +346,15 @@ class OpenAILLMClient:
             except APIError as error:
                 if isinstance(error, APITimeoutError):
                     failure = "deadline"
+                if isinstance(error, APIStatusError):
+                    # OpenAI's own classification, never its message (it can quote the prompt).
+                    log.warning(
+                        "LLM provider error: http_status=%s code=%s type=%s param=%s",
+                        error.status_code,
+                        error.code,
+                        error.type,
+                        error.param,
+                    )
                 request_id = error.request_id if isinstance(error, APIStatusError) else None
                 may_be_billable |= isinstance(error, APIConnectionError) or (
                     isinstance(error, APIStatusError)
@@ -410,6 +421,12 @@ class OpenAILLMClient:
                         raise LLMError("invalid_output", metadata)
                     parts.append(content.text)
         if response.status == "incomplete" or response.incomplete_details is not None:
+            details = response.incomplete_details
+            log.warning(
+                "LLM reply incomplete: reason=%s output_tokens=%s",
+                details.reason if details is not None else None,
+                metadata.output_tokens,
+            )
             raise LLMError("incomplete", metadata)
         if response.status != "completed" or response.error is not None:
             raise LLMError("provider", metadata)
