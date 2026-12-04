@@ -1,5 +1,6 @@
 """Durable reservation and lifecycle state for the shared environment."""
 
+import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
@@ -26,6 +27,8 @@ from app.referee.journal import freeze_cutoff, initialize
 from app.responders.budgets import default_tool_calls_cap
 from app.responders.contracts import ResponderResult
 from app.scenarios.spec import ScenarioDefinition
+
+log = logging.getLogger(__name__)
 
 RESET_OWNER = "environment-reset"
 
@@ -181,6 +184,15 @@ def require_recovery(run_id: int, owner: str) -> None:
 
 def record_result(run_id: int, owner: str, result: ResponderResult) -> None:
     """Keep what the responder reported: its diagnosis, tool calls and LLM cost."""
+    log.log(
+        logging.INFO if result.status == "finished" else logging.WARNING,
+        "Run %s: responder %s (%s) after %d tool calls and %d model calls",
+        run_id,
+        result.status,
+        result.reason or "-",
+        result.tool_calls,
+        len(result.calls),
+    )
     with SessionLocal.begin() as db:
         lease = owned(db, run_id, owner)
         if lease.phase != "running" or lease.outcome is not None:

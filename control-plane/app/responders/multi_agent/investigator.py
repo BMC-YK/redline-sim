@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.bus.events import TelemetryEvent
+from app.bus.events import Service, TelemetryEvent
 from app.llm.agent_loop import MAX_TOOL_CALLS, AgentConfig, AgentLoop, StepRecorder, StepState
 from app.llm.client import LLMClient
 from app.responders.agent_tools import evidence_tools
@@ -24,6 +24,43 @@ from app.responders.tools import ResponderTools
 
 PROMPT = (Path(__file__).parents[1] / "prompts" / "investigator.md").read_text(encoding="utf-8")
 READ_TOOLS = frozenset({"search_logs", "read_metrics", "list_deploys"})
+
+
+# Who calls whom: Storefront calls Orders, and Orders calls Inventory. A fault in a
+# dependency explains the services that call it.
+CALLERS: dict[Service, frozenset[Service]] = {
+    "orders": frozenset({"storefront"}),
+    "inventory": frozenset({"orders"}),
+}
+
+
+def explained(covered: set[Service]) -> set[Service]:
+    """The causes' services plus every service upstream of them."""
+    found = set(covered)
+    frontier = list(covered)
+    while frontier:
+        for caller in CALLERS.get(frontier.pop(), frozenset()):
+            if caller not in found:
+                found.add(caller)
+                frontier.append(caller)
+    return found
+
+
+def _supported(
+    cause: RootCause,
+    known: dict[int, TelemetryEvent],
+    prior: set[int],
+    triaged: Sequence[Service],
+) -> RootCause | None:
+    """The cause cut down to verified evidence and the services it supports, or None."""
+    ids = tuple(i for i in dict.fromkeys(cause.evidence_ids) if i in known or i in prior)
+    supported = {known[i].service for i in ids if i in known}
+    if any(i in prior for i in ids):
+        supported |= set(triaged)  # triage checked these against the services it reported
+    services = tuple(s for s in cause.affected_services if s in supported)
+    if not ids or not services:
+        return None
+    return cause.model_copy(update={"evidence_ids": ids, "affected_services": services})
 
 
 class InvestigationAssessment(BaseModel):
@@ -120,28 +157,30 @@ class Investigator:
         if result.stop_reason == "completed":
             try:
                 assessment = InvestigationAssessment.model_validate_json(result.message)
-                for cause in assessment.root_causes:
-                    if not set(cause.evidence_ids) <= known.keys() | prior:
-                        raise ValueError("Unverified evidence references")
-                    read = set(cause.evidence_ids) & known.keys()
-                    supported = {known[event_id].service for event_id in read}
-                    if set(cause.evidence_ids) & prior:
-                        # Triage checked these against the services it reported.
-                        supported |= set(handoff.affected_services)
-                    if not set(cause.affected_services) <= supported:
-                        raise ValueError("Unsupported affected services")
+                # Keep what the evidence supports instead of discarding the whole
+                # investigation over one stray citation or service.
+                kept = tuple(
+                    cause
+                    for cause in (
+                        _supported(c, known, prior, handoff.affected_services)
+                        for c in assessment.root_causes
+                    )
+                    if cause is not None
+                )
                 reasoning = assessment.reasoning
                 questions = assessment.unresolved_questions
-                covered = {s for cause in assessment.root_causes for s in cause.affected_services}
-                if not set(handoff.affected_services) <= covered:
+                if assessment.root_causes and not kept:
+                    questions += ("No cause was backed by evidence read in this run.",)
+                covered = {s for cause in kept for s in cause.affected_services}
+                if not set(handoff.affected_services) <= explained(covered):
                     questions += ("Some affected services remain unexplained.",)
                 if (
                     assessment.status == "resolved"
-                    and assessment.root_causes
+                    and kept
                     and assessment.confidence in {"medium", "high"}
                     and not questions
                 ):
-                    causes = assessment.root_causes
+                    causes = kept
                     confidence = assessment.confidence
                 else:
                     confidence = "low" if assessment.confidence != "unknown" else "unknown"
@@ -175,6 +214,7 @@ class Investigator:
                 journal.sequence + 1,
                 "handoff",
                 payload.model_dump_json(),
+                summary=payload.recipient or "none",
             )
         )
         if payload.recipient is not None and self.remediator is not None:

@@ -181,3 +181,21 @@ test("the agent loop's bookkeeping is hidden and a failed model call says why", 
     ["Investigator's model call failed", "The reply was cut off before it finished."],
   ]);
 });
+
+test("a team handoff reads as one line saying where it went", () => {
+  const feed = buildFeed([
+    step(1, "first_responder", "handoff", "agent_loop:handoff", "investigator", 1),
+    step(2, "investigator", "handoff", "agent_loop:handoff", "remediator", 2),
+    step(3, "investigator", "handoff", "agent_loop:handoff", "none", 3),
+    step(4, "remediator", "result", "agent_loop:result", "inconclusive", 4),
+    step(5, "remediator", "result", "agent_loop:result", "pending_approval", 5),
+    // Runs from before handoffs named a target: nothing to say, so nothing shown.
+    step(6, "first_responder", "handoff", "agent_loop:handoff", "handoff", 6),
+  ]);
+  assert.deepEqual(feed.map((item) => [item.title, item.body]).reverse(), [
+    ["First Responder handed off to Investigator", ""],
+    ["Investigator handed off to Remediator", ""],
+    ["Investigator couldn't confirm a cause", ""],
+    ["Remediator found no fix to propose", ""],
+  ]);
+});

@@ -167,6 +167,7 @@ class FirstResponder:
                 journal.sequence + 1,
                 "handoff",
                 handoff.model_dump_json(),
+                summary=handoff.recipient,
             )
         )
         if self.router is not None:

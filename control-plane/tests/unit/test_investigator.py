@@ -241,6 +241,8 @@ def test_early_limits_and_model_errors(stop: str) -> None:
     response: str | LLMResult[str] | LLMError = reply(assessment())
     if stop == "tool_limit":
         response = reply(calls=[{"name": "propose_action", "arguments": "{}"}] * 16)
+    elif stop == "token_budget":  # over budget and asking for more: a final answer is kept
+        response = reply(calls=[{"name": "search_logs", "arguments": "{}"}])
     elif stop == "llm_error":
         response = "malformed envelope"
     elif stop == "usage_unavailable":
@@ -263,12 +265,26 @@ def test_early_limits_and_model_errors(stop: str) -> None:
 
 def test_partial_evidence_preserved_at_token_limit() -> None:
     result = asyncio.run(
-        make(FakeLLMClient([reads(), reply(assessment())]), Journal(), token_budget=24).run(
-            handoff()
-        )
+        make(FakeLLMClient([reads(), reads()]), Journal(), token_budget=24).run(handoff())
     )
     assert result.stop_reason == "token_budget" and result.evidence_ids == (1, 2, 3, 4, 5, 99)
     assert result.root_causes == ()
+
+
+def test_a_finished_investigation_over_the_token_budget_still_reaches_the_remediator() -> None:
+    """Runs 49 to 51: the 4th call went over 15k and the finished answer was thrown away."""
+    journal = Journal()
+    remediator = Remediator(journal)
+    result = asyncio.run(
+        make(
+            FakeLLMClient([reads(), reply(assessment())]),
+            journal,
+            token_budget=24,
+            remediator=remediator,
+        ).run(handoff())
+    )
+    assert result.stop_reason == "completed" and result.status == "resolved"
+    assert remediator.received == [result]
 
 
 def test_unexplained_service_keeps_investigation_inconclusive() -> None:
@@ -282,13 +298,41 @@ def test_unexplained_service_keeps_investigation_inconclusive() -> None:
     assert "Some affected services remain unexplained." in result.unresolved_questions
 
 
-def test_cross_run_evidence_rejected() -> None:
+def test_cross_run_evidence_is_dropped_and_the_cause_keeps_what_was_verified() -> None:
     agent = make(FakeLLMClient([reads(), reply(assessment())]), Journal())
     agent.tools.list_deploys = MagicMock(  # type: ignore[method-assign]
         return_value=[event(5, {"kind": "log", "level": "info", "message": "Other"}, run_id=999)]
     )
     result = asyncio.run(agent.run(handoff()))
-    assert result.status == "inconclusive" and 5 not in result.evidence_ids
+    assert 5 not in result.evidence_ids
+    assert result.status == "resolved" and result.root_causes[0].evidence_ids == (2,)
+
+
+def test_a_cause_in_a_dependency_explains_the_services_that_call_it() -> None:
+    """Triage lists every alerting service; Orders failing explains Storefront's alerts."""
+    result = asyncio.run(
+        make(FakeLLMClient([reads(), reply(assessment())]), Journal()).run(
+            handoff(affected_services=["orders", "storefront"])
+        )
+    )
+    assert result.status == "resolved" and result.recipient == "remediator"
+    assert result.affected_services == ("orders", "storefront")
+
+
+def test_a_stray_service_or_citation_is_trimmed_not_fatal() -> None:
+    cause = {
+        "description": "Pool reduced to one connection",
+        "affected_services": ["orders", "inventory"],  # nothing read shows inventory
+        "evidence_ids": [2, 5, 12345],  # 12345 was never read
+    }
+    result = asyncio.run(
+        make(FakeLLMClient([reads(), reply(assessment(root_causes=[cause]))]), Journal()).run(
+            handoff()
+        )
+    )
+    assert result.status == "resolved"
+    assert result.root_causes[0].affected_services == ("orders",)
+    assert result.root_causes[0].evidence_ids == (2, 5)
 
 
 def test_handoff_persistence_failure_prevents_dispatch() -> None:
