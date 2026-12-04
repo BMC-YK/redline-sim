@@ -160,23 +160,27 @@ def list_runs(
         .distinct()
         .order_by(ScenarioSpec.title, ScenarioSpec.id)
     )
-    summary = db.execute(
-        select(
-            func.count().label("total"),
-            func.count().filter(Run.mode == RunMode.training).label("training"),
-            func.count().filter(Run.mode == RunMode.benchmark).label("benchmark"),
-            func.count().filter(Run.status == RunStatus.recovered).label("recovered"),
-            func.avg(Score.trainee_score)
-            .filter(Run.mode == RunMode.training)
-            .label("average_trainee_score"),
-            func.avg(Score.time_to_mitigate_s)
-            .filter(Run.status == RunStatus.recovered)
-            .label("average_mitigation_seconds"),
+    summary = (
+        db.execute(
+            select(
+                func.count().label("total"),
+                func.count().filter(Run.mode == RunMode.training).label("training"),
+                func.count().filter(Run.mode == RunMode.benchmark).label("benchmark"),
+                func.count().filter(Run.status == RunStatus.recovered).label("recovered"),
+                func.avg(Score.trainee_score)
+                .filter(Run.mode == RunMode.training)
+                .label("average_trainee_score"),
+                func.avg(Score.time_to_mitigate_s)
+                .filter(Run.status == RunStatus.recovered)
+                .label("average_mitigation_seconds"),
+            )
+            .select_from(Run)
+            .outerjoin(Score, Score.run_id == Run.id)
+            .where(*completed)
         )
-        .select_from(Run)
-        .outerjoin(Score, Score.run_id == Run.id)
-        .where(*completed)
-    ).mappings().one()
+        .mappings()
+        .one()
+    )
     response.headers["Cache-Control"] = "no-store"
     return RunHistory(
         runs=history,
