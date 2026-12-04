@@ -196,6 +196,8 @@ If a step fails, the reservation stays held in phase `resetting` and no run can 
 
 ## Health probe
 
+Calls that never reach a restarting service are retried: a fix sent with the Gate's `Idempotency-Key` for up to 8 s (`FIX_RETRY_WINDOW_S`, longer than Inventory's simulated 5 s restart; the key makes a resend safe), a revert within its 10 s window, and the run-context calls of `Traffic.start`/`stop` within 5 s for all three services together, so cleanup stays inside its 30 s budget.
+
 `app.target.health_probe.TargetHealthProbe` is the Referee's `HealthProbe`. It reads every service's `GET /health` and `GET /admin/state`, and retries each check for up to 5 s.
 
 - `recovered`, before cleanup: every service reports `ok`, and no fault is still in effect. A fault is in effect while it is injected and its fix is not applied; F2 is in effect while storefront serves version `broken`. Each fault class declares its fix (`app/faults`). Decoys are ignored.

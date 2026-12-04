@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { isLauncherPreview } from "../api/client";
+import { resetEnvironment } from "../api/launcher";
 import { FirebaseSession } from "../auth/firebase";
 import { formatDuration } from "../components/budgetMath";
 import ActivityFeed from "../components/console/ActivityFeed";
@@ -41,6 +42,7 @@ function Console({ runId, token }: { runId: string; token: string }) {
   const { actions, error: approvalsError, complete } = usePendingActions(runId, token, ended);
   const [notice, setNotice] = useState("");
   const [confirmStop, setConfirmStop] = useState(false);
+  const [resetState, setResetState] = useState<"idle" | "resetting" | "failed">("idle");
   const lastPending = useRef<{ id: number; command: string } | null>(null);
 
   // A fix still waiting when the run ends is cancelled. It isn't a feed event, but the card
@@ -75,6 +77,19 @@ function Console({ runId, token }: { runId: string; token: string }) {
   const cap = progress?.time_cap_seconds ?? null;
   const released = run !== undefined && run.status !== "running" && run.phase === run.status;
   const stopping = stopState === "accepted" || stopState === "requesting";
+  // Cleanup couldn't restore the environment, so the run still holds it and Stop has nothing
+  // left to do. Reset (POST /environment/reset) ends the run and returns every service to
+  // baseline; it is the way out, since the navigation lock keeps the Launcher's Reset away.
+  const needsReset = phase === "recovery_required" && !released;
+  async function reset() {
+    setResetState("resetting");
+    try {
+      await resetEnvironment(AbortSignal.timeout(60000), isLauncherPreview ? undefined : token);
+      setResetState("idle");
+    } catch {
+      setResetState("failed");
+    }
+  }
   const phaseLabel = loadFailed ? "Status Unavailable"
     : !phase ? "Loading…"
     : stopping && (phase === "starting" || phase === "running") ? "Stopping"
@@ -99,6 +114,15 @@ function Console({ runId, token }: { runId: string; token: string }) {
             <Link className="primary console-action" to={`/runs/${runId}/debrief`}>
               Open Debrief <Icon name="arrow" />
             </Link>
+          ) : needsReset ? (
+            <button
+              type="button"
+              className="console-action danger"
+              aria-disabled={resetState === "resetting"}
+              onClick={() => { if (resetState !== "resetting") void reset(); }}
+            >
+              {resetState === "resetting" ? "Resetting…" : "Reset Environment"}
+            </button>
           ) : confirmStop && canStop ? (
             <span className="stop-confirm" role="group" aria-label="Confirm stopping the run">
               <b>End this drill?</b>
@@ -125,6 +149,13 @@ function Console({ runId, token }: { runId: string; token: string }) {
           )}
         </div>
       </div>
+      {needsReset && (
+        <p className="console-warning" role="alert">
+          {resetState === "failed"
+            ? "The environment isn’t back to normal yet. Wait a few seconds and reset again."
+            : "Cleanup couldn’t restore the environment after this run. Reset it to end the run and free the environment."}
+        </p>
+      )}
       {(stopState === "failed" && canStop) || progressError ? (
         <p className="console-warning" role="alert">
           {stopState === "failed" ? "Couldn’t confirm the stop request. Try again." : "Timing updates are unavailable. Showing the last snapshot."}

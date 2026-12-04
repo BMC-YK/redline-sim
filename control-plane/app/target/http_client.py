@@ -5,7 +5,8 @@
     revert_injection             -> DELETE /admin/injections/{id} on all three services,
                                     retrying connection errors within one shared 10 s deadline
     reset_environment            -> POST /admin/reset on all three services
-    <fix name>                   -> POST /admin/actions/{name}  (Idempotency-Key header)
+    <fix name>                   -> POST /admin/actions/{name}  (Idempotency-Key header),
+                                    retrying no-answer errors for FIX_RETRY_WINDOW_S
     <fix name>/undo              -> POST /admin/actions/{name}/undo
 
 Every failure raises TargetError. The contract is in target-app/README.md.
@@ -38,6 +39,10 @@ ROLLBACK = "rollback_deployment"  # routed by its `service` setting, default sto
 # cleanup inside its 30 s budget, and it still covers one inventory restart (F3).
 REVERT_WINDOW_S = 10.0
 RETRY_BACKOFF_S = 1.0
+# A fix that gets no answer is retried for this long: longer than Inventory's 5 s simulated
+# restart, so a fix sent mid-restart still lands. The Idempotency-Key makes a resend safe even
+# if the first one did arrive; a fix without a key is never resent.
+FIX_RETRY_WINDOW_S = 8.0
 # A write whose answer never came may still be applied a moment later. The target's handlers
 # are quick, so once the client has given up, a late apply lands within this long.
 LATE_WRITE_GRACE_S = 3.0
@@ -52,11 +57,13 @@ class HttpTargetClient:
         transport: httpx.BaseTransport | None = None,
         timeout_s: float = 10.0,
         revert_window_s: float = REVERT_WINDOW_S,
+        fix_retry_window_s: float = FIX_RETRY_WINDOW_S,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.registry = registry
         self.revert_window_s = revert_window_s
+        self.fix_retry_window_s = fix_retry_window_s
         self._sleep = sleep
         self._clock = clock
         self._timeout_s = timeout_s
@@ -94,14 +101,7 @@ class HttpTargetClient:
                 self._fix_service(name, settings), "POST", f"/admin/actions/{name}/undo", {}
             )
         elif command in FIX_SERVICES or command == ROLLBACK:
-            headers = {"Idempotency-Key": idempotency_key} if idempotency_key else {}
-            self._request(
-                self._fix_service(command, settings),
-                "POST",
-                f"/admin/actions/{command}",
-                {},
-                headers=headers,
-            )
+            self._send_fix(self._fix_service(command, settings), command, idempotency_key)
         else:
             raise TargetError(f"unknown target command {command!r}")
 
@@ -117,6 +117,30 @@ class HttpTargetClient:
         except ValueError as exc:  # pydantic's ValidationError is a ValueError
             raise TargetError(f"invalid settings for {kind}: {exc}") from exc
         injector.inject(self, operation_id, clean)
+
+    def _send_fix(self, service: str, name: str, idempotency_key: str | None) -> None:
+        path = f"/admin/actions/{name}"
+        if idempotency_key is None:
+            self._request(service, "POST", path, {})
+            return
+        headers = {"Idempotency-Key": idempotency_key}
+        deadline = self._clock() + self.fix_retry_window_s
+        while True:
+            remaining = deadline - self._clock()
+            try:
+                self._request(
+                    service,
+                    "POST",
+                    path,
+                    {},
+                    headers=headers,
+                    timeout_s=min(self._timeout_s, max(RETRY_BACKOFF_S, remaining)),
+                )
+                return
+            except _Unreachable:
+                if deadline - self._clock() <= RETRY_BACKOFF_S:
+                    raise
+                self._sleep(RETRY_BACKOFF_S)
 
     @staticmethod
     def _fix_service(name: str, settings: dict[str, Any]) -> str:

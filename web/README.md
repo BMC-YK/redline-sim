@@ -86,10 +86,13 @@ the middle, and approvals on the right.
 - **Navigation lock.** While the user has an active run (`GET /runs/active`, checked on every
   navigation and every 3 seconds), every page redirects to its console and the top bar shows
   "Run in progress · navigation locked". The console offers **Open debrief** once the
-  environment is released.
+  environment is released. If cleanup fails (phase `recovery_required`), the lock would
+  otherwise keep the user away from the Launcher's Reset, so the console swaps Stop Run for
+  **Reset Environment** (`POST /environment/reset`), which ends the run and frees the
+  environment.
 
 Pure display logic lives in `src/console/consoleModel.ts`, tested with
-`node --test tests/*.mjs`. Verification also uses `npm run typecheck` and `npm run build`.
+`npm test`. Verification also uses `npm run typecheck` and `npm run build`.
 
 Every Launcher request sends the Firebase ID token as a bearer token:
 
