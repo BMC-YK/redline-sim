@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Future Directions · Redline Sim Report</title>
+  <title>Future Directions &middot; Redline Sim Report</title>
   <meta name="description" content="Project 2 Report for Redline Sim, an incident-response training simulator with AI teammates." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -50,10 +50,22 @@
         <h2>11. Future Directions</h2>
 
         <h3>Enhancements and Future Features</h3>
-        <div class="todo">Enhancements and future features based on your findings.</div>
+        <p>The <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/api/events_sse.py#L210">live event stream</a> subscribes by run. The <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/bus/event_bus.py#L41-L49">event bus</a> disconnects a subscription when its queue fills.</p>
+        <ul>
+          <li><strong>Finding.</strong> RL-27 added persisted replay after review found that missed frames could leave the browser&#39;s timeline incomplete. The regression test checks that a reconnect replays an alert after its sample without duplicates. The browser already shows a reconnecting status and marks stale health readings. <a href="https://github.com/BMC-YK/redline-sim/commit/38dc05b">RL-27 fix</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/tests/integration/test_telemetry_ingest.py#L187">Replay regression</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/web/src/hooks/useRunEvents.ts">Browser reconnect state</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/web/src/pages/LiveConsole.tsx#L29">Live Console status</a></li>
+          <li><strong>Proposed enhancement.</strong> Add an explicit catch-up summary with the number of recovered events and a persistent notice for an unrepaired gap. Evaluate in the browser by interrupting the connection while an alert is generated, then comparing the recovered timeline against the saved event IDs.</li>
+          <li><strong>Measure.</strong> Count missing and duplicate events and time from network restoration to catch-up. A candidate acceptance criterion is zero missing or duplicate retained events in controlled interruptions, with a visible explanation in a test where recovery fails.</li>
+        </ul>
+        <p>A proposed pass condition is zero missing or duplicate retained events after successful replay, plus a visible notice when recovery fails. Use repeated browser trials to establish a catch-up latency baseline before setting a release target.</p>
 
         <h3>AI Tool Usage</h3>
-        <div class="todo">Improvements to your AI tool usage, or alternative tools worth exploring.</div>
+        <p>The <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/benchmark/benchmark_runner.py#L34">benchmark runner</a> executes comparison runs.</p>
+        <ul>
+          <li><strong>Finding.</strong> The LLM client has a regression test for a commentary preamble accompanying a structured reply. This is a concrete response-shape case to preserve when changing a prompt or model. The test is evidence of coverage. It does not establish how frequently that response occurs. <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/tests/unit/test_llm_client.py#L474">Commentary preamble regression</a></li>
+          <li><strong>Proposed AI workflow.</strong> Run a contract test set covering valid structured replies, commentary, and malformed replies before testing a prompt or model change. Then compare one change at a time on the same scenarios and repeat seeds. The benchmark runner already pairs seeds across responders. <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/benchmark/benchmark_runner.py#L64">Repeat and seed handling</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/api/benchmarks.py">Result fields</a></li>
+          <li><strong>Measure.</strong> Record structured-output failure rate separately from recovery rate, diagnosis accuracy, and cost per completed run. Have the team review raw examples of failures and decide in advance what degradation is acceptable. Structured-output failure counts would need explicit collection if the benchmark report does not expose them.</li>
+        </ul>
+        <p>The proposed first gate is that every structured-output contract fixture passes. For benchmark runs, report recovery rate and cost per completed run alongside response-format failures. Use the current configuration as the baseline before choosing acceptable changes.</p>
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">

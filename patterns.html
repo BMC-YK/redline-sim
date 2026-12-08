@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Design Patterns · Redline Sim Report</title>
+  <title>Design Patterns &middot; Redline Sim Report</title>
   <meta name="description" content="Project 2 Report for Redline Sim, an incident-response training simulator with AI teammates." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -48,56 +48,85 @@
 
       <section id="patterns">
         <h2>5. Design Patterns</h2>
-        <div class="todo">
-          At least 3 design patterns. For each: the problem it solves in your system and why you chose it; a class
-          diagram of its participants plus code snippets or links to the exact files; and its impact on structure,
-          extensibility and maintainability, including any drawbacks.
-        </div>
 
-        <h3>Pattern 1: Name</h3>
-        <h4>Problem and Rationale</h4>
-        <div class="todo">The problem it solves in your system and why you chose it.</div>
+        <h3>Publish/Subscribe for run events</h3>
+        <p>TelemetryRuntime publishes telemetry and alerts through EventBus. ScenarioRunner subscribes to alerts for its run. The bus disconnects a subscriber when its queue fills.</p>
         <figure>
-          <div class="shot">assets/img/pattern-1.png</div>
-          <figcaption>Figure 4: Class diagram of the … pattern's participants.</figcaption>
+          <svg viewBox="0 -14 780 175" width="780" style="display:block;max-width:100%;height:auto" role="img" aria-label="Publish/Subscribe for run events class diagram">
+            <defs><marker id="arrow-0" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#475569"/></marker></defs>
+            <g fill="#172033" font-family="monospace" text-anchor="middle">
+            <path d="M230 33 L280 33" stroke="#475569" marker-end="url(#arrow-0)"/><text x="255" y="3" font-size="11">publishes</text>
+            <path d="M550 33 L500 33" stroke="#475569" marker-end="url(#arrow-0)"/><text x="525" y="3" font-size="11">subscribes</text>
+            <path d="M390 56 L390 105" stroke="#475569" marker-end="url(#arrow-0)"/><text x="417" y="73.5" font-size="11">owns</text>
+            <rect x="10" y="10" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="120" y="30" font-size="14">TelemetryRuntime</text><text x="120" y="47" font-size="10">ingest()</text>
+            <rect x="280" y="10" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="390" y="30" font-size="14">EventBus</text><text x="390" y="47" font-size="10">subscribe() / publish()</text>
+            <rect x="550" y="10" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="660" y="38" font-size="14">ScenarioRunner</text>
+            <rect x="280" y="105" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="390" y="133" font-size="14">Subscription queue</text>
+            </g>
+          </svg>
+          <figcaption>Figure 4. Class diagram for publish/subscribe for run events.</figcaption>
         </figure>
-        <h4>Code</h4>
-        <figure>
-          <pre><code>// Code snippet</code></pre>
-          <figcaption>Listing 1: … (link to the exact file).</figcaption>
-        </figure>
-        <h4>Impact</h4>
-        <div class="todo">Impact on structure, extensibility and maintainability, including any drawbacks.</div>
+        <p>Implementation links: <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/api/ingest.py#L106">TelemetryRuntime</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/bus/event_bus.py#L10">EventBus</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/runner/runner.py#L189">ScenarioRunner</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/bus/event_bus.py#L7">Subscription queue</a>.</p>
+        <ul>
+          <li><strong>Problem and documented rationale.</strong> Incoming telemetry can feed alert handling and the browser timeline for the same run. The Event Bus task called for an in-process publish/subscribe service that relays events across modules. <a href="https://github.com/BMC-YK/redline-sim/commit/ec6d41c">RL-27 implementation</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/api/ingest.py">Ingest</a></li>
+          <li><strong>Structure, extension, and upkeep.</strong> Ingest publishes a run event through one interface, while consumers subscribe by run ID. Another consumer of those events can subscribe without changing ingest. Queue sizing and slow-consumer handling are centralized in the bus, while the SSE layer handles persisted replay. <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/bus/event_bus.py">EventBus</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/api/events_sse.py">SSE replay</a></li>
+          <li><strong>Drawback.</strong> A slow subscriber can be disconnected. Since the in-memory queue cannot provide durable delivery by itself, the team had to maintain a cursor and database replay path for the browser. <a href="https://github.com/BMC-YK/redline-sim/commit/38dc05b">Reconnect fix</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/tests/integration/test_telemetry_ingest.py#L187">Replay regression test</a></li>
+        </ul>
+        <p>The task specifies an in-process bus. The available project notes do not record why the team preferred it to direct calls. In practice, the replay fix shows that the separation was useful because reconnect behavior could change without requiring each publisher to handle missed events.</p>
 
-        <h3>Pattern 2: Name</h3>
-        <h4>Problem and Rationale</h4>
-        <div class="todo">The problem it solves in your system and why you chose it.</div>
+        <h3>Strategy for fault injection</h3>
+        <p>HttpTargetClient selects an injector from the registry by kind. Injector shares validation and application logic, while the concrete classes supply fault-specific settings and targets.</p>
         <figure>
-          <div class="shot">assets/img/pattern-2.png</div>
-          <figcaption>Figure 5: Class diagram of the … pattern's participants.</figcaption>
+          <svg viewBox="0 0 780 256" width="780" style="display:block;max-width:100%;height:auto" role="img" aria-label="Strategy for fault injection class diagram">
+            <defs><marker id="arrow-1" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#475569"/></marker></defs>
+            <g fill="#172033" font-family="monospace" text-anchor="middle">
+            <path d="M230 33 L280 33" stroke="#475569" marker-end="url(#arrow-1)"/><text x="255" y="26" font-size="11">uses</text>
+            <path d="M390 105 L390 56" stroke="#475569" marker-end="url(#arrow-1)"/><text x="417" y="73.5" font-size="11">extends</text>
+            <path d="M120 200 L390 151" stroke="#475569" marker-end="url(#arrow-1)"/><text x="255" y="168.5" font-size="11">extends</text>
+            <path d="M660 200 L390 151" stroke="#475569" marker-end="url(#arrow-1)"/><text x="525" y="168.5" font-size="11">extends</text>
+            <rect x="10" y="10" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="120" y="30" font-size="14">HttpTargetClient</text><text x="120" y="47" font-size="10">_inject()</text>
+            <rect x="280" y="10" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="390" y="30" font-size="14">Injector</text><text x="390" y="47" font-size="10">validate() / inject()</text>
+            <rect x="280" y="105" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="390" y="133" font-size="14">FaultInjector</text>
+            <rect x="10" y="200" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="120" y="228" font-size="14">DatabaseFailureInjector</text>
+            <rect x="550" y="200" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="660" y="228" font-size="14">SlowDependencyInjector</text>
+            </g>
+          </svg>
+          <figcaption>Figure 5. Class diagram for strategy for fault injection.</figcaption>
         </figure>
-        <h4>Code</h4>
-        <figure>
-          <pre><code>// Code snippet</code></pre>
-          <figcaption>Listing 2: … (link to the exact file).</figcaption>
-        </figure>
-        <h4>Impact</h4>
-        <div class="todo">Impact on structure, extensibility and maintainability, including any drawbacks.</div>
+        <p>Implementation links: <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/target/http_client.py#L108">HttpTargetClient</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/base.py#L26">Injector</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/base.py#L50">FaultInjector</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/f1_db_failure.py#L7">DatabaseFailureInjector</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/f4_slow_dependency.py#L7">SlowDependencyInjector</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/__init__.py#L10">injector registry</a>.</p>
+        <ul>
+          <li><strong>Problem and documented rationale.</strong> A drill can select faults with different settings, target services, and checks for whether the fault took effect. The shared injector interface documents one class per fault or decoy kind. I found no team decision note explaining why this was chosen over a conditional dispatcher. <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/base.py">Injector interface</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/target/http_client.py">Registry dispatch</a></li>
+          <li><strong>Structure, extension, and upkeep.</strong> The target client looks up a strategy by kind. The database failure and slow-dependency strategies supply separate settings models, target services, and fix identifiers. FaultInjector implements the shared effect check, and Injector handles injection and reversal. That gives a new fault a dedicated class and keeps changes to a fault&#39;s behavior local to its implementation and tests. <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/f1_db_failure.py">Database fault</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/f4_slow_dependency.py">Slow dependency</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/faults/__init__.py">Registry</a></li>
+          <li><strong>Drawback.</strong> A new fault kind can still require coordinated edits to the registry, scenario schema, and target service contract. A class added by itself is insufficient for a scenario to select and execute it. <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/scenarios/spec.py">Scenario schema</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/target/http_client.py">Target contract</a></li>
+        </ul>
+        <p>The maintenance benefit is clearest when updating an existing fault. Adding a new fault is a broader change because its settings and registration must agree with the target implementation. The project evidence describes the design but does not record the original selection rationale.</p>
 
-        <h3>Pattern 3: Name</h3>
-        <h4>Problem and Rationale</h4>
-        <div class="todo">The problem it solves in your system and why you chose it.</div>
+        <h3>Adapter for model calls</h3>
+        <p>AgentLoop depends on the LLMClient protocol. OpenAILLMClient wraps the OpenAI SDK. FakeLLMClient implements the same protocol using controlled replies.</p>
         <figure>
-          <div class="shot">assets/img/pattern-3.png</div>
-          <figcaption>Figure 6: Class diagram of the … pattern's participants.</figcaption>
+          <svg viewBox="0 0 780 256" width="780" style="display:block;max-width:100%;height:auto" role="img" aria-label="Adapter for model calls class diagram">
+            <defs><marker id="arrow-2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#475569"/></marker></defs>
+            <g fill="#172033" font-family="monospace" text-anchor="middle">
+            <path d="M230 33 L280 33" stroke="#475569" marker-end="url(#arrow-2)"/><text x="255" y="26" font-size="11">uses</text>
+            <path d="M120 105 L390 56" stroke="#475569" marker-end="url(#arrow-2)"/><text x="255" y="73.5" font-size="11">implements</text>
+            <path d="M660 105 L390 56" stroke="#475569" marker-end="url(#arrow-2)"/><text x="525" y="73.5" font-size="11">implements</text>
+            <path d="M120 151 L120 200" stroke="#475569" marker-end="url(#arrow-2)"/><text x="147" y="168.5" font-size="11">wraps</text>
+            <rect x="10" y="10" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="120" y="30" font-size="14">AgentLoop</text><text x="120" y="47" font-size="10">run()</text>
+            <rect x="280" y="10" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="390" y="30" font-size="14">LLMClient protocol</text><text x="390" y="47" font-size="10">generate_text() / generate_structured()</text>
+            <rect x="10" y="105" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="120" y="133" font-size="14">OpenAILLMClient</text>
+            <rect x="550" y="105" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="660" y="133" font-size="14">FakeLLMClient</text>
+            <rect x="10" y="200" width="220" height="46" rx="5" fill="#f1f5f9" stroke="#64748b"/><text x="120" y="228" font-size="14">OpenAI SDK</text>
+            </g>
+          </svg>
+          <figcaption>Figure 6. Class diagram for adapter for model calls.</figcaption>
         </figure>
-        <h4>Code</h4>
-        <figure>
-          <pre><code>// Code snippet</code></pre>
-          <figcaption>Listing 3: … (link to the exact file).</figcaption>
-        </figure>
-        <h4>Impact</h4>
-        <div class="todo">Impact on structure, extensibility and maintainability, including any drawbacks.</div>
+        <p>Implementation links: <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/agent_loop.py#L145">AgentLoop</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/client.py#L62">LLMClient protocol</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/client.py#L172">OpenAILLMClient</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/fake_client.py#L21">FakeLLMClient</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/client.py#L173">OpenAI SDK</a>.</p>
+        <ul>
+          <li><strong>Problem and documented rationale.</strong> Agents needed one way to make model calls, validate structured replies, handle retries, track usage, and run deterministic tests. RL-40 implemented a shared wrapper and fake. The ticket requirements document those needs. <a href="https://github.com/BMC-YK/redline-sim/commit/97fc5db">RL-40 wrapper and fake</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/README.md">Control-plane usage notes</a></li>
+          <li><strong>Structure, extension, and upkeep.</strong> AgentLoop calls the LLMClient protocol. OpenAILLMClient owns provider request and response details, and FakeLLMClient supplies controlled replies through the same interface. A compatible implementation can substitute at that boundary, while retry and response parsing changes stay in the adapter. <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/agent_loop.py">AgentLoop</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/client.py">Protocol and adapter</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/tests/unit/test_llm_client.py#L379">Fake and structured-output tests</a></li>
+          <li><strong>Drawback.</strong> Another provider would need explicit translation of schemas, response parts, errors, and usage. The existing fake can test shared behavior, but it cannot establish that another provider&#39;s responses will map correctly. <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/client.py">Provider mapping</a> &middot; <a href="https://github.com/BMC-YK/redline-sim/blob/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f/control-plane/app/llm/fake_client.py">Fake client</a></li>
+        </ul>
+        <p>The implementation supports evaluating the adapter on testability: the fake gives agent tests controlled replies, while adapter-specific tests cover provider response handling. The documented wrapper requirements explain the need for both test layers.</p>
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">
