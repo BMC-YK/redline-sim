@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Redline Sim: Project 2 Report</title>
+  <meta name="description" content="Project 2 Report for Redline Sim, an incident-response training simulator with AI teammates." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to Content</a>
+
+  <header class="site-header">
+    <div class="inner">
+      <p class="eyebrow">CS 3300 · Project 2 Report · Team 10</p>
+      <h1>Redline <span>Sim</span></h1>
+      <p class="tagline">An incident-response training simulator where AI responders fight a live outage and you supervise them.</p>
+      <ul class="header-links">
+        <li><a class="button primary" href="https://redlinesim.web.app">Open the Live App</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="toc" aria-label="Report Sections">
+      <h2>Contents</h2>
+      <ol>
+        <li><a href="#overview">Overview</a></li>
+        <li><a href="#problem">Problem</a></li>
+        <li><a href="#design">Design</a></li>
+        <li><a href="#architecture">Architecture</a></li>
+        <li><a href="#screens">Screens</a></li>
+        <li><a href="#results">Results</a></li>
+        <li><a href="#testing">Testing</a></li>
+        <li><a href="#process">Process</a></li>
+        <li><a href="#lessons">Lessons Learned</a></li>
+        <li><a href="#team">Team</a></li>
+      </ol>
+    </nav>
+
+    <main id="main">
+
+      <!-- ============================================================
+           HOW TO EDIT
+           - Replace each <div class="todo">…</div> with your own <p>, <ul> or <table>.
+           - Screenshots: save PNGs in assets/img/, then replace each
+             <div class="shot">…</div> with
+             <img src="assets/img/launcher.png" alt="Describe what the screenshot shows" />
+           - Keep headings in Title Case.
+           ============================================================ -->
+
+      <section id="overview">
+        <h2>Overview</h2>
+        <div class="todo">
+          One or two paragraphs: what Redline Sim is, who it's for, and what a trainee does in one drill.
+          The README's project paragraph is a good starting point.
+        </div>
+      </section>
+
+      <section id="problem">
+        <h2>Problem</h2>
+        <div class="todo">
+          Why this matters:
+          <ul>
+            <li>How on-call engineers learn incident response today, and why it's hard to practice.</li>
+            <li>Why AI responders need a human supervisor (risky fixes, decoys, confident wrong answers).</li>
+            <li>Who the customer is and what they asked for.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section id="design">
+        <h2>Design</h2>
+
+        <h3>Minimum Marketable Features</h3>
+        <div class="todo">
+          A short list or table of the MMFs and what each delivers to the trainee. You can reuse the MMF table from the
+          release notes.
+        </div>
+
+        <h3>Key Design Decisions</h3>
+        <div class="todo">
+          The choices that shaped the product, with the reason for each. For example:
+          <ul>
+            <li>The Approval Gate as the only path to the store.</li>
+            <li>A hidden answer key, so the Referee grades fairly.</li>
+            <li>Decoys that look like the real cause.</li>
+            <li>The runbook as the reliable baseline.</li>
+            <li>A Scribe that must cite a recorded event for every claim.</li>
+          </ul>
+        </div>
+
+        <h3>Design Patterns</h3>
+        <div class="todo">
+          Observer (Event Bus), Strategy (fault injectors), Factory (scenario specs), Command (fixes with execute and undo).
+          Say where each is used and why.
+        </div>
+      </section>
+
+      <section id="architecture">
+        <h2>Architecture</h2>
+        <div class="todo">
+          Describe the parts and how a drill flows through them. Replace the diagram below with the
+          System Architecture figure if you prefer (save it as assets/img/architecture.png).
+        </div>
+        <pre aria-label="Production architecture diagram">Browser ──> Firebase Hosting (web app)
+   └──────> Cloud Run: control-plane ──> Cloud SQL (PostgreSQL)
+                 │  └─────────────────> OpenAI API
+                 └── VPC ──> Compute Engine VM: storefront, orders, inventory, loadgen, Redis, PostgreSQL
+                                └── telemetry ──> Cloud Run /ingest</pre>
+
+        <h3>Technology Stack</h3>
+        <div class="todo">
+          A table of layer, technology and why it was chosen (React + Vite, FastAPI, PostgreSQL, Redis, OpenAI, Firebase,
+          Cloud Run, Compute Engine, GitHub Actions).
+        </div>
+
+        <h3>Deployment</h3>
+        <div class="todo">
+          How a merge to main reaches production (build, migrate and seed, deploy), and how secrets are kept out of the code.
+        </div>
+      </section>
+
+      <section id="screens">
+        <h2>Screens</h2>
+
+        <h3>Sign-In</h3>
+        <figure>
+          <div class="shot">assets/img/sign-in.png</div>
+          <figcaption>Sign-In.</figcaption>
+        </figure>
+        <div class="todo">What the screen does and the user stories it covers.</div>
+
+        <h3>Launcher</h3>
+        <figure>
+          <div class="shot">assets/img/launcher.png</div>
+          <figcaption>Launcher: choose a scenario and a responder, or generate a scenario with the Red Director.</figcaption>
+        </figure>
+        <div class="todo">What the screen does and the user stories it covers.</div>
+
+        <h3>Live Console</h3>
+        <figure>
+          <div class="shot">assets/img/live-console.png</div>
+          <figcaption>Live Console: the event feed, service health and the approval panel during a run.</figcaption>
+        </figure>
+        <div class="todo">What the screen does and the user stories it covers.</div>
+
+        <h3>Debrief</h3>
+        <figure>
+          <div class="shot">assets/img/debrief.png</div>
+          <figcaption>Debrief: scores, decision grading and the cited postmortem.</figcaption>
+        </figure>
+        <div class="todo">What the screen does and the user stories it covers.</div>
+
+        <h3>Run History</h3>
+        <figure>
+          <div class="shot">assets/img/run-history.png</div>
+          <figcaption>Run History.</figcaption>
+        </figure>
+        <div class="todo">What the screen does and the user stories it covers.</div>
+      </section>
+
+      <section id="results">
+        <h2>Results</h2>
+        <div class="todo">
+          What the runs showed. Suggested table: responder, runs, recovery rate, average score, average cost, average time
+          to recover. Compare the Runbook, Single Agent and 3-Agent Team, then say what the numbers mean.
+        </div>
+        <table>
+          <caption class="todo" style="caption-side: bottom; text-align: left;">Fill in or delete this table.</caption>
+          <thead>
+            <tr>
+              <th scope="col">Responder</th>
+              <th scope="col" class="num">Runs</th>
+              <th scope="col" class="num">Recovered</th>
+              <th scope="col" class="num">Avg. Score</th>
+              <th scope="col" class="num">Avg. Cost (USD)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Runbook</th><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+            <tr><th scope="row">Single Agent</th><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+            <tr><th scope="row">3-Agent Team</th><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section id="testing">
+        <h2>Testing</h2>
+        <div class="todo">
+          How the system was tested:
+          <ul>
+            <li>Unit and integration tests for the control plane and target app (pytest, with a real PostgreSQL for integration).</li>
+            <li>Web tests.</li>
+            <li>CI checks on every pull request (lint, types, tests, build).</li>
+            <li>Live testing of runs on GCP.</li>
+          </ul>
+          Include the test counts and what isn't covered yet.
+        </div>
+      </section>
+
+      <section id="process">
+        <h2>Process</h2>
+        <div class="todo">
+          How the team worked: Jira epics and sprints, branches and pull requests with reviews, the agentic build workflow,
+          and how work was split.
+        </div>
+      </section>
+
+      <section id="lessons">
+        <h2>Lessons Learned</h2>
+        <div class="todo">
+          What went well, what was hard (for example, getting the multi-agent team to work reliably), and what you'd do
+          differently or build next.
+        </div>
+      </section>
+
+      <section id="team">
+        <h2>Team</h2>
+        <ul class="team">
+          <li><strong>Name</strong><span>Role</span></li>
+          <li><strong>Name</strong><span>Role</span></li>
+          <li><strong>Name</strong><span>Role</span></li>
+          <li><strong>Name</strong><span>Role</span></li>
+          <li><strong>Name</strong><span>Role</span></li>
+          <li><strong>Name</strong><span>Role</span></li>
+        </ul>
+      </section>
+
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    Redline Sim · CS 3300 Team 10 · <a href="https://redlinesim.web.app">redlinesim.web.app</a>
+  </footer>
+</body>
+</html>
