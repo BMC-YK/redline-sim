@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" font-family="Inter, system-ui, sans-serif">
+  <title>Redline CI/CD pipeline</title>
+  <desc>Every pull request runs four CI jobs. After they pass and the PR merges to main, the Deploy workflow builds images, migrates and seeds Cloud SQL, deploys the control plane to Cloud Run, then deploys the target app to the VM and the web app to Firebase Hosting.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#a39e96" />
+    </marker>
+    <style>
+      .box { fill: #fff; stroke: #d3cec6; stroke-width: 1.5; }
+      .job { fill: #f5f3ef; stroke: #d3cec6; stroke-width: 1; }
+      .key { fill: #fff; stroke: #c83242; stroke-width: 2; }
+      .t { font-size: 14px; font-weight: 600; fill: #252525; }
+      .s { font-size: 12px; fill: #77736d; }
+      .j { font-size: 12.5px; fill: #252525; }
+      .lbl { font-size: 12px; font-weight: 700; fill: #c83242; letter-spacing: 0.06em; }
+      .line { fill: none; stroke: #a39e96; stroke-width: 1.5; }
+    </style>
+  </defs>
+  <rect width="960" height="400" fill="#fff" />
+
+  <!-- CI row -->
+  <text class="lbl" x="20" y="24">CI · ci.yml · EVERY PULL REQUEST AND PUSH TO MAIN</text>
+
+  <rect class="box" x="20" y="80" width="150" height="60" rx="6" />
+  <text class="t" x="95" y="106" text-anchor="middle">Pull request</text>
+  <text class="s" x="95" y="124" text-anchor="middle">opened or updated</text>
+
+  <g>
+    <rect class="job" x="230" y="38" width="330" height="30" rx="4" />
+    <text class="j" x="242" y="58">Python checks · ruff, mypy, pytest (×2 projects)</text>
+    <rect class="job" x="230" y="76" width="330" height="30" rx="4" />
+    <text class="j" x="242" y="96">Web checks · tsc, vite build, node --test</text>
+    <rect class="job" x="230" y="114" width="330" height="30" rx="4" />
+    <text class="j" x="242" y="134">Migrations · Alembic + Postgres integration tests</text>
+    <rect class="job" x="230" y="152" width="330" height="30" rx="4" />
+    <text class="j" x="242" y="172">Secret scan · gitleaks</text>
+  </g>
+  <path class="line" d="M170 110 L230 53" marker-end="url(#arrow)" />
+  <path class="line" d="M170 110 L230 91" marker-end="url(#arrow)" />
+  <path class="line" d="M170 110 L230 129" marker-end="url(#arrow)" />
+  <path class="line" d="M170 110 L230 167" marker-end="url(#arrow)" />
+  <path class="line" d="M560 53 L620 110" />
+  <path class="line" d="M560 91 L620 110" />
+  <path class="line" d="M560 129 L620 110" />
+  <path class="line" d="M560 167 L620 110" marker-end="url(#arrow)" />
+
+  <rect class="key" x="620" y="80" width="190" height="60" rx="6" />
+  <text class="t" x="715" y="106" text-anchor="middle">Merge to main</text>
+  <text class="s" x="715" y="124" text-anchor="middle">only when all checks pass</text>
+
+  <path class="line" d="M715 140 L715 215 L110 215 L110 276" marker-end="url(#arrow)" />
+
+  <!-- Deploy row -->
+  <text class="lbl" x="130" y="246">DEPLOY · deploy.yml · EVERY MERGE TO MAIN</text>
+
+  <rect class="box" x="20" y="280" width="180" height="64" rx="6" />
+  <text class="t" x="110" y="306" text-anchor="middle">Build &amp; push images</text>
+  <text class="s" x="110" y="325" text-anchor="middle">Docker → Artifact Registry</text>
+
+  <rect class="box" x="240" y="280" width="180" height="64" rx="6" />
+  <text class="t" x="330" y="306" text-anchor="middle">Migrate &amp; seed</text>
+  <text class="s" x="330" y="325" text-anchor="middle">Cloud Run Jobs → Cloud SQL</text>
+
+  <rect class="box" x="460" y="280" width="180" height="64" rx="6" />
+  <text class="t" x="550" y="306" text-anchor="middle">Control plane</text>
+  <text class="s" x="550" y="325" text-anchor="middle">Cloud Run · /health check</text>
+
+  <rect class="box" x="690" y="246" width="250" height="56" rx="6" />
+  <text class="t" x="815" y="270" text-anchor="middle">Target app</text>
+  <text class="s" x="815" y="288" text-anchor="middle">e2-small VM · IAP SSH + docker compose</text>
+
+  <rect class="box" x="690" y="322" width="250" height="56" rx="6" />
+  <text class="t" x="815" y="346" text-anchor="middle">Web app</text>
+  <text class="s" x="815" y="364" text-anchor="middle">Firebase Hosting</text>
+
+  <path class="line" d="M200 312 L240 312" marker-end="url(#arrow)" />
+  <path class="line" d="M420 312 L460 312" marker-end="url(#arrow)" />
+  <path class="line" d="M640 312 L690 274" marker-end="url(#arrow)" />
+  <path class="line" d="M640 312 L690 350" marker-end="url(#arrow)" />
+</svg>

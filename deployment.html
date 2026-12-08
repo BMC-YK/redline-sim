@@ -50,10 +50,32 @@
         <h2>8. Deployment and Delivery</h2>
 
         <h3>Build and Deployment to Google Cloud</h3>
-        <div class="todo">
-          How the application is built and deployed to Google Cloud: services used, configuration, environment variables
-          and secrets handling.
-        </div>
+        <p>
+          Redline runs on four Google Cloud services in <code>us-east1</code>. The control plane (FastAPI) runs on
+          Cloud Run and stores runs, scenarios and grades in a Cloud SQL Postgres 16 instance. The sandbox store is the
+          target app: storefront, orders, inventory and the load generator, with their own database. It runs with
+          Docker Compose on a small Compute Engine VM (<code>e2-small</code>), because injecting faults means crashing
+          and restarting real containers, which Cloud Run can't do. The web app is a static Vite build on Firebase
+          Hosting, and users sign in with Firebase Authentication. Docker images are stored in Artifact
+          Registry and tagged with the commit they were built from.
+        </p>
+        <p>
+          A single script, <a href="https://github.com/BMC-YK/redline-sim/blob/main/infra/gcp/setup.sh">infra/gcp/setup.sh</a>,
+          creates all of this once: the APIs, registry, database, secrets, service accounts, firewall and VM. It's safe to
+          re-run. After that, every deploy is automatic. A few Cloud Run settings matter for how Redline works:
+          <code>--timeout 3600</code> keeps the live console's event stream (SSE) open for up to an hour, and
+          <code>--min-instances 1</code> with <code>--no-cpu-throttling</code> keeps a run going in the background after the
+          request that started it returns. The control plane reaches the VM over its private IP through Direct VPC egress,
+          so the store's admin ports are never public.
+        </p>
+        <p>
+          No secret is stored in the repository or in GitHub. The four real secrets (database URL, OpenAI key and the
+          two target tokens) live in Secret Manager. Cloud Run reads them at startup, and the VM's boot script writes the
+          ones it needs into <code>/opt/redline/.env</code>. GitHub Actions signs in to Google Cloud with Workload Identity
+          Federation, which trusts only this repository's <code>main</code> branch, so no service-account key exists
+          anywhere. Locally, developers copy <code>.env.example</code> to a git-ignored <code>.env</code>, and gitleaks
+          checks every pull request in case a secret gets committed by mistake.
+        </p>
         <div class="table-wrap">
           <table>
             <caption>Table 14: Configuration and secrets.</caption>
@@ -61,23 +83,56 @@
               <tr><th scope="col">Setting</th><th scope="col">Purpose</th><th scope="col">Where It's Stored</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td><code>DATABASE_URL</code></td><td>Control plane's connection to Cloud SQL.</td><td>Secret Manager (<code>database-url</code>)</td></tr>
+              <tr><td><code>OPENAI_API_KEY</code></td><td>Lets the AI responders and Red Director call the model.</td><td>Secret Manager (<code>openai-api-key</code>)</td></tr>
+              <tr><td><code>TELEMETRY_SERVICE_TOKEN</code></td><td>Authenticates the store's telemetry sent to the control plane's <code>/ingest</code>.</td><td>Secret Manager (<code>target-service-token</code>); copied to the VM's <code>.env</code> at boot</td></tr>
+              <tr><td><code>TARGET_ADMIN_TOKEN</code></td><td>Authenticates fault injection, fixes and resets sent to the store.</td><td>Secret Manager (<code>target-admin-token</code>); copied to the VM's <code>.env</code> at boot</td></tr>
+              <tr><td><code>FIREBASE_PROJECT_ID</code></td><td>Verifies Firebase sign-in tokens. If it's missing, the API refuses every request.</td><td>Cloud Run environment variable, set by the deploy workflow</td></tr>
+              <tr><td><code>CORS_ORIGINS</code></td><td>Only the Firebase Hosting domains may call the API from a browser.</td><td>Cloud Run environment variable</td></tr>
+              <tr><td><code>TARGET_*_URL</code></td><td>Addresses of the store's four services on the VM's private IP.</td><td>Cloud Run environment variable; IP looked up during each deploy</td></tr>
+              <tr><td><code>OPENAI_RESPONDER_MODEL</code>, <code>RED_DIRECTOR_MODEL</code>, <code>LLM_MODEL_RATES</code>, <code>LLM_REASONING_EFFORT</code></td><td>Which model each agent uses, and the token prices used to report each run's cost.</td><td>Cloud Run environment variables</td></tr>
+              <tr><td><code>VITE_API_BASE_URL</code></td><td>Tells the web app where the control plane is.</td><td>Build-time variable, set to the new Cloud Run URL</td></tr>
+              <tr><td><code>GCP_PROJECT_ID</code>, <code>GCP_WIF_PROVIDER</code>, <code>GCP_DEPLOYER_SA</code>, etc.</td><td>Where to deploy and which service account to act as.</td><td>GitHub repository variables (not secrets: they hold no credentials)</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>CI/CD and Containerization</h3>
-        <div class="todo">Your CI/CD pipeline or deployment process, and Docker/containerization if used.</div>
+        <p>
+          The pipeline has two GitHub Actions workflows (Figure 8). <strong>CI</strong> runs the checks described in
+          Section 7 on every pull request, and they must pass before anything merges. <strong>Deploy</strong>
+          (<a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/deploy.yml">deploy.yml</a>) then
+          runs on every merge to <code>main</code>. It builds and pushes both images, then runs the Alembic migrations
+          and imports the curated scenarios as one-off Cloud Run Jobs. Only if those succeed does it deploy the control
+          plane, and it checks the <code>/health</code> endpoint before going on. Last, it copies the new Compose files to
+          the VM over IAP SSH and restarts the store, and it rebuilds the web app with the new API URL and deploys it to
+          Firebase. Deploys never run in parallel, and a deploy that has started is never cancelled halfway.
+        </p>
+        <p>
+          Both Python services use the same Dockerfile pattern: <code>python:3.12-slim</code> with the same pinned
+          <code>uv</code> version as CI, so the image installs exactly the dependency versions that were tested.
+          Dependencies are installed in their own layer before the code is copied, so most rebuilds reuse that layer. The
+          target app uses one image for all four of its processes (the container command picks which one runs) and runs
+          as a non-root user. For local development, the root
+          <a href="https://github.com/BMC-YK/redline-sim/blob/main/docker-compose.yml">docker-compose.yml</a> starts the
+          whole system on one machine, including both databases and Redis.
+        </p>
+        <p>
+          Because every image is tagged with its commit, rolling back means re-running an older successful Deploy run.
+          The Deploy workflow ran 98 times. 44 of its 54 failures came on two days (November 25 and 29), while we were
+          first setting up the cloud environment. The last few failures were in the VM copy step and the web build, and
+          the most recent deploy (December 8, commit <code>4c38bb7</code>) succeeded.
+        </p>
         <figure>
-          <div class="shot">assets/img/pipeline.png</div>
+          <img src="assets/img/pipeline.svg" alt="CI/CD pipeline. A pull request runs four CI jobs in parallel: Python checks, web checks, migrations with Postgres integration tests, and a gitleaks secret scan. After all pass, the PR merges to main, which starts the Deploy workflow: build and push images to Artifact Registry, migrate and seed Cloud SQL, deploy the control plane to Cloud Run with a health check, then deploy the target app to the VM and the web app to Firebase Hosting." />
           <figcaption>Figure 8: CI/CD pipeline.</figcaption>
         </figure>
 
         <h3>Live Application, Repository and Release</h3>
         <ul>
-          <li><strong>Live URL:</strong> –</li>
-          <li><strong>GitHub Repository:</strong> –</li>
-          <li><strong>Release:</strong> –</li>
+          <li><strong>Live URL:</strong> <a href="https://redlinesim.web.app">https://redlinesim.web.app</a></li>
+          <li><strong>GitHub Repository:</strong> <a href="https://github.com/BMC-YK/redline-sim">https://github.com/BMC-YK/redline-sim</a></li>
+          <li><strong>Release:</strong> <a href="https://github.com/BMC-YK/redline-sim/releases/tag/v2.0">v2.0</a>, published December 3, 2026</li>
         </ul>
       </section>
 

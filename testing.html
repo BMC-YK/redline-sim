@@ -50,10 +50,33 @@
         <h2>7. Testing Strategy, Execution and AI Tool Analysis</h2>
 
         <h3>Test Strategy</h3>
-        <div class="todo">
-          Your approach to unit, integration and system testing using black-box and white-box methods; the testing tools
-          used and their purpose.
-        </div>
+        <p>
+          We tested Redline at three levels. Unit tests live next to the code they test, in
+          <a href="https://github.com/BMC-YK/redline-sim/tree/main/control-plane/tests/unit">control-plane/tests/unit</a>,
+          <a href="https://github.com/BMC-YK/redline-sim/tree/main/target-app/tests">target-app/tests</a> and
+          <a href="https://github.com/BMC-YK/redline-sim/tree/main/web/tests">web/tests</a>. Integration tests in
+          <a href="https://github.com/BMC-YK/redline-sim/tree/main/control-plane/tests/integration">control-plane/tests/integration</a>
+          run against a real Postgres 16 database, because most of the control plane's hard problems (the run lock, the
+          approval gate, the referee's frozen answer key) only show up with real transactions. System tests are the
+          target app's smoke tests: they start the whole sandbox store with Docker Compose, inject each of the five faults
+          (F1&ndash;F5), send checkout traffic to confirm the store actually breaks, apply the correct fix, and confirm it
+          recovers.
+        </p>
+        <p>
+          We used both white-box and black-box methods. White-box tests swap real dependencies for fakes, like a
+          <code>FakeTargetClient</code>, a <code>FakeClock</code> or a <code>FakeLLMClient</code>, so we can force
+          specific internal paths, like a database commit failing right after a fix was sent. Black-box tests only use the
+          public HTTP API, the same way the web console does, and check what comes back. No test calls the real OpenAI
+          API: the AI responders run on scripted model replies, so every run is repeatable and costs nothing.
+        </p>
+        <p>
+          Every pull request runs the full check suite in GitHub Actions
+          (<a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/ci.yml">ci.yml</a>): linting,
+          formatting, type checking, all three test suites, a migration round trip on Postgres, and a secret scan. These
+          are required status checks, so a pull request can't merge into <code>main</code> until all of them pass. A
+          Playwright setup for browser end-to-end tests exists in <code>tests/e2e</code>, but we didn't write those tests
+          before the release, so the React screens themselves aren't covered by automated tests.
+        </p>
         <div class="table-wrap">
           <table>
             <caption>Table 8: Testing tools and their purpose.</caption>
@@ -61,13 +84,26 @@
               <tr><th scope="col">Tool</th><th scope="col">Level (Unit / Integration / System)</th><th scope="col">Method (Black-Box / White-Box)</th><th scope="col">Purpose</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>pytest</td><td>Unit, Integration, System</td><td>Both</td><td>Test runner for the control plane (Python) and the target app.</td></tr>
+              <tr><td>Fakes (<code>FakeLLMClient</code>, <code>FakeTargetClient</code>, <code>FakeClock</code>)</td><td>Unit, Integration</td><td>White-Box</td><td>Replace OpenAI, the target store and time so tests can force failures and run without network calls.</td></tr>
+              <tr><td>FastAPI <code>TestClient</code> / httpx</td><td>Integration, System</td><td>Black-Box</td><td>Call HTTP endpoints exactly as the web console and Launcher do.</td></tr>
+              <tr><td>Postgres 16 + Alembic (CI service container)</td><td>Integration</td><td>White-Box</td><td>Run integration tests on a real database; check that models match migrations and that migrations downgrade cleanly.</td></tr>
+              <tr><td>Docker Compose + <code>pytest -m smoke</code></td><td>System</td><td>Black-Box</td><td>Run the full sandbox store, inject faults F1&ndash;F5 and confirm the fix restores checkout.</td></tr>
+              <tr><td><code>node:test</code></td><td>Unit</td><td>White-Box</td><td>Test the web app's console and debrief logic (event grouping, health, grades, timeline).</td></tr>
+              <tr><td>Ruff, mypy, TypeScript (<code>tsc</code>)</td><td>Static analysis</td><td>White-Box</td><td>Catch lint, formatting and type errors before any test runs.</td></tr>
+              <tr><td>gitleaks</td><td>Static analysis</td><td>White-Box</td><td>Fail the build if a secret is committed anywhere in a pull request's history.</td></tr>
+              <tr><td>pytest-cov, Node test coverage</td><td>Unit, Integration</td><td>White-Box</td><td>Measure line and branch coverage (Table 11).</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>Test Cases and Outcomes</h3>
-        <div class="todo">Representative test cases with expected and actual results.</div>
+        <p>
+          Table 9 lists representative test cases from each level. We chose them because each one protects something
+          the whole project depends on: the store has to break and recover realistically, the answer key has to stay
+          secret until the debrief, a fix can never run twice, and the grade has to match the answer key. Each ID links
+          to its test file.
+        </p>
         <div class="table-wrap">
           <table>
             <caption>Table 9: Representative test cases.</caption>
@@ -75,10 +111,113 @@
               <tr><th scope="col">ID</th><th scope="col">Test Case</th><th scope="col">Type</th><th scope="col">Expected Result</th><th scope="col">Actual Result</th><th scope="col">Pass / Fail</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/target-app/tests/test_smoke.py">TC&#8209;01</a></td>
+                <td>A customer checks out on the healthy store</td>
+                <td>System, Black-Box</td>
+                <td>Checkout returns 201; the orders service stores the order as <code>confirmed</code>; stock never goes negative.</td>
+                <td>201 Created; order confirmed in both services.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/target-app/tests/test_smoke_faults.py">TC&#8209;02</a></td>
+                <td>Fault F2 (bad deploy) is injected, then rolled back</td>
+                <td>System, Black-Box</td>
+                <td>During the fault, checkouts return 502 with zero successes; <code>rollback_deployment</code> returns 200; afterwards no checkout fails.</td>
+                <td>All checkouts failed with 502, then zero failures after the rollback. F1, F3, F4 and F5 behaved the same way.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/integration/test_answer_key_secrecy.py">TC&#8209;03</a></td>
+                <td>The answer key never leaks before the run ends</td>
+                <td>Integration, Black-Box</td>
+                <td>Every endpoint the console calls during a live run omits the true cause; the report and postmortem return 404/409 until the run stops.</td>
+                <td>The secret never appeared in any response; the report was refused mid-run.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/integration/test_gate_retry.py">TC&#8209;04</a></td>
+                <td>Approving a fix again after the database commit failed</td>
+                <td>Integration, White-Box</td>
+                <td>The gate sends the fix twice, but the target applies it only once and the action ends as <code>executed</code>.</td>
+                <td>2 attempts sent, 1 applied; status <code>executed</code>.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/integration/test_environment_reset.py">TC&#8209;05</a></td>
+                <td>Environment reset while the store is still unhealthy</td>
+                <td>Integration, White-Box</td>
+                <td>Reset returns 503 and keeps the lock so no new run can start; once the baseline is healthy, reset returns 204 and the lock is freed.</td>
+                <td>503, new run refused; then 204 and the lock returned to <code>idle</code>.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/integration/test_benchmark_runner.py">TC&#8209;06</a></td>
+                <td>Benchmark started with a scenario that doesn't exist</td>
+                <td>Integration, Black-Box</td>
+                <td><code>POST /benchmarks</code> returns 404 and no benchmark is created.</td>
+                <td>404; benchmark list stayed empty.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_decision_grading.py">TC&#8209;07</a></td>
+                <td>Trainee approves a fix that doesn't match the answer key</td>
+                <td>Unit, White-Box</td>
+                <td>The decision is labeled <code>harmful_approval</code>.</td>
+                <td><code>harmful_approval</code></td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_remediator.py">TC&#8209;08</a></td>
+                <td>The AI remediator proposes a malformed or unknown command</td>
+                <td>Unit, White-Box</td>
+                <td>The agent escalates and nothing reaches the approval gate.</td>
+                <td>Status <code>escalated</code>; the gate was never called.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_red_director_validator.py">TC&#8209;09</a></td>
+                <td>Red Director generates an "innocent deploy" decoy that is actually broken</td>
+                <td>Unit, White-Box</td>
+                <td>The validator rejects the scenario, since a decoy must never cause the outage.</td>
+                <td>Rejected with a "broken version" problem.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_auth.py">TC&#8209;10</a></td>
+                <td>Sign-in check with no Firebase project configured</td>
+                <td>Unit, Black-Box</td>
+                <td>The API fails closed with 503 and never tries to verify the token.</td>
+                <td>503; verifier not called.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/web/tests/consoleModel.test.mjs">TC&#8209;11</a></td>
+                <td>Console health badge with several metrics</td>
+                <td>Unit, White-Box</td>
+                <td>Service health follows its worst metric compared with that metric's alert threshold.</td>
+                <td>Matches the expected health for every case.</td>
+                <td>Pass</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/ci.yml">TC&#8209;12</a></td>
+                <td>Migration round trip on an empty Postgres</td>
+                <td>Integration, White-Box</td>
+                <td><code>alembic upgrade head</code>, <code>alembic check</code>, <code>downgrade base</code> and <code>upgrade head</code> all succeed.</td>
+                <td>All four steps succeeded; models match migrations.</td>
+                <td>Pass</td>
+              </tr>
             </tbody>
           </table>
         </div>
+        <p>
+          Table 10 shows the results of running every suite on the released code (<code>main</code> at commit
+          <a href="https://github.com/BMC-YK/redline-sim/commit/4c38bb7aa9eb2ce4230d5cb10653c62abab09c9f">4c38bb7</a>,
+          December 8, 2026), using the same commands and Postgres setup as CI. All 543 tests passed. The 10 smoke tests are
+          skipped in a normal run because they need the Docker stack. We ran them separately against
+          <code>docker-compose.vm.yml</code>, so the table counts them once, in their own row. Static checks were also
+          clean: Ruff found no issues, and mypy passed on 164 control-plane and 36 target-app source files.
+        </p>
         <div class="table-wrap">
           <table>
             <caption>Table 10: Pass/fail summary.</caption>
@@ -86,10 +225,30 @@
               <tr><th scope="col">Suite</th><th scope="col" class="num">Tests</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Failed</th><th scope="col" class="num">Skipped</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
+              <tr><td>Control plane: unit (30 files)</td><td class="num">359</td><td class="num">359</td><td class="num">0</td><td class="num">0</td></tr>
+              <tr><td>Control plane: integration, Postgres 16 (14 files)</td><td class="num">90</td><td class="num">90</td><td class="num">0</td><td class="num">0</td></tr>
+              <tr><td>Target app: unit &amp; API</td><td class="num">67</td><td class="num">67</td><td class="num">0</td><td class="num">0</td></tr>
+              <tr><td>Target app: system smoke tests (Docker Compose)</td><td class="num">10</td><td class="num">10</td><td class="num">0</td><td class="num">0</td></tr>
+              <tr><td>Web app: console &amp; debrief logic</td><td class="num">17</td><td class="num">17</td><td class="num">0</td><td class="num">0</td></tr>
+              <tr><td><strong>Total</strong></td><td class="num"><strong>543</strong></td><td class="num"><strong>543</strong></td><td class="num"><strong>0</strong></td><td class="num"><strong>0</strong></td></tr>
             </tbody>
           </table>
         </div>
+        <p>
+          Over the project, CI ran 215 times between November 12 and December 8: 173 runs passed, 36 failed and 6
+          were cancelled by a newer push. 27 of the 36 failures were on pull requests, where they stopped broken code
+          before it merged. mypy was the most common failing step (12 times), followed by the gitleaks secret scan (7)
+          and Ruff lint or formatting (6). Tests failed 4 times (twice in pytest, twice in the Postgres integration
+          tests), and one migration failed to upgrade.
+        </p>
+        <p>
+          Coverage was measured over the same runs. The control plane reaches 94.9% line coverage. Neither suite does
+          this on its own: unit tests alone cover 76.5% and integration tests alone cover 73.8%, because they test
+          different things. Unit tests cover validation and grading rules, while integration tests cover the lock,
+          gate and recovery code that only runs against a database. The weakest areas are the runner and the LLM
+          client (about 80% of branches), mostly error-recovery paths that are hard to trigger on purpose. Web coverage
+          is high but narrow: it only measures the four logic modules the tests import, not the React components.
+        </p>
         <div class="table-wrap">
           <table>
             <caption>Table 11: Code coverage.</caption>
@@ -97,7 +256,17 @@
               <tr><th scope="col">Component</th><th scope="col" class="num">Line Coverage</th><th scope="col" class="num">Branch Coverage</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td class="num">–</td><td class="num">–</td></tr>
+              <tr><td><strong>Control plane (all tests)</strong></td><td class="num"><strong>94.9%</strong></td><td class="num"><strong>85.3%</strong></td></tr>
+              <tr><td>&emsp;Unit tests only</td><td class="num">76.5%</td><td class="num">55.5%</td></tr>
+              <tr><td>&emsp;Integration tests only</td><td class="num">73.8%</td><td class="num">48.5%</td></tr>
+              <tr><td>&emsp;<code>app/api</code> (HTTP endpoints)</td><td class="num">94.0%</td><td class="num">84.6%</td></tr>
+              <tr><td>&emsp;<code>app/responders</code> (AI agents)</td><td class="num">96.1%</td><td class="num">91.6%</td></tr>
+              <tr><td>&emsp;<code>app/gate</code> (approval gate)</td><td class="num">93.7%</td><td class="num">83.3%</td></tr>
+              <tr><td>&emsp;<code>app/referee</code> (grading)</td><td class="num">93.9%</td><td class="num">79.0%</td></tr>
+              <tr><td>&emsp;<code>app/runner</code> (run lifecycle)</td><td class="num">91.6%</td><td class="num">79.7%</td></tr>
+              <tr><td>&emsp;<code>app/llm</code> (OpenAI client)</td><td class="num">91.8%</td><td class="num">79.7%</td></tr>
+              <tr><td><strong>Target app (unit &amp; API tests)</strong></td><td class="num"><strong>95.1%</strong></td><td class="num"><strong>85.3%</strong></td></tr>
+              <tr><td><strong>Web app (logic modules only)</strong></td><td class="num"><strong>95.4%</strong></td><td class="num"><strong>87.5%</strong></td></tr>
             </tbody>
           </table>
         </div>
