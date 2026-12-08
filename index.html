@@ -28,16 +28,19 @@
     <nav class="toc" aria-label="Report Sections">
       <h2>Contents</h2>
       <ol>
-        <li><a href="#overview">Overview</a></li>
-        <li><a href="#problem">Problem</a></li>
-        <li><a href="#design">Design</a></li>
-        <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#screens">Screens</a></li>
-        <li><a href="#results">Results</a></li>
-        <li><a href="#testing">Testing</a></li>
-        <li><a href="#process">Process</a></li>
-        <li><a href="#lessons">Lessons Learned</a></li>
-        <li><a href="#team">Team</a></li>
+        <li><a href="index.html" aria-current="page">Introduction</a></li>
+        <li><a href="technologies.html">Technologies</a></li>
+        <li><a href="requirements.html">Requirements &amp; MMFs</a></li>
+        <li><a href="architecture.html">Architecture &amp; Design</a></li>
+        <li><a href="patterns.html">Design Patterns</a></li>
+        <li><a href="ai-workflow.html">AI-Assisted Implementation &amp; Workflow</a></li>
+        <li><a href="testing.html">Testing Strategy</a></li>
+        <li><a href="deployment.html">Deployment &amp; Delivery</a></li>
+        <li><a href="challenges.html">Challenges &amp; Innovations</a></li>
+        <li><a href="outcomes.html">Outcomes &amp; Evaluation</a></li>
+        <li><a href="future.html">Future Directions</a></li>
+        <li class="unnumbered"><a href="extra-credit.html">Extra Credit</a></li>
+        <li value="12"><a href="team.html">Team Contributions</a></li>
       </ol>
     </nav>
 
@@ -45,190 +48,77 @@
 
       <!-- ============================================================
            HOW TO EDIT
-           - Replace each <div class="todo">…</div> with your own <p>, <ul> or <table>.
-           - Screenshots: save PNGs in assets/img/, then replace each
+           - Length: about 12 to 15 pages of content, plus diagrams, tables and screenshots.
+           - Each report section is its own file (index.html is section 1, then technologies.html,
+             requirements.html, …, team.html). The header, Contents sidebar and footer are copied
+             into every file: if you rename a section, change its label in all 13 files.
+           - Paragraphs: wrap each one in <p>…</p>. Pressing Enter in the source doesn't
+             start a new paragraph; <br> only breaks the line without spacing.
+           - Replace each <div class="todo">…</div> with your own writing. The hints in each box
+             come from the assignment rubric. Delete the box when its content is written.
+           - Diagrams and screenshots: save the image in assets/img/, then replace its
              <div class="shot">…</div> with
-             <img src="assets/img/launcher.png" alt="Describe what the screenshot shows" />
+             <img src="assets/img/architecture.png" alt="Describe what the image shows" />
+             Keep the <figcaption>. Every figure and table needs a caption.
+           - Tables: replace the "–" rows with real rows. Add or remove rows as needed.
+           - Link to exact files or commits, e.g.
+             https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/bus/…
+             https://github.com/BMC-YK/redline-sim/commit/<sha>
+           - Analysis, reflections and evaluations must be your own writing (course AI policy).
            - Keep headings in Title Case.
            ============================================================ -->
 
-      <section id="overview">
-        <h2>Overview</h2>
-        <div class="todo">
-          One or two paragraphs: what Redline Sim is, who it's for, and what a trainee does in one drill.
-          The README's project paragraph is a good starting point.
-        </div>
+      <section id="introduction">
+        <h2>1. Introduction</h2>
+
+        <h3>Objectives & Target Users</h3>
+        <p>
+          Redline trains on-call engineers &amp; SRE teams to supervise AI agents during
+          production incidents. An agent designs an incident, which is then injected into
+          a live sandbox store as a fault, and AI responders investigate to propose fixes
+          while the user (trainee) decides which of those fixes to approve. When the run ends, a
+          debrief reveals the root cause behind the simulated outage and grades both the AI
+          agents and the trainee.
+        </p>
+
+        <h3>Problem, Context, & Significance</h3>
+        <p>
+          The problem is the lack of a platform/method to consistently practice agent supervision
+          in this context. Commercial AI SRE agents can already propose fixes, cite the signals behind
+          them, and execute after human approval. However, traditional methods to train can be costly
+          &amp; inefficient. Teams running 'GameDays' on production clones report several days of setup and
+          a full day per exercise. Redline makes that process easier on a central app, where a drill takes
+          at most five minutes and grading is automatic.
+        </p>
+
+        <h3>Scope & Project Management</h3>
+        <p>
+          Our project's requirements were prioritized with the MoSCoW method, with the four main MMFs
+          as our 'Must' set and any complex implementations, such as adaptive scenario generation, mobile
+          console, or concurrent runs (team-mode), as our 'Won't' items.
+        </p>
+        <p>
+          We ran a Kanban board in Jira over fixed sprints: 12 epics and story-pointed tasks, labeled by component
+          and linked to commits/PRs on the repository. Tasks were released in two batches: the first covering the project
+          foundations, infrastructure, sandbox/target app, and control plane components; the second implementing
+          the agents, frontend, testing, &amp; debrief.
+        </p>
+
+        <h3>Related Work</h3>
+        <p>
+          Redline borrows from three kinds of existing work. Incident role-play drills like Google's Wheel
+          of Misfortune train on-call judgment with a debrief but require a human game master and have no live
+          system. Chaos engineering tools like AWS Gremlin inject real, reversible faults but test the
+          system's resilience over the people. SRE agent tools like PagerDuty execute cited fixes after human
+          approval but lean more towards tool for productions. None of these grade the human supervisor
+          against a known answer key, including scenarios and false alarms (decoys) where the AI is likely to be wrong.
+          This is the gap Redline attempts to fill.
+        </p>
       </section>
 
-      <section id="problem">
-        <h2>Problem</h2>
-        <div class="todo">
-          Why this matters:
-          <ul>
-            <li>How on-call engineers learn incident response today, and why it's hard to practice.</li>
-            <li>Why AI responders need a human supervisor (risky fixes, decoys, confident wrong answers).</li>
-            <li>Who the customer is and what they asked for.</li>
-          </ul>
-        </div>
-      </section>
-
-      <section id="design">
-        <h2>Design</h2>
-
-        <h3>Minimum Marketable Features</h3>
-        <div class="todo">
-          A short list or table of the MMFs and what each delivers to the trainee. You can reuse the MMF table from the
-          release notes.
-        </div>
-
-        <h3>Key Design Decisions</h3>
-        <div class="todo">
-          The choices that shaped the product, with the reason for each. For example:
-          <ul>
-            <li>The Approval Gate as the only path to the store.</li>
-            <li>A hidden answer key, so the Referee grades fairly.</li>
-            <li>Decoys that look like the real cause.</li>
-            <li>The runbook as the reliable baseline.</li>
-            <li>A Scribe that must cite a recorded event for every claim.</li>
-          </ul>
-        </div>
-
-        <h3>Design Patterns</h3>
-        <div class="todo">
-          Observer (Event Bus), Strategy (fault injectors), Factory (scenario specs), Command (fixes with execute and undo).
-          Say where each is used and why.
-        </div>
-      </section>
-
-      <section id="architecture">
-        <h2>Architecture</h2>
-        <div class="todo">
-          Describe the parts and how a drill flows through them. Replace the diagram below with the
-          System Architecture figure if you prefer (save it as assets/img/architecture.png).
-        </div>
-        <pre aria-label="Production architecture diagram">Browser ──> Firebase Hosting (web app)
-   └──────> Cloud Run: control-plane ──> Cloud SQL (PostgreSQL)
-                 │  └─────────────────> OpenAI API
-                 └── VPC ──> Compute Engine VM: storefront, orders, inventory, loadgen, Redis, PostgreSQL
-                                └── telemetry ──> Cloud Run /ingest</pre>
-
-        <h3>Technology Stack</h3>
-        <div class="todo">
-          A table of layer, technology and why it was chosen (React + Vite, FastAPI, PostgreSQL, Redis, OpenAI, Firebase,
-          Cloud Run, Compute Engine, GitHub Actions).
-        </div>
-
-        <h3>Deployment</h3>
-        <div class="todo">
-          How a merge to main reaches production (build, migrate and seed, deploy), and how secrets are kept out of the code.
-        </div>
-      </section>
-
-      <section id="screens">
-        <h2>Screens</h2>
-
-        <h3>Sign-In</h3>
-        <figure>
-          <div class="shot">assets/img/sign-in.png</div>
-          <figcaption>Sign-In.</figcaption>
-        </figure>
-        <div class="todo">What the screen does and the user stories it covers.</div>
-
-        <h3>Launcher</h3>
-        <figure>
-          <div class="shot">assets/img/launcher.png</div>
-          <figcaption>Launcher: choose a scenario and a responder, or generate a scenario with the Red Director.</figcaption>
-        </figure>
-        <div class="todo">What the screen does and the user stories it covers.</div>
-
-        <h3>Live Console</h3>
-        <figure>
-          <div class="shot">assets/img/live-console.png</div>
-          <figcaption>Live Console: the event feed, service health and the approval panel during a run.</figcaption>
-        </figure>
-        <div class="todo">What the screen does and the user stories it covers.</div>
-
-        <h3>Debrief</h3>
-        <figure>
-          <div class="shot">assets/img/debrief.png</div>
-          <figcaption>Debrief: scores, decision grading and the cited postmortem.</figcaption>
-        </figure>
-        <div class="todo">What the screen does and the user stories it covers.</div>
-
-        <h3>Run History</h3>
-        <figure>
-          <div class="shot">assets/img/run-history.png</div>
-          <figcaption>Run History.</figcaption>
-        </figure>
-        <div class="todo">What the screen does and the user stories it covers.</div>
-      </section>
-
-      <section id="results">
-        <h2>Results</h2>
-        <div class="todo">
-          What the runs showed. Suggested table: responder, runs, recovery rate, average score, average cost, average time
-          to recover. Compare the Runbook, Single Agent and 3-Agent Team, then say what the numbers mean.
-        </div>
-        <table>
-          <caption class="todo" style="caption-side: bottom; text-align: left;">Fill in or delete this table.</caption>
-          <thead>
-            <tr>
-              <th scope="col">Responder</th>
-              <th scope="col" class="num">Runs</th>
-              <th scope="col" class="num">Recovered</th>
-              <th scope="col" class="num">Avg. Score</th>
-              <th scope="col" class="num">Avg. Cost (USD)</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><th scope="row">Runbook</th><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
-            <tr><th scope="row">Single Agent</th><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
-            <tr><th scope="row">3-Agent Team</th><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">–</td></tr>
-          </tbody>
-        </table>
-      </section>
-
-      <section id="testing">
-        <h2>Testing</h2>
-        <div class="todo">
-          How the system was tested:
-          <ul>
-            <li>Unit and integration tests for the control plane and target app (pytest, with a real PostgreSQL for integration).</li>
-            <li>Web tests.</li>
-            <li>CI checks on every pull request (lint, types, tests, build).</li>
-            <li>Live testing of runs on GCP.</li>
-          </ul>
-          Include the test counts and what isn't covered yet.
-        </div>
-      </section>
-
-      <section id="process">
-        <h2>Process</h2>
-        <div class="todo">
-          How the team worked: Jira epics and sprints, branches and pull requests with reviews, the agentic build workflow,
-          and how work was split.
-        </div>
-      </section>
-
-      <section id="lessons">
-        <h2>Lessons Learned</h2>
-        <div class="todo">
-          What went well, what was hard (for example, getting the multi-agent team to work reliably), and what you'd do
-          differently or build next.
-        </div>
-      </section>
-
-      <section id="team">
-        <h2>Team</h2>
-        <ul class="team">
-          <li><strong>Name</strong><span>Role</span></li>
-          <li><strong>Name</strong><span>Role</span></li>
-          <li><strong>Name</strong><span>Role</span></li>
-          <li><strong>Name</strong><span>Role</span></li>
-          <li><strong>Name</strong><span>Role</span></li>
-          <li><strong>Name</strong><span>Role</span></li>
-        </ul>
-      </section>
+      <nav class="pager" aria-label="Previous and Next Sections">
+        <a class="next" href="technologies.html"><span>Next</span>Technologies</a>
+      </nav>
 
     </main>
   </div>

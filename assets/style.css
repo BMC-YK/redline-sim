@@ -158,10 +158,6 @@ figure img {
 }
 figcaption { margin-top: 0.4rem; color: var(--muted); font-size: 0.9rem; }
 
-.team { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
-.team li { padding: 0.75rem 1rem; background: var(--bg); border-radius: 6px; }
-.team strong { display: block; }
-.team span { color: var(--muted); font-size: 0.9rem; }
 
 /* Placeholders: delete each one once its content is written. */
 
@@ -206,4 +202,67 @@ figcaption { margin-top: 0.4rem; color: var(--muted); font-size: 0.9rem; }
   border-top: 1px solid var(--line);
   font-size: 0.9rem;
   text-align: center;
+}
+
+/* Report template additions */
+
+.toc li.unnumbered { list-style: none; margin-left: -1.25rem; }
+
+caption {
+  caption-side: top;
+  padding: 0 0 0.4rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: left;
+}
+.table-wrap { overflow-x: auto; margin: 0 0 1.5rem; }
+.table-wrap table { margin: 0; }
+
+
+.status-line { margin: 0 0 1rem; }
+.status-line strong { margin-right: 0.35rem; }
+
+.mmf {
+  margin: 0 0 1.25rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--red);
+  border-radius: 6px;
+}
+.mmf h4 { margin: 0 0 0.5rem; font-size: 1.05rem; }
+main h4 { margin: 1.25rem 0 0.4rem; font-size: 1rem; }
+
+/* Multi-page navigation */
+
+.toc a[aria-current="page"] { color: var(--red); font-weight: 600; }
+
+.pager {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+.pager a {
+  flex: 1 1 0;
+  max-width: 50%;
+  padding: 0.75rem 1rem;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.pager a:hover { border-color: var(--red); color: var(--red); }
+.pager a span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+}
+.pager .next { margin-left: auto; text-align: right; }
+
+@media (min-width: 64rem) {
+  :root { --nav-width: 16rem; }
+  .site-header .inner { max-width: 73rem; }
 }
