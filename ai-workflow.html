@@ -54,6 +54,8 @@
           How AI tools were used to implement features: concrete examples with prompts, AI output, and what you changed
           by hand.
         </div>
+        <p>This work connects the bounded agent loop, Blue-Team responders, and the trainee's evidence and budget interface. The examples below use <strong>illustrative coding prompts, not saved transcripts</strong>. Git verifies delivered code and later corrections, but cannot establish which lines AI generated or which edits were entirely hand-written.</p>
+        <p>Source baseline: <code>origin/main</code> at <a href="https://github.com/BMC-YK/redline-sim/commit/4c38bb7">4c38bb7</a>. Local <code>main</code> still contains the initial scaffold. File links target GitHub's main branch; commit links preserve historical evidence.</p>
         <div class="table-wrap">
           <table>
             <caption>Table 5: Examples of AI-assisted implementation.</caption>
@@ -61,7 +63,9 @@
               <tr><th scope="col">Feature</th><th scope="col">Prompt</th><th scope="col">AI Output</th><th scope="col">Manual Changes</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>RL-41: multi-step loop and recorder</td><td>&ldquo;Use our existing LLM client to build an async tool loop. Validate tools, enforce time/token limits, record each step before dispatch, and add fake-client tests.&rdquo;</td><td><a href="https://github.com/BMC-YK/redline-sim/commit/3468496">3468496</a> introduced <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/agent_loop.py">agent_loop.py</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/step_recorder.py">step_recorder.py</a>, adapters, and tests. This is the delivered implementation; the original AI draft is unavailable.</td><td><a href="https://github.com/BMC-YK/redline-sim/commit/604d521">604d521</a> clarified stop-after-call token accounting: input usage is known only after a response. Review must preserve that response and prevent subsequent tool execution after exhaustion. Current per-invocation limits are at most 10 tool calls and 300 seconds, separate from team-wide budgets.</td></tr>
+              <tr><td>RL-42–RL-44: Blue-Team specialists</td><td>&ldquo;Build First Responder, Investigator, and Remediator on the shared loop. Pass typed, run-scoped evidence; propose only catalogued fixes through the gate. Test invalid citations and duplicates.&rdquo;</td><td><a href="https://github.com/BMC-YK/redline-sim/commit/037e81c">037e81c</a>, <a href="https://github.com/BMC-YK/redline-sim/commit/91cf0f6">91cf0f6</a>, and <a href="https://github.com/BMC-YK/redline-sim/commit/6a21855">6a21855</a> implement the roles. Current <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/handoff.py">typed handoffs</a> connect triage, diagnosis, and remediation. Individual AI-generated changes are not identified in git.</td><td><a href="https://github.com/BMC-YK/redline-sim/pull/49">PR #49</a> integrated and hardened the roles. Later <a href="https://github.com/BMC-YK/redline-sim/commit/4b1bfca">4b1bfca</a> preserved model tool requests and <a href="https://github.com/BMC-YK/redline-sim/commit/03e1bd3">03e1bd3</a> improved multi-agent context. These are verified model/integration fixes, not proof of coding-assistant-caused defects.</td></tr>
+              <tr><td>RL-52/RL-53: evidence, timers, and budgets</td><td>&ldquo;Build an approval card from pending actions, resolve cited events, and show server-derived timing and usage. Handle expired decisions, missing usage, and run changes.&rdquo;</td><td><a href="https://github.com/BMC-YK/redline-sim/commit/0bb02b5">0bb02b5</a> added EvidenceCard and pending-action support; <a href="https://github.com/BMC-YK/redline-sim/commit/d27ff11">d27ff11</a> added timers, budget bars, and progress reporting. Current equivalents include <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/components/console/ApprovalPanel.tsx">ApprovalPanel.tsx</a> and <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/hooks/useRunProgress.ts">useRunProgress.ts</a>. The AI draft is not retained.</td><td><a href="https://github.com/BMC-YK/redline-sim/commit/50234df">50234df</a> added saved-event lookup for citations outside the recent feed; <a href="https://github.com/BMC-YK/redline-sim/commit/9e358d2">9e358d2</a> connected displayed tool caps to execution limits. These developer-authored corrections expose API/state edge cases; whether they were hand-written needs author confirmation.</td></tr>
             </tbody>
           </table>
         </div>
@@ -71,6 +75,7 @@
           Evidence of the effect on productivity and quality: time saved or lost, defects introduced or caught, prompt
           iterations, manual corrections.
         </div>
+        <p>The repository supports a qualitative account of delivery and rework, not a measured AI speedup. Commit counts are not prompt counts, and elapsed commit time is not active development time.</p>
         <div class="table-wrap">
           <table>
             <caption>Table 6: Productivity and quality evidence.</caption>
@@ -78,11 +83,11 @@
               <tr><th scope="col">Measure</th><th scope="col">Value</th><th scope="col">Notes</th></tr>
             </thead>
             <tbody>
-              <tr><td>Time saved or lost</td><td>–</td><td>–</td></tr>
-              <tr><td>Defects introduced</td><td>–</td><td>–</td></tr>
-              <tr><td>Defects caught</td><td>–</td><td>–</td></tr>
-              <tr><td>Prompt iterations</td><td>–</td><td>–</td></tr>
-              <tr><td>Manual corrections</td><td>–</td><td>–</td></tr>
+              <tr><td>Time saved or lost</td><td>Not recorded</td><td>Scaffolding and test drafting are plausible benefits, but no timed AI/manual baseline is available. Evidence lookup, budget alignment, and merge repairs demonstrate rework without establishing hours lost.</td></tr>
+              <tr><td>Defects introduced</td><td>AI-attributable count unknown</td><td>Without generated drafts, integration bugs and runtime model failures cannot be counted as coding-assistant defects.</td></tr>
+              <tr><td>Defects caught</td><td>2 concrete integration corrections</td><td>Older citation retrieval (50234df) and displayed tool-budget alignment (9e358d2), linked above. This is a selected evidence sample, not the project-wide defect total.</td></tr>
+              <tr><td>Prompt iterations</td><td>Not recorded</td><td>Table 5 contains three example prompts, not a claim of three actual attempts. Saved sessions are needed to establish counts.</td></tr>
+              <tr><td>Manual corrections</td><td>Developer follow-ups verified; editing method unrecorded</td><td>Token semantics, evidence lookup, and <a href="https://github.com/BMC-YK/redline-sim/commit/d6cb298">conflict/Python-check repairs</a> demonstrate revisions. Git cannot distinguish hand edits from AI-assisted revisions.</td></tr>
             </tbody>
           </table>
         </div>
@@ -92,6 +97,7 @@
           A summary of your bounded agentic workflow (task, tool, outcome, human oversight). Link to the Agentic AI
           Workflow Report rather than repeating it.
         </div>
+        <p>The developer workflow is distinct from the simulator's runtime agents. <a href="https://github.com/BMC-YK/redline-sim/blob/main/tools/README.md">The developer-tool README</a> describes a Planner/Coder/Reviewer cycle, but the checked-in <a href="https://github.com/BMC-YK/redline-sim/blob/main/tools/test-build-workflow/loop.py">workflow loop</a> is empty in this snapshot. Its three-round limit and PR output are documented intent, not evidence of an executed autonomous build.</p>
         <div class="table-wrap">
           <table>
             <caption>Table 7: Bounded agentic workflow summary.</caption>
@@ -99,16 +105,25 @@
               <tr><th scope="col">Task</th><th scope="col">Tool</th><th scope="col">Outcome</th><th scope="col">Human Oversight</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>Plan target-app implementation</td><td>Documented Planner reads <a href="https://github.com/BMC-YK/redline-sim/blob/main/target-app/workflow-spec/services.md">service specifications</a> and contract tests.</td><td>Intended output: small coding tasks; no execution transcript is committed.</td><td>Humans define requirements and acceptance criteria.</td></tr>
+              <tr><td>Implement and review target-app tasks</td><td>Documented Coder/Reviewer loop; at most 3 rounds or its token budget.</td><td>Intended output: tested code, step log, and a PR. Empty scripts mean execution is unverified.</td><td>The README explicitly requires human review before merging.</td></tr>
+              <tr><td>Investigate a runtime incident</td><td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/team.py">Team responder</a> and shared loop; allowlisted tools, time/token limits, and at most 3 team cycles.</td><td>Persisted model/tool steps, evidence-backed handoffs, and gated action proposals.</td><td>Trainees review pending high-risk fixes in training mode; benchmark and runbook automation follow their configured gate policy.</td></tr>
             </tbody>
           </table>
         </div>
 
+        <div class="todo" id="agentic-report">Agentic AI Workflow Report: insert the final report URL here. Include actual prompts, AI drafts, human edits, iteration logs, timing records, and review/test results. This summary does not duplicate the full report.</div>
+
         <h3>Where AI Helped and Where It Failed</h3>
         <div class="todo">Where AI helped and where it failed.</div>
+        <p>AI assistance is well suited to drafting role adapters, typed payloads, UI scaffolds, and edge-case tests around an existing contract. The shared loop gives all specialists reusable validation, accounting, and recording. However, the repository does not quantify how much work a coding assistant produced or establish that a particular over-engineered AI draft was removed.</p>
+        <p>Runtime AI needed concrete corrections: <a href="https://github.com/BMC-YK/redline-sim/commit/31e63b6">31e63b6</a> tightened prompts and addressed team timeouts; <a href="https://github.com/BMC-YK/redline-sim/commit/4447d44">4447d44</a> increased token headroom; 4b1bfca preserved tool requests. Structured JSON makes replies parseable, not deterministic or correct. Growing transcripts can exceed the remaining token threshold on a call, and citations still require validation before supporting a diagnosis.</p>
 
         <h3>Verifying AI-Generated Code</h3>
         <div class="todo">How your team verified AI-generated code before accepting it.</div>
+        <p><strong>PR integration:</strong> PR #49 integrated responder hardening; <a href="https://github.com/BMC-YK/redline-sim/pull/43">PR #43</a> merged evidence-card work and <a href="https://github.com/BMC-YK/redline-sim/pull/44">PR #44</a> merged timers/budgets. Merge records establish integration, but alone do not prove review of every generated line or enforcement of branch protection. Reviewer sign-offs and CI run results belong in the workflow report.</p>
+        <p><strong>Automated checks:</strong> <a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/ci.yml">CI</a> runs Ruff lint/format checks, mypy, and pytest for both Python projects, plus the frontend build and Node tests. A Postgres job checks migrations and database integration. <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_agent_loop.py">Agent-loop tests</a> cover malformed calls, limits, missing usage, recorder failures, cancellation, and snapshots. <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_investigator.py">Investigator tests</a> reject unsupported evidence; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_remediator.py">Remediator tests</a> check gate-only proposals and duplicates. <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_pending_actions.py">Pending-action tests</a> cover older citations and ownership; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_run_progress.py">progress tests</a> check timestamps and budgets. These are committed verification mechanisms, not newly executed test results for this report edit.</p>
+        <p><strong>Manual acceptance:</strong> the integration checklist is to launch a training run, follow triage through remediation, inspect a citation older than the live feed, approve/deny a proposal, let one expire, and verify that timers stop and budgets match the backend. Repeat with a failed request and a different run to check stale state. Actual observations and pre-merge results should accompany the workflow report: the inspected snapshot contains no manual test log establishing when these checks were performed.</p>
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">
