@@ -48,37 +48,126 @@
 
       <section id="extra-credit">
         <h2>Extra Credit</h2>
-        <div class="todo">
-          Only if claimed. Each claim must also be listed in a submission comment on the Presentation &amp; Demo
-          assignment. Delete any subsection you aren't claiming.
-        </div>
+        <p>
+          We claim two items below: two more MMFs (+10) and containerization with Docker (+5). Each claim is
+          also listed in our submission comment on the Presentation &amp; Demo assignment.
+        </p>
 
         <h3>More MMFs</h3>
-        <div class="todo">
-          Each additional MMF with its user story, acceptance criteria, status, and screenshots from the deployed app.
-        </div>
-        <div class="mmf">
-          <h4>MMF 5: Name</h4>
-          <p><strong>User Story:</strong> As a …, I want … so that ….</p>
+        <p>
+          Beyond the four Must MMFs in <a href="requirements.html">Section 3</a>, two more features shipped to the
+          deployed app.
+        </p>
+
+        <div class="mmf" id="mmf-5">
+          <h4>MMF 5: Red Director Scenario Generation</h4>
+          <p><strong>User Story:</strong> As a trainee, I want to generate a new incident at a difficulty I choose,
+            so that I can keep practicing on scenarios I haven't memorized.</p>
           <p><strong>Acceptance Criteria:</strong></p>
-          <ul><li>–</li></ul>
-          <p class="status-line"><strong>Final Status:</strong> Complete / Partial / Not Done</p>
+          <ul>
+            <li>On the Launcher, the trainee picks Easy, Medium or Hard and selects Generate. The new scenario appears in the list, tagged "Generated", and can be launched like a curated one.</li>
+            <li>Difficulty sets the number of decoys: Easy 0, Medium 1, Hard 2.</li>
+            <li>The agent only chooses from fixed menus (fault, decoys, fix). Code builds the final spec, and a <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/red_director/validator.py">validator</a> rejects drafts that break a rule. Examples: a title that names the cause, a decoy that repeats the fault's log phrase, or a fix that doesn't match the fault.</li>
+            <li>A rejected draft is regenerated with the reasons, up to 3 attempts in total. If no valid draft comes back, or 20 seconds pass, nothing is saved and the Launcher shows an error.</li>
+            <li>Generate is disabled when no AI model is configured.</li>
+          </ul>
+          <p><strong>Evidence:</strong> <a href="https://github.com/BMC-YK/redline-sim/pull/38">PR #38</a>,
+            <a href="https://github.com/BMC-YK/redline-sim/pull/66">PR #66</a>;
+            tests in <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_red_director.py"><code>test_red_director.py</code></a> (5)
+            and <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_red_director_validator.py"><code>test_red_director_validator.py</code></a> (15).</p>
+          <p class="status-line"><strong>Final Status:</strong> Complete</p>
           <figure>
-            <div class="shot">assets/img/mmf-5.png</div>
-            <figcaption>Figure 9: MMF 5 in the deployed app.</figcaption>
+            <img src="assets/img/mmf-5-red-director.png" alt="The Launcher listing five curated and six generated scenarios, each generated one tagged Generated with its difficulty, a Hard generated scenario selected, and the Generate a New Scenario panel with a difficulty picker." />
+            <figcaption>Figure 9: The deployed app's Launcher with six Red Director scenarios tagged "Generated"; a Hard one is selected, and the Generate panel is at the bottom.</figcaption>
           </figure>
         </div>
 
-        <h3>Innovative Use of AI in Testing</h3>
-        <div class="todo">What you did beyond the requirement, the tools used, and evidence of results.</div>
+        <div class="mmf" id="mmf-6">
+          <h4>MMF 6: Run History</h4>
+          <p><strong>User Story:</strong> As a trainee, I want to see my past drills and how I scored, so that I can
+            track my progress and reopen any debrief.</p>
+          <p><strong>Acceptance Criteria:</strong></p>
+          <ul>
+            <li>The page lists only the signed-in user's completed runs, newest first. Each row shows date, scenario, level, responder, mode, outcome, responder score and the trainee's score.</li>
+            <li>A summary at the top counts all completed runs.</li>
+            <li>The list filters by scenario, by responder and by mode (training or benchmark). Pages hold 25 runs.</li>
+            <li>Each row opens that run's Debrief.</li>
+            <li>A run still in progress never appears, and nobody can see another user's runs.</li>
+          </ul>
+          <p><strong>Evidence:</strong> <a href="https://github.com/BMC-YK/redline-sim/pull/47">PR #47</a>,
+            <a href="https://github.com/BMC-YK/redline-sim/pull/56">PR #56</a>;
+            API in <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/runs.py#L124"><code>runs.py</code></a>,
+            screen in <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/pages/RunHistory.tsx"><code>RunHistory.tsx</code></a>.</p>
+          <p class="status-line"><strong>Final Status:</strong> Complete</p>
+          <figure>
+            <img src="assets/img/mmf-6-run-history.png" alt="Run History showing summary cards (2 runs, 100% recovered, average trainee score 100, average time to mitigate 0:23), mode and filter controls, and two recovered training runs of Checkout Errors Spike: one by the 3-Agent Team and one by the Runbook Bot." />
+            <figcaption>Figure 10: Run History in the deployed app after two drills on 8 December 2026, each row linking to its Debrief.</figcaption>
+          </figure>
+        </div>
 
         <h3>Containerization (Docker)</h3>
-        <div class="todo">Your Dockerfile(s) and setup, how you used them, and the benefits for your project.</div>
+        <p>
+          Redline is two Python services and four databases or caches. Docker gives every developer the same
+          stack with one command, and the same images run in production.
+        </p>
 
-        <h3>AI Survey or Extensive Automated Black-Box Testing</h3>
-        <div class="todo">
-          Confirmation of survey completion, or the automated black-box tests beyond the requirement with results.
+        <h4>Images</h4>
+        <p>
+          There are two Dockerfiles. Both start from <code>python:3.12-slim</code> and install dependencies with
+          <code>uv</code> from the committed lock file (<code>uv sync --no-dev</code>), so every build gets the same
+          package versions. The dependency layer is copied before the source, so a code change doesn't reinstall
+          packages.
+        </p>
+        <ul>
+          <li><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/Dockerfile"><code>control-plane/Dockerfile</code></a>: the FastAPI control plane, served by Uvicorn on port 8000. The same image runs on Cloud Run, and as one-off Cloud Run jobs for migrations and scenario seeding.</li>
+          <li><a href="https://github.com/BMC-YK/redline-sim/blob/main/target-app/Dockerfile"><code>target-app/Dockerfile</code></a>: <em>one</em> image for the storefront, orders and inventory services and the load generator. The container command picks which one runs. It runs as a non-root user, and <code>/var/lib/redline</code> keeps fault knobs across the crash-loop fault's restarts.</li>
+        </ul>
+        <pre><code># target-app/Dockerfile (excerpt)
+FROM python:3.12-slim
+COPY --from=ghcr.io/astral-sh/uv:0.5.11 /uv /bin/uv
+COPY pyproject.toml uv.lock* ./
+RUN uv sync --no-dev --no-install-project
+COPY . .
+RUN useradd --system --uid 10001 --home-dir /app redline \
+    &amp;&amp; mkdir -p /var/lib/redline &amp;&amp; chown redline:redline /var/lib/redline
+USER redline
+CMD ["uvicorn", "services.storefront.main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre>
+
+        <h4>Compose Files</h4>
+        <div class="table-wrap">
+          <table>
+            <caption>Table 17: Services in the local stack (<a href="https://github.com/BMC-YK/redline-sim/blob/main/docker-compose.yml"><code>docker-compose.yml</code></a>).</caption>
+            <thead>
+              <tr><th scope="col">Service</th><th scope="col">Image</th><th scope="col">Role</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>postgres</code></td><td>postgres:16</td><td>Control plane database: runs, telemetry, scores, scenarios</td></tr>
+              <tr><td><code>control-plane</code></td><td>built from <code>control-plane/</code></td><td>API, runner, agents; port 8000. Applies migrations on start.</td></tr>
+              <tr><td><code>storefront</code>, <code>orders</code>, <code>inventory</code></td><td><code>redline-target</code> (shared)</td><td>The breakable store; storefront on port 8001</td></tr>
+              <tr><td><code>loadgen</code></td><td><code>redline-target</code> (shared)</td><td>Fake shopper traffic, started by the runner</td></tr>
+              <tr><td><code>target-db</code></td><td>postgres:16-alpine</td><td>The store's orders and stock</td></tr>
+              <tr><td><code>redis</code></td><td>redis:7</td><td>The store's product cache (F5 takes it down)</td></tr>
+            </tbody>
+          </table>
         </div>
+        <p>
+          The databases and Redis have health checks, and the services wait for them (<code>depends_on</code>), so
+          <code>docker compose up -d --build</code> brings up all 8 containers in a working order. Production
+          uses two more compose files.
+          <a href="https://github.com/BMC-YK/redline-sim/blob/main/target-app/docker-compose.vm.yml"><code>docker-compose.vm.yml</code></a>
+          and <a href="https://github.com/BMC-YK/redline-sim/blob/main/infra/vm/docker-compose.deploy.yml"><code>docker-compose.deploy.yml</code></a>
+          run the store on the Compute Engine VM, using the image the deploy workflow pushed to Artifact Registry.
+        </p>
+
+        <h4>Benefits for This Project</h4>
+        <ul>
+          <li><strong>Faults need a real system.</strong> Redline breaks things on purpose: it kills Redis, shrinks a connection pool and crash-loops a service. Containers make these failures real and easy to reset, without touching a developer's machine.</li>
+          <li><strong>Same stack locally and in production.</strong> The images CI builds are the ones Cloud Run and the VM run, tagged with the commit SHA, so a rollback redeploys an exact earlier image.</li>
+          <li><strong>One-command setup.</strong> A new teammate runs <code>docker compose up -d --build</code> instead of installing PostgreSQL, Redis and two Python environments by hand.</li>
+          <li><strong>Repeatable tests.</strong> The integration tests in Table 16 ran in the <code>uv</code> container against a throwaway <code>postgres:16-alpine</code> container.</li>
+          <li><strong>Drawback:</strong> the full stack needs about 8 GB of RAM and 5 GB of disk, and Docker Desktop must be running. The web app therefore stays outside Compose, on the Vite dev server.</li>
+        </ul>
+
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">
