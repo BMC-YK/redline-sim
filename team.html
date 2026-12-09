@@ -28,19 +28,19 @@
     <nav class="toc" aria-label="Report Sections">
       <h2>Contents</h2>
       <ol>
-        <li><a href="index.html">Introduction &amp; Background</a></li>
+        <li><a href="index.html">Introduction</a></li>
         <li><a href="technologies.html">Technologies</a></li>
         <li><a href="requirements.html">Requirements &amp; MMFs</a></li>
-        <li><a href="architecture.html">Architecture &amp; Design</a></li>
+        <li><a href="architecture.html">Architecture</a></li>
         <li><a href="patterns.html">Design Patterns</a></li>
         <li><a href="ai-workflow.html">AI-Assisted Implementation &amp; Workflow</a></li>
-        <li><a href="testing.html">Testing Strategy</a></li>
+        <li><a href="testing.html">Testing</a></li>
         <li><a href="deployment.html">Deployment &amp; Delivery</a></li>
         <li><a href="challenges.html">Challenges &amp; Innovations</a></li>
         <li><a href="outcomes.html">Outcomes &amp; Evaluation</a></li>
         <li><a href="future.html">Future Directions</a></li>
+        <li><a href="team.html" aria-current="page">Team Contributions</a></li>
         <li class="unnumbered"><a href="extra-credit.html">Extra Credit</a></li>
-        <li value="12"><a href="team.html" aria-current="page">Team Contributions</a></li>
       </ol>
     </nav>
 
@@ -54,9 +54,28 @@
               <tr><th scope="col">Member</th><th scope="col">Features</th><th scope="col">Components</th><th scope="col">Documents</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>Bryant Morales-Chora</td>
+              <td>
+                <li>Target App</li>
+                <li>Fault/Decoy Switches & Fix Actions</li>
+                <li>Frontend Screens</li>
+                <li>Multi-Agent Reliability & Hardening</li>
+                <li>Red Director & Scribe Reconfiguration</li>
+              </td>
+              <td>
+                <li>Repository Setup & infrastructure</li>
+                <li>Deploy Pipeline (w/ Muneeb)</li>
+                <li>Bug Fixes & Testing</li>
+
+              </td>
+              <td>
+                <li>Project Doucmentation/Planning (Architecture, Stack, Database Schema Model, API/Screen UI Diagram, etc.)</li>
+                <li>User Story & Requirements (Functional/Non-Functional)</li>
+                <li>Jira Scrum Master</li>
+                <li>Report Pages Setup & Sections 1-4</li>
+              </td></tr>
               <tr>
-                <th scope="row">Member B &ndash; Maryam Kassem</th>
+                <th scope="row">Maryam Kassem</th>
                 <td>
                   <ul>
                     <li><a href="https://github.com/BMC-YK/redline-sim/commit/f26a442">Frontend shell</a> and <a href="https://github.com/BMC-YK/redline-sim/commit/1c71951">Launcher screen</a></li>
@@ -76,9 +95,9 @@
                 </td>
                 <td><a href="patterns.html">Design Patterns</a> and <a href="future.html">Future Directions</a> report sections. Control-plane README updates for <a href="https://github.com/BMC-YK/redline-sim/commit/38dc05b">event replay</a>, the <a href="https://github.com/BMC-YK/redline-sim/commit/97fc5db">LLM wrapper</a>, and the <a href="https://github.com/BMC-YK/redline-sim/commit/07f36e0">single-agent baseline</a>.</td>
               </tr>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>Muneeb Ali Asif</td><td>–</td><td>–</td><td>–</td></tr>
               <tr>
-                <th scope="row">Member D &ndash; Philip Chryssochoos</th>
+                <th scope="row">Philip Chryssochoos</th>
                 <td>
                   <ul>
                     <li><a href="https://github.com/BMC-YK/redline-sim/commit/1495ac7">Reset Environment</a>: reverts every fault and decoy and frees the run lock</li>
@@ -103,10 +122,8 @@
                 <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/agent_loop.py">agent_loop.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/step_recorder.py">step_recorder.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/first_responder.py">first_responder.py</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/investigator.py">investigator.py</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/remediator.py">remediator.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/actions.py">actions.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/run_progress.py">run_progress.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/components/budgetMath.ts">budgetMath.ts</a>. Original EvidenceCard and timer/budget components were later consolidated into <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/components/console/ApprovalPanel.tsx">ApprovalPanel.tsx</a> and <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/pages/LiveConsole.tsx">LiveConsole.tsx</a> by subsequent team work.</td>
                 <td>Project 2 Report: <a href="ai-workflow.html">Section 6: AI-Assisted Implementation and Agentic Workflow</a>; <a href="challenges.html">Section 9: Challenges and Innovations</a>. Feature documentation and tests accompany the linked implementation commits.</td>
               </tr>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
               <tr>
-                <th scope="row">Member E &ndash; Aditi Kulkarni</th>
+                <th scope="row">Aditi Kulkarni</th>
                 <td><a href="https://github.com/BMC-YK/redline-sim/pull/45">Benchmark setup and results screen (RL-60)</a>, including scenario and responder selection, benchmark launch, and results display.</td>
                 <td><a href="https://github.com/BMC-YK/redline-sim/pull/15">Runbook Responder (RL-31)</a>, Live Console metrics regression coverage, and baseline Approval Gate black-box cases.</td>
                 <td><a href="testing.html">AI Tools in Testing and Comparative Analysis</a> for the final report, plus the quality-control sections of the Redline Test Plan.</td>
@@ -117,7 +134,8 @@
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">
-        <a class="prev" href="extra-credit.html"><span>Previous</span>Extra Credit</a>
+        <a class="prev" href="future.html"><span>Previous</span>Future Directions</a>
+        <a class="next" href="extra-credit.html"><span>Next</span>Extra Credit</a>
       </nav>
     </main>
   </div>

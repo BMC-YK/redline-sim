@@ -28,19 +28,19 @@
     <nav class="toc" aria-label="Report Sections">
       <h2>Contents</h2>
       <ol>
-        <li><a href="index.html">Introduction &amp; Background</a></li>
+        <li><a href="index.html">Introduction</a></li>
         <li><a href="technologies.html">Technologies</a></li>
         <li><a href="requirements.html">Requirements &amp; MMFs</a></li>
-        <li><a href="architecture.html">Architecture &amp; Design</a></li>
+        <li><a href="architecture.html">Architecture</a></li>
         <li><a href="patterns.html">Design Patterns</a></li>
         <li><a href="ai-workflow.html" aria-current="page">AI-Assisted Implementation &amp; Workflow</a></li>
-        <li><a href="testing.html">Testing Strategy</a></li>
+        <li><a href="testing.html">Testing</a></li>
         <li><a href="deployment.html">Deployment &amp; Delivery</a></li>
         <li><a href="challenges.html">Challenges &amp; Innovations</a></li>
         <li><a href="outcomes.html">Outcomes &amp; Evaluation</a></li>
         <li><a href="future.html">Future Directions</a></li>
+        <li><a href="team.html">Team Contributions</a></li>
         <li class="unnumbered"><a href="extra-credit.html">Extra Credit</a></li>
-        <li value="12"><a href="team.html">Team Contributions</a></li>
       </ol>
     </nav>
 
@@ -50,10 +50,6 @@
         <h2>6. AI-Assisted Implementation and Agentic Workflow</h2>
 
         <h3>AI-Assisted Feature Implementation</h3>
-        <div class="todo">
-          How AI tools were used to implement features: concrete examples with prompts, AI output, and what you changed
-          by hand.
-        </div>
         <p>This work connects the bounded agent loop, Blue-Team responders, and the trainee's evidence and budget interface. The examples below use <strong>illustrative coding prompts, not saved transcripts</strong>. Git verifies delivered code and later corrections, but cannot establish which lines AI generated or which edits were entirely hand-written.</p>
         <p>Source baseline: <code>origin/main</code> at <a href="https://github.com/BMC-YK/redline-sim/commit/4c38bb7">4c38bb7</a>. Local <code>main</code> still contains the initial scaffold. File links target GitHub's main branch; commit links preserve historical evidence.</p>
         <div class="table-wrap">
@@ -71,10 +67,6 @@
         </div>
 
         <h3>Effect on Productivity and Quality</h3>
-        <div class="todo">
-          Evidence of the effect on productivity and quality: time saved or lost, defects introduced or caught, prompt
-          iterations, manual corrections.
-        </div>
         <p>The repository supports a qualitative account of delivery and rework, not a measured AI speedup. Commit counts are not prompt counts, and elapsed commit time is not active development time.</p>
         <div class="table-wrap">
           <table>
@@ -93,7 +85,7 @@
         </div>
 
         <h3>Bounded Agentic Workflow</h3>
-        <div class="todo">
+        <div>
           A summary of your bounded agentic workflow (task, tool, outcome, human oversight). Link to the Agentic AI
           Workflow Report rather than repeating it.
         </div>
@@ -112,15 +104,12 @@
           </table>
         </div>
 
-        <div class="todo" id="agentic-report">Agentic AI Workflow Report: insert the final report URL here. Include actual prompts, AI drafts, human edits, iteration logs, timing records, and review/test results. This summary does not duplicate the full report.</div>
 
         <h3>Where AI Helped and Where It Failed</h3>
-        <div class="todo">Where AI helped and where it failed.</div>
         <p>AI assistance is well suited to drafting role adapters, typed payloads, UI scaffolds, and edge-case tests around an existing contract. The shared loop gives all specialists reusable validation, accounting, and recording. However, the repository does not quantify how much work a coding assistant produced or establish that a particular over-engineered AI draft was removed.</p>
         <p>Runtime AI needed concrete corrections: <a href="https://github.com/BMC-YK/redline-sim/commit/31e63b6">31e63b6</a> tightened prompts and addressed team timeouts; <a href="https://github.com/BMC-YK/redline-sim/commit/4447d44">4447d44</a> increased token headroom; 4b1bfca preserved tool requests. Structured JSON makes replies parseable, not deterministic or correct. Growing transcripts can exceed the remaining token threshold on a call, and citations still require validation before supporting a diagnosis.</p>
 
         <h3>Verifying AI-Generated Code</h3>
-        <div class="todo">How your team verified AI-generated code before accepting it.</div>
         <p><strong>PR integration:</strong> PR #49 integrated responder hardening; <a href="https://github.com/BMC-YK/redline-sim/pull/43">PR #43</a> merged evidence-card work and <a href="https://github.com/BMC-YK/redline-sim/pull/44">PR #44</a> merged timers/budgets. Merge records establish integration, but alone do not prove review of every generated line or enforcement of branch protection. Reviewer sign-offs and CI run results belong in the workflow report.</p>
         <p><strong>Automated checks:</strong> <a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/ci.yml">CI</a> runs Ruff lint/format checks, mypy, and pytest for both Python projects, plus the frontend build and Node tests. A Postgres job checks migrations and database integration. <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_agent_loop.py">Agent-loop tests</a> cover malformed calls, limits, missing usage, recorder failures, cancellation, and snapshots. <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_investigator.py">Investigator tests</a> reject unsupported evidence; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_remediator.py">Remediator tests</a> check gate-only proposals and duplicates. <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_pending_actions.py">Pending-action tests</a> cover older citations and ownership; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/tests/unit/test_run_progress.py">progress tests</a> check timestamps and budgets. These are committed verification mechanisms, not newly executed test results for this report edit.</p>
         <p><strong>Manual acceptance:</strong> the integration checklist is to launch a training run, follow triage through remediation, inspect a citation older than the live feed, approve/deny a proposal, let one expire, and verify that timers stop and budgets match the backend. Repeat with a failed request and a different run to check stale state. Actual observations and pre-merge results should accompany the workflow report: the inspected snapshot contains no manual test log establishing when these checks were performed.</p>
@@ -128,7 +117,7 @@
 
       <nav class="pager" aria-label="Previous and Next Sections">
         <a class="prev" href="patterns.html"><span>Previous</span>Design Patterns</a>
-        <a class="next" href="testing.html"><span>Next</span>Testing Strategy</a>
+        <a class="next" href="testing.html"><span>Next</span>Testing</a>
       </nav>
 
     </main>

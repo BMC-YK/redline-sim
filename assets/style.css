@@ -159,29 +159,6 @@ figure img {
 figcaption { margin-top: 0.4rem; color: var(--muted); font-size: 0.9rem; }
 
 
-/* Placeholders: delete each one once its content is written. */
-
-.todo {
-  margin: 0 0 1rem;
-  padding: 0.75rem 1rem;
-  color: var(--muted);
-  background: #fff8ec;
-  border: 1px dashed var(--amber);
-  border-radius: 6px;
-  font-size: 0.95rem;
-}
-.todo::before {
-  content: "Write here";
-  display: block;
-  margin-bottom: 0.25rem;
-  color: var(--amber);
-  font-family: var(--mono);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.todo ul { margin: 0.25rem 0 0; padding-left: 1.25rem; }
 .shot {
   display: grid;
   place-items: center;

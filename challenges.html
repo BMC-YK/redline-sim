@@ -28,19 +28,19 @@
     <nav class="toc" aria-label="Report Sections">
       <h2>Contents</h2>
       <ol>
-        <li><a href="index.html">Introduction &amp; Background</a></li>
+        <li><a href="index.html">Introduction</a></li>
         <li><a href="technologies.html">Technologies</a></li>
         <li><a href="requirements.html">Requirements &amp; MMFs</a></li>
-        <li><a href="architecture.html">Architecture &amp; Design</a></li>
+        <li><a href="architecture.html">Architecture</a></li>
         <li><a href="patterns.html">Design Patterns</a></li>
         <li><a href="ai-workflow.html">AI-Assisted Implementation &amp; Workflow</a></li>
-        <li><a href="testing.html">Testing Strategy</a></li>
+        <li><a href="testing.html">Testing</a></li>
         <li><a href="deployment.html">Deployment &amp; Delivery</a></li>
         <li><a href="challenges.html" aria-current="page">Challenges &amp; Innovations</a></li>
         <li><a href="outcomes.html">Outcomes &amp; Evaluation</a></li>
         <li><a href="future.html">Future Directions</a></li>
+        <li><a href="team.html">Team Contributions</a></li>
         <li class="unnumbered"><a href="extra-credit.html">Extra Credit</a></li>
-        <li value="12"><a href="team.html">Team Contributions</a></li>
       </ol>
     </nav>
 
@@ -50,7 +50,6 @@
         <h2>9. Challenges and Innovations</h2>
 
         <h3>Challenges</h3>
-        <div class="todo">Significant technical, team or AI-related challenges, and how you solved them.</div>
         <h4>Coordinating the browser, control plane, database, and target</h4>
         <p>A training run crosses React/Vite on Firebase Hosting, Firebase authentication, FastAPI on Cloud Run, Cloud SQL Postgres, a target app on a GCP VM, and the OpenAI API. Identity, API fields, run IDs, migrations, and endpoints must agree. <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/auth.py">Backend token verification</a> binds requests to users; <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/api/schema.d.ts">the frontend API schema</a> defines the client contract; and <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/runner/runtime.py">runtime wiring</a> connects responders, the approval gate, and the target. The <a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/deploy.yml">deployment workflow</a> migrates and seeds Cloud SQL before deploying the control plane, configures private VM connectivity, and deploys the web app to Firebase.</p>
         <p>RL-52/RL-53 exposed concrete integration gaps. Recent browser events could not resolve older citations, so <a href="https://github.com/BMC-YK/redline-sim/commit/50234df">50234df</a> added saved-event lookup with ownership checks. The displayed budget also had to reflect execution limits; <a href="https://github.com/BMC-YK/redline-sim/commit/9e358d2">9e358d2</a> connected progress reporting to responder limits. Current <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/run_progress.py">progress reporting</a> and <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/hooks/useRunProgress.ts">server-anchored polling</a> keep the backend authoritative rather than measuring elapsed time solely from component mount.</p>
@@ -64,7 +63,6 @@
         <p><a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/ci.yml">CI runs on pull requests to any target branch</a>, allowing stacked work to be checked before final integration. Its Postgres migration checks address another shared-state risk: independent schema changes must form a valid history and agree with the models. Merged PRs establish delivery; review conversations and CI run records are still needed to substantiate pre-merge sign-off.</p>
 
         <h3>Innovations</h3>
-        <div class="todo">Unique technical or methodological approaches that set your project apart.</div>
         <h4>A journaled incident-response loop</h4>
         <p>Redline Sim combines live investigation with an inspectable record of agent requests and observations. The <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/agent_loop.py">multi-step loop</a> captures model replies, tool requests/results, usage, and stop conditions; the <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/step_recorder.py">step recorder</a> stores ordered AgentStep records. This supports incident-response replay and debriefing without automatically re-executing recorded mutations. <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/components/debrief/IncidentTimeline.tsx">The debrief timeline</a> exposes the sequence to the trainee.</p>
         <h4>Specialized Blue-Team responders with feedback</h4>
