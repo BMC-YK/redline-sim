@@ -45,7 +45,6 @@
     </nav>
 
     <main id="main">
-
       <section id="testing">
         <h2>7. Testing Strategy, Execution and AI Tool Analysis</h2>
 
@@ -164,7 +163,7 @@
                 <td>Trainee approves a fix that doesn't match the answer key</td>
                 <td>Unit, White-Box</td>
                 <td>The decision is labeled <code>harmful_approval</code>.</td>
-                <td><code>harmful_approval</code></td>
+                <td><code>harmful_approval</code>.</td>
                 <td>Pass</td>
               </tr>
               <tr>
@@ -272,51 +271,84 @@
         </div>
 
         <h3>AI Tools in Testing</h3>
-        <div class="todo">The AI tools used in black-box and white-box testing and how you applied them.</div>
+        <p>We used OpenAI Codex to expand the API cases and Claude Code to exercise the Approval Gate’s internal logic.</p>
         <div class="table-wrap">
           <table>
             <caption>Table 12: AI tools used in testing.</caption>
             <thead>
-              <tr><th scope="col">AI Tool</th><th scope="col">Black-Box or White-Box</th><th scope="col">How It Was Applied</th></tr>
+              <tr>
+                <th scope="col">AI Tool</th>
+                <th scope="col">Method</th>
+                <th scope="col">How It Was Applied</th>
+              </tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td></tr>
+              <tr>
+                <th scope="row">OpenAI Codex</th>
+                <td>Black-box</td>
+                <td>Generated pytest cases for the Approval Gate decision endpoint using FastAPI's TestClient. The team checked HTTP responses, final action status and command delivery to a fake target. Codex parameterized the repeat-decision cases and added invalid-input, deadline and target-failure cases. All 12 test instances passed across nine distinct cases.</td>
+              </tr>
+              <tr>
+                <th scope="row">Claude Code</th>
+                <td>White-box</td>
+                <td>Used the Approval Gate source and test plan to draft tests for internal decision paths. The tests used a fake clock and fake target client and ran against PostgreSQL 16. All 26 test instances passed. The team also tested whether the suite could detect seven deliberately introduced bugs.</td>
+              </tr>
             </tbody>
           </table>
         </div>
 
         <h3>Comparative Analysis: AI-Assisted vs. Traditional Testing</h3>
-        <div class="todo">
-          Compare AI-assisted and traditional testing on development time, defects found, coverage, edge cases caught,
-          and ease of writing and maintaining tests, supported by metrics, tables or charts.
-        </div>
+        <p>Table 13 uses the earlier Approval Gate test-plan exercise. The team defined the three baseline cases and used ChatGPT to help set up and run them. The coverage figures below apply to the Approval Gate module in that exercise. Table 11 reports coverage for the release.</p>
         <div class="table-wrap">
           <table>
-            <caption>Table 13: AI-assisted vs. traditional testing.</caption>
+            <caption>Table 13: AI-assisted testing and the team-defined baseline in the Approval Gate exercise.</caption>
             <thead>
-              <tr><th scope="col">Criterion</th><th scope="col">AI-Assisted</th><th scope="col">Traditional</th></tr>
+              <tr>
+                <th scope="col">Criterion</th>
+                <th scope="col">AI-Assisted</th>
+                <th scope="col">Team-Defined Baseline</th>
+              </tr>
             </thead>
             <tbody>
-              <tr><td>Development time</td><td>–</td><td>–</td></tr>
-              <tr><td>Defects found</td><td>–</td><td>–</td></tr>
-              <tr><td>Coverage</td><td>–</td><td>–</td></tr>
-              <tr><td>Edge cases caught</td><td>–</td><td>–</td></tr>
-              <tr><td>Ease of writing tests</td><td>–</td><td>–</td></tr>
-              <tr><td>Ease of maintaining tests</td><td>–</td><td>–</td></tr>
+              <tr>
+                <th scope="row">Development time</th>
+                <td>Codex and Claude Code drafted cases and shared setup. Elapsed time was not recorded.</td>
+                <td>The team specified three API cases. Elapsed time was not recorded.</td>
+              </tr>
+              <tr>
+                <th scope="row">Defects found</th>
+                <td>No production defects were reported. Mutation testing exposed one missing check at exactly 120 seconds. After the team added that test, the suite caught all seven planted bugs.</td>
+                <td>No production defects were reported in the three executed API cases.</td>
+              </tr>
+              <tr>
+                <th scope="row">Coverage</th>
+                <td>All 12 black-box instances and 26 white-box instances passed. The white-box suite covered 102 of 102 statements and 22 of 22 branches in the Approval Gate module.</td>
+                <td>All three black-box cases passed. Separate statement and branch coverage figures were unavailable.</td>
+              </tr>
+              <tr>
+                <th scope="row">Edge cases caught</th>
+                <td>Covered all four repeat-decision combinations, unknown action IDs, invalid verdicts, deadline handling, and target failures.</td>
+                <td>Covered approval, denial, and a second approval of the same action.</td>
+              </tr>
+              <tr>
+                <th scope="row">Ease of writing tests</th>
+                <td>Shared setup and parameterization let the team run four repeat-decision combinations from one test.</td>
+                <td>The team specified requests and expected outcomes directly for three core behaviors.</td>
+              </tr>
+              <tr>
+                <th scope="row">Ease of maintaining tests</th>
+                <td>Shared fixtures kept setup in one place. The team reviewed those fixtures and the generated assertions against the requirements.</td>
+                <td>Each case had direct checks for the HTTP response and command delivery.</td>
+              </tr>
             </tbody>
           </table>
         </div>
-        <figure>
-          <div class="shot">assets/img/testing-comparison.png</div>
-          <figcaption>Figure 7: AI-assisted vs. traditional testing (chart).</figcaption>
-        </figure>
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">
         <a class="prev" href="ai-workflow.html"><span>Previous</span>AI-Assisted Implementation &amp; Workflow</a>
         <a class="next" href="deployment.html"><span>Next</span>Deployment &amp; Delivery</a>
       </nav>
-
     </main>
   </div>
 
