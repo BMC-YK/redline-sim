@@ -50,25 +50,182 @@
         <h2>10. Project Outcomes and Evaluation</h2>
 
         <h3>Final Status</h3>
+        <p>
+          Table 15 lists every MMF and project objective with its status on <code>main</code>, which is also what <a href="https://redlinesim.web.app">redlinesim.web.app</a> runs.
+          "Complete" means the feature is merged, deployed and covered by automated tests.
+        </p>
         <div class="table-wrap">
           <table>
             <caption>Table 15: Final status of every MMF and objective.</caption>
             <thead>
-              <tr><th scope="col">MMF or Objective</th><th scope="col">Final Status</th><th scope="col">Notes</th></tr>
+              <tr><th scope="col">MMF or Objective</th><th scope="col">Final Status</th><th scope="col">Evidence and Notes</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td></tr>
+              <tr>
+                <td><a href="requirements.html#mmf-1">MMF 1</a>: Launch a drill that injects a hidden fault and decoys into a live store</td>
+                <td>Complete</td>
+                <td>Five fault injectors (<a href="https://github.com/BMC-YK/redline-sim/tree/main/control-plane/app/faults">F1–F5</a>), four decoy injectors (<a href="https://github.com/BMC-YK/redline-sim/tree/main/control-plane/app/decoys">D1–D4</a>) and five curated scenarios, seeded on every deploy. PRs <a href="https://github.com/BMC-YK/redline-sim/pull/7">#7</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/9">#9</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/33">#33</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/50">#50</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/55">#55</a>.</td>
+              </tr>
+              <tr>
+                <td><a href="requirements.html#mmf-2">MMF 2</a>: AI responders investigate and propose fixes; the trainee approves or denies risky ones</td>
+                <td>Complete</td>
+                <td>Runbook, single-agent and three-agent responders behind one interface. The <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/gate/approval_gate.py">Approval Gate</a> holds high-risk actions and auto-denies them after 20 s. AI reliability fixes continued into the final week (PRs <a href="https://github.com/BMC-YK/redline-sim/pull/63">#63</a>–<a href="https://github.com/BMC-YK/redline-sim/pull/69">#69</a>).</td>
+              </tr>
+              <tr>
+                <td><a href="requirements.html#mmf-3">MMF 3</a>: Live Console streams the store's health, alerts and the responder's actions</td>
+                <td>Complete</td>
+                <td>SSE event stream, per-service health tiles, detection and mitigation timers, budget bars and the Evidence Card. PRs <a href="https://github.com/BMC-YK/redline-sim/pull/16">#16</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/43">#43</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/44">#44</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/48">#48</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/59">#59</a>.</td>
+              </tr>
+              <tr>
+                <td><a href="requirements.html#mmf-4">MMF 4</a>: Automatic scoring and a Debrief with a cited postmortem</td>
+                <td>Complete</td>
+                <td>Referee scores the responder and grades each trainee decision; the answer key stays hidden until the run ends (<a href="https://github.com/BMC-YK/redline-sim/pull/27">#27</a>). The Scribe refuses to save a postmortem with uncited or unknown citations (<a href="https://github.com/BMC-YK/redline-sim/pull/29">#29</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/40">#40</a>). Debrief page: <a href="https://github.com/BMC-YK/redline-sim/pull/41">#41</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/42">#42</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/46">#46</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/57">#57</a>.</td>
+              </tr>
+              <tr>
+                <td><a href="extra-credit.html#mmf-5">MMF 5</a> (extra): Red Director generates a new scenario at a chosen difficulty</td>
+                <td>Complete</td>
+                <td>Generated specs pass a validator with reject-and-retry (3 attempts, 20 s limit). PRs <a href="https://github.com/BMC-YK/redline-sim/pull/38">#38</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/66">#66</a>.</td>
+              </tr>
+              <tr>
+                <td><a href="extra-credit.html#mmf-6">MMF 6</a> (extra): Run History with filters and links to each Debrief</td>
+                <td>Complete</td>
+                <td>PRs <a href="https://github.com/BMC-YK/redline-sim/pull/47">#47</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/56">#56</a>.</td>
+              </tr>
+              <tr>
+                <td>Benchmark Lab: run many drills unattended and compare responders</td>
+                <td>Partial</td>
+                <td>The batch runner and <code>POST/GET /benchmarks</code> are on <code>main</code> and tested (<a href="https://github.com/BMC-YK/redline-sim/pull/25">#25</a>). The screen was built (<a href="https://github.com/BMC-YK/redline-sim/pull/45">#45</a>, <a href="https://github.com/BMC-YK/redline-sim/pull/58">#58</a>) but never merged to <code>main</code>, so the deployed page is still a placeholder.</td>
+              </tr>
+              <tr>
+                <td>Objective: deploy the whole system on Google Cloud with automatic delivery</td>
+                <td>Complete</td>
+                <td>Every merge to <code>main</code> deploys through <a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/deploy.yml"><code>deploy.yml</code></a> to Firebase Hosting, Cloud Run, Cloud SQL and a Compute Engine VM. See <a href="deployment.html">Deployment</a>.</td>
+              </tr>
+              <tr>
+                <td>Objective: a drill takes at most five minutes</td>
+                <td>Complete</td>
+                <td>The runner ends every run at 300 s (<a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/runner/runner.py#L85"><code>runner.py</code></a>), and the store is reset afterwards.</td>
+              </tr>
+              <tr>
+                <td>Objective: no secrets in the repository</td>
+                <td>Complete</td>
+                <td>Secrets come from Secret Manager in GCP and a git-ignored <code>.env</code> locally; deploys use Workload Identity Federation, so no key files exist.</td>
+              </tr>
+              <tr>
+                <td>Objective: automated tests run on every pull request</td>
+                <td>Complete</td>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/.github/workflows/ci.yml"><code>ci.yml</code></a> runs Ruff, mypy, pytest and the web build. Results are in Table 16.</td>
+              </tr>
+              <tr>
+                <td>Objective: repo-level end-to-end tests that click through each MMF (Playwright)</td>
+                <td>Not Done</td>
+                <td><a href="https://github.com/BMC-YK/redline-sim/tree/main/tests/e2e"><code>tests/e2e</code></a> holds only a Playwright config, and <code>tests/api</code> is empty. Replaced by hand-run and AI-driven end-to-end checks in a real browser across all MMFs, which found defects the unit tests missed (see below).</td>
+              </tr>
+              <tr>
+                <td>Objective: agentic build workflow in <code>tools/</code> (Planner, Coder, Reviewer)</td>
+                <td>Not Done</td>
+                <td>The <a href="https://github.com/BMC-YK/redline-sim/tree/main/tools/test-build-workflow">scripts</a> are empty placeholders from the initial file structure. We chose interactive AI assistants, with a human reviewing every pull request, over an autonomous loop. See <a href="ai-workflow.html">Section 6</a>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Quantitative Evidence</h3>
+        <p>
+          The test figures below come from running each suite on commit <code>4c38bb7</code> on 8 December 2026: the
+          Python suites in Docker against PostgreSQL 16 with <code>pytest-cov</code>, and the web suite with Node's
+          built-in test runner. Repository figures come from the GitHub API on the same day.
+        </p>
+        <div class="table-wrap">
+          <table>
+            <caption>Table 16: Measured outcomes on the final <code>main</code> branch.</caption>
+            <thead>
+              <tr><th scope="col">Measure</th><th scope="col" class="num">Result</th><th scope="col">Notes</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Control plane tests</td><td class="num">449 passed, 0 failed</td><td>Unit and integration tests, 29 s</td></tr>
+              <tr><td>Control plane line coverage</td><td class="num">95%</td><td>261 of 5,081 statements not run</td></tr>
+              <tr><td>Target app tests</td><td class="num">67 passed, 10 skipped</td><td>The 10 skipped smoke tests need the running stack. One test failed once under coverage, then passed on three reruns.</td></tr>
+              <tr><td>Target app line coverage</td><td class="num">96%</td><td>50 of 1,208 statements not run</td></tr>
+              <tr><td>Web app tests</td><td class="num">17 passed, 0 failed</td><td>Console model and Debrief logic</td></tr>
+              <tr><td>Pull requests</td><td class="num">63 merged, 6 closed</td><td>Closed PRs were superseded or abandoned</td></tr>
+              <tr><td>Commits on <code>main</code></td><td class="num">111</td><td>Excluding merge commits, 26 Oct to 7 Dec 2026</td></tr>
+              <tr><td>CI runs</td><td class="num">173 of 209 passed (83%)</td><td>Lint, type and test failures were fixed on the branch before merging</td></tr>
+              <tr><td>Deploys, all time</td><td class="num">42 of 96 passed (44%)</td><td>51 of the 54 failures happened while the pipeline was being built (12 to 29 Nov)</td></tr>
+              <tr><td>Deploys since 30 Nov</td><td class="num">41 of 44 passed (93%)</td><td>After the pipeline was stable</td></tr>
+              <tr><td>Fault types, decoy types, curated scenarios</td><td class="num">5, 4, 5</td><td>Plus any number generated by the Red Director</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>Assessment Against Initial Objectives</h3>
-        <div class="todo">
-          A critical assessment of outcomes against your initial objectives, using quantitative and qualitative evidence.
-        </div>
+        <p>
+          Our starting objective was a place where on-call engineers can practice supervising AI responders during
+          a live incident, in a drill that takes at most five minutes and is graded automatically. Against that
+          objective, the core loop was delivered. All four Must MMFs are complete and deployed. A trainee can launch
+          a drill, watch the store fail on the Live Console, approve or deny the responder's risky fixes, and read a
+          graded Debrief with a cited postmortem, all within the 300-second cap. Two features beyond the Must set,
+          the Red Director and Run History, also shipped (Table 15).
+        </p>
+        <p>
+          The main feature that fell short is the Benchmark Lab. Its batch runner and API are on <code>main</code>
+          and tested, but the screen was never merged, so the deployed app cannot compare responders side by side.
+          This matters more than one missing screen suggests. The benchmark was how we planned to show, with
+          numbers, how the AI responders compare to the scripted runbook. Without it, our evidence on responder
+          quality comes from individual runs rather than batches.
+        </p>
+        <p>
+          On quality, the numbers are strong: 533 automated tests, 95% and 96% line coverage on the two Python
+          services, and CI on every pull request (Table 16). Coverage overstates our confidence in one area,
+          though. The agent tests use a fake LLM client, so they prove the code around the agents (tools, budgets,
+          the gate, scoring) but not whether a real model actually solves an incident. The Playwright suite meant
+          to cover that end to end was never written, and those checks were done by hand.
+        </p>
+        <p>
+          Delivery cost more time than planned. The deploy pipeline needed about two and a half weeks and 51
+          failed runs (12 to 29 November) before it was stable, and that squeezed the time left for later
+          features. Once stable, it succeeded on 41 of 44 deploys. The largest gap was AI responder reliability.
+          In end-to-end testing of the code before PR #63, the AI responders rarely recovered the store. Log
+          search matched a whole query as one phrase, and the First Responder could make only two tool calls. The
+          fixes merged on 4 December, four days before submission. In a check on the deployed app on 8 December,
+          the three-agent team recovered "Checkout Errors Spike" in 52 seconds (time to mitigate 0:31, five tool
+          calls, $0.009 of model cost) once the trainee approved its fix. The Runbook took 33 seconds on the same
+          scenario. One run is encouraging, but it doesn't show reliability across scenarios, which is what the
+          missing Benchmark screen would have measured. This also limits the training value: a supervision drill
+          works best when the AI is usually competent but sometimes wrong, so the trainee's approve or deny call
+          really matters. Overall, Redline met its core objective but delivered less evidence than planned,
+          because the benchmark screen and the end-to-end suite are missing.
+        </p>
 
         <h3>Effectiveness of AI-Assisted and Agentic Approaches</h3>
-        <div class="todo">How effective (or not) AI-assisted and agentic approaches were in reaching your goals.</div>
+        <p>
+          <strong>AI in the product.</strong> Redline's design rule was that AI proposes and deterministic code
+          decides. The Approval Gate holds every high-risk action for a human. The Scribe's citation check rejects
+          a postmortem with an uncited claim or an unknown event ID and regenerates once (#29, #40). The Red
+          Director picks only from fixed menus, code builds the spec, and a validator rejects bad drafts. These
+          guardrails were the most effective AI-related decision we made. When a model produced bad output, the
+          system caught it rather than showing it to the trainee as fact.
+        </p>
+        <p>
+          The AI responders were the least effective part. PRs #63 to #69 in the final week re-enabled the
+          responders, retuned their prompts, fixed LLM timeouts, logged model failures, kept tool requests across
+          replies and raised the multi-agent token budget. Six of those seven PRs were about the responders, the
+          seventh being the Red Director and Scribe re-configuration (#66). Throughout, the deterministic Runbook
+          responder worked and stayed the dependable baseline. Our lesson: agentic features with a small output we
+          can check, such as a scenario spec or a set of citations, were much easier to make reliable than an
+          open-ended loop like "investigate this outage".
+        </p>
+        <p>
+          <strong>AI in the process.</strong> <a href="ai-workflow.html">Section 6</a> covers how we used AI
+          assistants to build features. Measured against our goals, AI assistance helped most in review and
+          testing. AI-driven end-to-end testing in a real browser found defects that our unit tests missed. The
+          Benchmark page's scenario list returned 401 once sign-in was required (#55), run cost showed $0 when no
+          model rates were set, and the time-to-detect display showed raw decimals. It was less effective where we
+          planned to rely on autonomy. The Planner, Coder and Reviewer build loop in <code>tools/</code> was never
+          built, and we used interactive assistants with a human reviewing every pull request instead. Every
+          AI-written change still had to pass the same CI checks (Ruff, mypy, pytest, the web build) before it
+          merged.
+        </p>
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">
