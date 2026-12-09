@@ -51,35 +51,53 @@
 
         <h3>System Architecture</h3>
         <figure>
-          <div class="shot">assets/img/architecture.png</div>
-          <figcaption>Figure 1: Architecture of the whole system: frontend, backend, data store and external services.</figcaption>
+          <a href="assets/img/architecture.jpg"><img src="assets/img/architecture.jpg" width="1668" height="1809" alt="System architecture. The user reaches the Web Console (React on Firebase Hosting), which signs in through Firebase Auth and talks to the control plane over SSE and REST. GitHub Actions deploys on merge. Inside the control plane (FastAPI on Cloud Run), the Director, Scenario, Referee, Responder and Scribe modules exchange events over the Event Bus. Commands leave only through the Approval Gate to the Target App (storefront, orders, inventory, load generator, fault and decoy knobs), which posts telemetry to /ingest every 5 s. The control plane reads and writes Cloud SQL (Postgres with JSONB for specs, runs and scores) and calls the OpenAI API for the agents and the Scribe." /></a>
         </figure>
-        <div class="todo">Explain the architecture diagram.</div>
+        <div> The control plane is a modular monolith: one FastAPI service holds the Scenario Runner, 
+          Referee, Approval Gate, Responders, Red Director, Scribe, and an in-process event bus. The target app is
+          deployed seperately.
+        </div>
 
-        <h3>Deployment on Google Cloud</h3>
+        <h3>Google Cloud Deployment</h3>
         <figure>
-          <div class="shot">assets/img/deployment.png</div>
-          <figcaption>Figure 2: Deployment diagram: how the system runs on Google Cloud.</figcaption>
+          <a href="assets/img/deployment.png"><img src="assets/img/deployment.png" width="1520" height="1099" alt="Deployment diagram. Outside Google Cloud: the trainee's browser, the OpenAI API and GitHub Actions. The browser loads the app from Firebase Hosting and calls Cloud Run over REST and SSE. GitHub Actions pushes images to Artifact Registry. Inside the Google Cloud project, Cloud Run runs the control-plane container (FastAPI: REST, SSE, agents), which calls the OpenAI API, reads and writes Cloud SQL (Postgres: runs, events, decisions, scores, postmortems), reads Secret Manager (OpenAI key, tokens, database connection string) and calls the target app's admin API with a token. A Compute Engine VM runs the target app with Docker Compose: the store services (storefront, orders, inventory in one image), the load generator, Postgres and Redis. The VM sends telemetry to Cloud Run every second." /></a>
         </figure>
-        <div class="todo">Explain the deployment diagram.</div>
+        <div>
+          The browser loads the React app from Firebase Hosting and talks to the 
+          control plane on Cloud Run over REST & SSE. Cloud Run then reads & writes
+           CloudSQL, pulls secrets from Secret Manager, makes OpenAI calls, and changes 
+           the target app only thorugh its admin API. The GCE VM runs thr store 
+           continuously, where its services send telemetry back every 1s during a run. 
+           Github Actions in turn builds images into Artifact Registry and deploys 
+           on each merge to the main branch.
+        </div>
 
         <h3>Sequence Diagram</h3>
         <figure>
-          <div class="shot">assets/img/sequence.png</div>
-          <figcaption>Figure 3: UML sequence diagram tracing MMF … from the user interface to the data store.</figcaption>
+          <a href="assets/img/sequence.png"><img src="assets/img/sequence.png" width="1344" height="914" alt="UML sequence diagram for starting a drill, with lifelines Launcher (browser), API (FastAPI routes), Runner (control plane), Approval Gate (control plane), Cloud SQL (Postgres) and Target App (VM services). 1: the Launcher sends POST /runs to the API. 2: the API starts the run in the Runner. 3: the Runner inserts the run and takes the run lock in Cloud SQL. 4: the API returns the run ID and the console opens. 5: the Runner asks the Approval Gate to inject the fault. 6: the Gate sends POST /admin/injections to the Target App. 7: the Gate logs the Command in Cloud SQL. 8: the Runner starts shopper traffic on the Target App. 9: the Target App posts logs and metrics to /ingest every second. 10: the API stores the telemetry in Cloud SQL. 11: the API streams SSE events to the browser." /></a>
         </figure>
-        <div class="todo">At least one UML sequence diagram tracing one MMF from the user interface to the data store. Walk through it.</div>
+        <div>
+          This diagram showcases MMF 1, which includes starting a drill. The launcher's Start buttton 
+          calls POST /runs. The Runner records the run and takes the run lock in CloudSQL 
+          before anything breaks, so a crash still leaves a run the Referee component can 
+          clea up. The browser switches to the live console with the run id as 
+          the fault is injected into the target app as a system commands through the Approval 
+          Gate, which logs this action. The simulated shopper traffic starts and the target's 
+          telemetry flows back through /ingest into CloudSQL and out to the console over SSE.
+        </div>
 
         <h3>Key Design Decisions</h3>
-        <div class="todo">Your key design decisions, the alternatives you considered, and their impact.</div>
         <div class="table-wrap">
           <table>
-            <caption>Table 4: Key design decisions, alternatives considered and impact.</caption>
             <thead>
-              <tr><th scope="col">Decision</th><th scope="col">Alternatives Considered</th><th scope="col">Impact</th></tr>
+              <tr><th scope="col">Decision</th><th scope="col">Outcome</th><th scope="col">Alternatives Considered</th><th scope="col">Impact</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>Service Layout</td><td>Modular Monolith Control Plane with a seperate target app</td><td>Microservice architecture for the entire project</td><td>A monolith architecture means a sinlge deploy, an in-process event, and easier debugging. The boundaries between components are as hard as the discipline implemented between them.</td></tr>
+              <tr><td>Database</td><td>Postgres w/ JSONB</td><td>Firestore</td><td>JSONB keeps specs & telemetry flexible and makes joins/aggregations easy to query. However, CloudSQL charges for every hour it runs, but the instnace can be turned off when idle.</td></tr>
+              <tr><td>Chaos Engineering</td><td>A Red Director agent limited by fault & deploy menus, plus a rule-based validator</td><td>Fully scripted scenarios</td><td>Adds veriety, as well as a real-world phenoma called Red Herrings (decoys). The answer key stays bounded. Any dull or genreal scenarios are covered by the default curated library.</td></tr>
+              <tr><td>Fault Realism</td><td>App-level switches in each service</td><td>Real Infrastructure Faults</td><td>Safe, easily reversible, and easy to grade against a ground truth. It also frames Redline as a controlled testbed that balances realism & complexity.</td></tr>
+              <tr><td>Saftey Boundary</td><td>Commands must go through the Approval Gate</td><td>Agents directly calling the target app</td><td>A single component that acts as the only route of data transfer makes it easier to log. Any holds wait on approval from the user and are undo-ed if necessary. It enforces a read-only schema with the agents.</td></tr>
             </tbody>
           </table>
         </div>

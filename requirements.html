@@ -51,73 +51,145 @@
 
         <h3>Functional Requirements</h3>
         <div class="table-wrap">
-          <table>
-            <caption>Table 2: Functional requirements.</caption>
+          <table class="req-table">
             <thead>
-              <tr><th scope="col">ID</th><th scope="col">Requirement</th><th scope="col">Priority</th><th scope="col">Status</th></tr>
+              <tr><th scope="col">ID</th><th scope="col">Requirement</th><th scope="col">MoSCoW</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>FR-01</td><td>Implement five fault types (F1–F5) as admin-API switches, each with inject, revert, and health probe.</td><td>Must</td></tr>
+              <tr><td>FR-19</td><td>Implement four decoy types (D1–D4) as admin-API switches that change signals but never real service health.</td><td>Must</td></tr>
+              <tr><td>FR-17</td><td>Red Director generates a scenario spec through OpenAI structured outputs, choosing only from the fault and decoy menus.</td><td>Must</td></tr>
+              <tr><td>FR-18</td><td>A deterministic spec validator enforces: one fault, 0–2 decoys, menu-only items, decoys never alter health, the answer-key fix is an existing Command. Invalid specs are rejected.</td><td>Must</td></tr>
+              <tr><td>FR-02</td><td>Load the spec's answer key into the Referee, then inject the fault and decoys as system Commands through the Approval Gate.</td><td>Must</td></tr>
+              <tr><td>FR-03</td><td>Generate steady synthetic load on the target during every run.</td><td>Must</td></tr>
+              <tr><td>FR-04</td><td>Target services emit logs and metrics tagged with the run id to the ingest endpoint.</td><td>Must</td></tr>
+              <tr><td>FR-05</td><td>Raise alerts when error rate, latency, or memory cross configured thresholds.</td><td>Must</td></tr>
+              <tr><td>FR-06</td><td>Expose one Responder interface with three implementations: multi-agent, single agent, runbook.</td><td>Must</td></tr>
+              <tr><td>FR-07</td><td>Multi-agent blue team: the First Responder triages and delegates to the Investigator and Remediator through structured handoffs.</td><td>Must</td></tr>
+              <tr><td>FR-08</td><td>Agents may call only whitelisted read-only tools; every call is logged as an agent step.</td><td>Must</td></tr>
+              <tr><td>FR-09</td><td>Bound every run by 5 minutes, a token cap, and a tool-call budget sized to the responder: 10 for the single agent and runbook, and 26 for the multi-agent team (First Responder 2, then up to 3 cycles of Investigator 5 + Remediator 3). Breaching any bound stops the responder and scores the run unresolved</td><td>Must</td></tr>
+              <tr><td>FR-10</td><td>Model fault and decoy injections, reverts, and remediations as Commands with a risk level and undo. All Commands execute only through the Approval Gate. Agent Commands carry reasoning and cited event ids.</td><td>Must</td></tr>
+              <tr><td>FR-30</td><td>Show high-risk agent Commands to the trainee as an evidence card; accept approve or deny with reason; auto-deny after 20 s <strong>(updated)</strong>; return the decision to the agents.</td><td>Must</td></tr>
+              <tr><td>FR-26</td><td>Support two run modes recorded on the run: training (manual approval) and benchmark (auto-approve).</td><td>Must</td></tr>
+              <tr><td>FR-11</td><td>The Referee scores every run and reverts all faults and decoys through the Approval Gate, including after a timeout, crash, or restart.</td><td>Must</td></tr>
+              <tr><td>FR-28</td><td>The Referee grades each trainee decision against the answer key and computes a trainee score.</td><td>Must</td></tr>
+              <tr><td>FR-12</td><td>The Scribe writes the postmortem with event-id citations and a decoy section; a verifier rejects uncited claims and regenerates once.</td><td>Must</td></tr>
+              <tr><td>FR-13</td><td>Stream run events to the console over SSE. Decoy events are unlabeled, and no answer-key data is sent before run end.</td><td>Must</td></tr>
+              <tr><td>FR-14</td><td>Benchmark mode: run saved specs × responders × repeats under auto-approve, aggregate per responder, and export CSV, through the API and the benchmark screen.</td><td>Must</td></tr>
+              <tr><td>FR-21</td><td>Stop a run on demand; the Referee reverts its switches within 10 s.</td><td>Must</td></tr>
+              <tr><td>FR-22</td><td>Reset the environment: revert every active switch and clear the run lock.</td><td>Must</td></tr>
+              <tr><td>FR-23</td><td>Verify recovery after every run with a health probe of every service, and record the result.</td><td>Must</td></tr>
+              <tr><td>FR-24</td><td>Derive incident status and stream it with live timers and budget usage.</td><td>Must</td></tr>
+              <tr><td>FR-25</td><td>Store every run's results, debrief, and postmortem, and list them with filters by scenario, responder, and mode.</td><td>Must</td></tr>
+              <tr><td>FR-29</td><td>Accept a trainee root-cause guess during the run and grade it in the debrief.</td><td>Should</td></tr>
+              <tr><td>FR-31</td><td>Scenario library: list curated and generated specs; mark a spec curated with a learning goal. No replay from history or debrief <strong>(updated)</strong>.</td><td>Should</td></tr>
+              <tr><td>FR-16</td><td>Support Google sign-in; attribute runs and decisions to the user.</td><td>Should</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>Non-Functional Requirements</h3>
         <div class="table-wrap">
-          <table>
-            <caption>Table 3: Non-functional requirements.</caption>
+          <table class="req-table">
             <thead>
-              <tr><th scope="col">ID</th><th scope="col">Requirement</th><th scope="col">Category</th><th scope="col">Status</th></tr>
+              <tr><th scope="col">ID</th><th scope="col">Category</th><th scope="col">Requirement</th><th scope="col">Measurable Target</th><th scope="col">MoSCoW</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>NFR-01</td><td>Performance</td><td>Live console latency</td><td>p95 at most 2 s from event to screen</td><td>Must</td></tr>
+              <tr><td>NFR-02</td><td>Performance</td><td>Run start time</td><td>Start click to fault injected in at most 10 s</td><td>Should</td></tr>
+              <tr><td>NFR-18</td><td>Performance</td><td>Scenario generation</td><td>Validated spec in at most 20 s, at most $0.05 per spec (proposed limit)</td><td>Should</td></tr>
+              <tr><td>NFR-03</td><td>Cost</td><td>LLM spend per agent run</td><td>Average at most $0.10 and within the responder's FR-09 budget</td><td>Must</td></tr>
+              <tr><td>NFR-04</td><td>Cost</td><td>Cloud spend</td><td>Budget alerts at 50% and 90% of credits; Cloud SQL stopped when idle</td><td>Must</td></tr>
+              <tr><td>NFR-05</td><td>Reliability</td><td>Cleanup</td><td>100% of runs end with faults and decoys reverted, checked by a health probe</td><td>Must</td></tr>
+              <tr><td>NFR-06</td><td>Reliability</td><td>Unattended benchmarks</td><td>At least 95% of runs in a 20-run benchmark finish without manual help</td><td>Should</td></tr>
+              <tr><td>NFR-07</td><td>Reproducibility</td><td>Deterministic baseline</td><td>Same spec + seed + runbook responder gives the same score 10 of 10 times; LLM runs log model</td><td>Must</td></tr>
+              <tr><td>NFR-17</td><td>Integrity</td><td>Fair scenarios</td><td>100% of runnable specs pass the validator; 0 decoys that change service health in tests</td><td>Must</td></tr>
+              <tr><td>NFR-19</td><td>Integrity</td><td>Answer-key secrecy</td><td>0 answer-key fields in any API response or SSE event before run end, verified by an automated test</td><td>Must</td></tr>
+              <tr><td>NFR-08</td><td>Security</td><td>Secrets</td><td>Zero secrets in the repo (gitleaks in CI); all keys in Secret Manager</td><td>Must</td></tr>
+              <tr><td>NFR-09</td><td>Security</td><td>Agent containment</td><td>Zero non-whitelisted tool calls; target admin API reachable only from the control plane; 100% of target changes logged as Gate-executed Commands</td><td>Must</td></tr>
+              <tr><td>NFR-10</td><td>Security</td><td>Authorization</td><td>100% of endpoints except /ingest reject requests without a valid user token with 401</td><td>Should</td></tr>
+              <tr><td>NFR-11</td><td>Scalability</td><td>Load the system handles</td><td>1 active run, 10 concurrent viewers, 50 telemetry events per second ingested</td><td>Should</td></tr>
+              <tr><td>NFR-12</td><td>Accessibility</td><td>Console usability</td><td>WCAG 2.1 AA: approval card keyboard operable, color never the only signal, 0 serious axe violations</td><td>Should</td></tr>
+              <tr><td>NFR-13</td><td>Maintainability</td><td>Code quality</td><td>At least 80% line coverage on Runner, Referee, Approval Gate, orchestrator, spec validator; ruff and mypy clean; every PR reviewed by at least 1 teammate</td><td>Must</td></tr>
+              <tr><td>NFR-14</td><td>Maintainability</td><td>Extensibility</td><td>A new fault or decoy type needs 1 new class, 1 menu entry, and 1 test file, with no changes elsewhere</td><td>Should</td></tr>
+              <tr><td>NFR-15</td><td>Verification</td><td>Agent-built code</td><td>100% merged only through a human-reviewed PR; 100% of contract tests and the smoke checkout pass; human fix-up lines after the workflow are counted and reported</td><td>Must</td></tr>
+              <tr><td>NFR-16</td><td>Cost</td><td>Agentic build workflow spend</td><td>At most 3 rounds and $1 of LLM spend per invocation (proposed limit)</td><td>Should</td></tr>
             </tbody>
           </table>
         </div>
 
         <h3>Minimum Marketable Features</h3>
-        <div class="todo">
-          Each of the 4 MMFs (and any extra MMFs) in detail: a user story, acceptance criteria, and its final status
-          (complete, partial, not done). Copy the block below for each extra MMF.
-        </div>
-
         <div class="mmf" id="mmf-1">
-          <h4>MMF 1: Name</h4>
-          <p><strong>User Story:</strong> As a …, I want … so that ….</p>
+          <h4>MMF 1 - Scenario Selection & Fault Injection</h4>
+          <p><strong>User Story: </strong> As a trainee, I want to pick a scenario from the library and start it, so that I can practice on demand.</p>
           <p><strong>Acceptance Criteria:</strong></p>
-          <ul><li>–</li></ul>
-          <p class="status-line"><strong>Final Status:</strong> Complete / Partial / Not Done</p>
+          <ul>
+            <li>The scenario library lists saved specs with title, difficulty, and at least one curated scenario per fault (F1-F5).</li>
+            <li>Answer keys are never shown outside post-run debrief.</li>
+            <li>Start opens the live console within 3 seconds.</li>
+            <li>A second user/trainee sees environment "busy" while a run is active.</li>
+          </ul>
+          <p class="status-line"><strong>Final Status:</strong> Complete</p>
         </div>
 
         <div class="mmf" id="mmf-2">
-          <h4>MMF 2: Name</h4>
-          <p><strong>User Story:</strong> As a …, I want … so that ….</p>
+          <h4>MMF 2 - AI-Powered Incident Detection & Response</h4>
+          <p><strong>User Story:</strong> As a trainee, I want AI agents to detect, investigate and propose fixes, so that I have proposals to supervise.</p>
           <p><strong>Acceptance Criteria:</strong></p>
-          <ul><li>–</li></ul>
-          <p class="status-line"><strong>Final Status:</strong> Complete / Partial / Not Done</p>
+          <ul>
+            <li>The First Responder agent names affect services.</li>
+            <li>The Investigator agent returns a root-cause hypothesis with evidence. </li>
+            <li>The Remediator agent proposes a predefined Command with reasoning and cited event ids.</li>
+            <li>Handoffs between agents are recorded.</li>
+
+          </ul>
+          <p class="status-line"><strong>Final Status:</strong> Complete</p>
         </div>
 
         <div class="mmf" id="mmf-3">
-          <h4>MMF 3: Name</h4>
-          <p><strong>User Story:</strong> As a …, I want … so that ….</p>
+          <h4>MMF 3 - Live Incident Monitoring Dashboard</h4>
+          <p><strong>User Story:</strong> As a trainee, I want live service health and alerts, so that I notice the incident as it unfolds.</p>
           <p><strong>Acceptance Criteria:</strong></p>
-          <ul><li>–</li></ul>
-          <p class="status-line"><strong>Final Status:</strong> Complete / Partial / Not Done</p>
+          <ul>
+            <li>Error rate, p95 latency, and memory per service refresh at least every 5 seconds.</li>
+            <li>An alert appears within 10 seconds of a threshold breach.</li>
+          </ul>
+          <p class="status-line"><strong>Final Status:</strong> Complete</p>
         </div>
 
         <div class="mmf" id="mmf-4">
-          <h4>MMF 4: Name</h4>
-          <p><strong>User Story:</strong> As a …, I want … so that ….</p>
+          <h4>MMF 4 - Automated Evaluation & Postmortem Reports</h4>
+          <p><strong>User Story:</strong> As a trainee, I want live service health and alerts, so that I notice the incident as it unfolds.</p>
           <p><strong>Acceptance Criteria:</strong></p>
-          <ul><li>–</li></ul>
-          <p class="status-line"><strong>Final Status:</strong> Complete / Partial / Not Done</p>
+          <ul>
+            <li>Within 10 seconds of run end, an answer key, the responder's diagnosis (wrong or right), time to detect, time to mitigate, decoys followed, wasted
+              fixes, recovery verified, LLM cost, and responder score are all displayed for review.
+            </li>
+          </ul>
+          <p class="status-line"><strong>Final Status:</strong> Complete</p>
         </div>
 
         <h3>Identifying and Prioritizing Requirements</h3>
-        <div class="todo">How you identified and prioritized requirements.</div>
+        <div>
+          We started from our MMFs in our topic docuement, whoe three incident types
+          (database connection failiure, service downtime, high latency) became faults
+          themselves. Each MMF was broken down into user stories with measurable acceptance
+          criteria, and each function requirement traces back to at least one story.
+          We used MoSCoW prioritization standard for our requirements so that we could later
+          have a reference for how to order our tasks and featuer implementation. In our case,
+          the main engine & responsders ame first, then the supervisor training layer (debrief), so 
+          a working drill existed before an polishes/extensions.
+        </div>
 
         <h3>Scope Changes</h3>
-        <div class="todo">Any scope changes during the project, and why.</div>
+        <div>
+          <ul>
+          <li>Run time limit cut down from 8 to 5 minutes, and the approval countdown from 120s to 20s. We wanted to emphaisze faster drills for the demo, as well as match the agent loop's limits.</li>
+          <li>Run replay feature removed from Run History and Debrief. We wanted to keep the app's navigation simple.</li>
+          <li>Fixed sprints replaced by Kanban board to better fit our team's schedule.</li>
+          <li>Leaderboard feature was an original feature cut considering it required some human team mode. This was out of scope for the project time given.</li>
+        </ul>
+        </div>
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">

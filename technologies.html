@@ -28,7 +28,7 @@
     <nav class="toc" aria-label="Report Sections">
       <h2>Contents</h2>
       <ol>
-        <li><a href="index.html">Introduction &amp; Background</a></li>
+        <li><a href="index.html">Introduction</a></li>
         <li><a href="technologies.html" aria-current="page">Technologies</a></li>
         <li><a href="requirements.html">Requirements &amp; MMFs</a></li>
         <li><a href="architecture.html">Architecture &amp; Design</a></li>
@@ -50,24 +50,61 @@
         <h2>2. Software Technologies and Tool Rationale</h2>
 
         <h3>Technologies, Frameworks and Services</h3>
-        <div class="todo">
-          The technologies, frameworks, libraries, databases and cloud services used, and why you chose each.
+        <div>
+          We chose a Reach + FastAPI split to build the frontend & backend in
+          parallel against one API contract. This includes working in Python for
+          both the Control Plane & Target App during implementation, with Pydantic
+          models being used for the scenario-spec format the Red Director
+          must fill. The Control Plane database is PostgresSQL to take advantage of
+          the relational data between runs (key) and events, commands, and scores. 
+          The target app runs as Docker containers on GCE VM so that faults hit real, 
+          long-running processes instead of mocks, while the rest of Redline runs on
+          Cloud Run & the web app on Firebase Hosting. Key files do not exist within the
+          repository as secrets were stored in Secret Manager and Github deployed updates
+          through Workload Identity Federation.
         </div>
 
         <h3>AI Tools</h3>
-        <div class="todo">
-          The AI tools used across the project and why you chose them, building on what you learned in Project 1.
+        <div>
+          OpenAI API powers the product. The Responses API with function calling drives
+          the responder agents, the single-agent, and the Scribe. This also includes the
+          structure outputs from the Red Director to return a spec for scenarios that fits 
+          our schema. As for implementation, Claude Code & Codex were the primary tools used
+          for tasks and agentic workflow. We learned from Project 1 that it was generally
+          better to emphasize the human-in-the-loop aspect when working with agents, 
+          especially when reviewing PRs or cross-referencing our design documenets with
+          generated implementation.
         </div>
 
         <h3>Summary</h3>
         <div class="table-wrap">
           <table>
-            <caption>Table 1: Tools and technologies, their purpose and where they're used.</caption>
             <thead>
-              <tr><th scope="col">Tool</th><th scope="col">Purpose</th><th scope="col">Where Used</th></tr>
+              <tr><th scope="col">Tool</th><th scope="col">Purpose</th><th scope="col">Used Where?</th></tr>
             </thead>
             <tbody>
-              <tr><td>–</td><td>–</td><td>–</td></tr>
+              <tr><td>Python, FastAPI, uvicorn</td><td>Web server, REST routes, SSE stream</td><td>Control Plane and Target App Services</td></tr>
+              <tr><td>Pydantic</td><td>Request, response, scenario-spec and LLM-output models</td><td>Control Plane and Target App</td></tr>
+              <tr><td>SQLAlchemy, Alembic</td><td>Database models and migrations (Alembic in the control plane only)</td><td>Control Plane and Target App</td></tr>
+              <tr><td>httpx (httpx2 in the control plane)</td><td>Admin-API, service-to-service and load-generator calls</td><td>Control Plane and Target App Services</td></tr>
+              <tr><td>Redis (redis-py)</td><td>Product Cache</td><td>Target App</td></tr>
+              <tr><td>PostgreSQL</td><td>Store data; control-plane database when run locally</td><td>Target App and the Local Stack</td></tr>
+              <tr><td>Cloud SQL for PostgreSQL</td><td>Runs, events, decisions, scores, postmortems</td><td>Control Plane Database</td></tr>
+              <tr><td>React, TypeScript, Vite, React Router</td><td>UI, build, routes for the six screens (Benchmark is a placeholder)</td><td>Web App</td></tr>
+              <tr><td>openapi-typescript, openapi-fetch, react-markdown</td><td>Typed API client, postmortem rendering</td><td>Web App</td></tr>
+              <tr><td>Firebase Hosting</td><td>Serves the built web app</td><td>Deployment</td></tr>
+              <tr><td>Firebase Auth, firebase-admin</td><td>Google sign-in, sign-in token checks</td><td>Web App &amp Control Plane</td></tr>
+              <tr><td>Docker, Docker Compose</td><td>Containers for the control plane, services, Postgres, Redis, load generator</td><td>Control Plane (Cloud Run), Target App VM, Local Stack</td></tr>
+              <tr><td>Google Compute Engine</td><td>Runs the target app continuously</td><td>Target App</td></tr>
+              <tr><td>Cloud Run</td><td>Runs the control plane container</td><td>Control Plane</td></tr>
+              <tr><td>Artifact Registry, Secret Manager, Workload Identity Federation</td><td>Images, secrets, keyless deploys</td><td>Deployment</td></tr>
+              <tr><td>GitHub Actions</td><td>CI on every PR, deploy on merge</td><td>Repository</td></tr>
+              <tr><td>uv</td><td>Python dependencies and lock files</td><td>Control Plane, Target App, &amp; CI</td></tr>
+              <tr><td>pytest, pytest-asyncio, ruff, mypy, tsc, Node test runner, gitleaks</td><td>Tests, lint, types, secret scanning</td><td>CI &amp; Testing</td></tr>
+              <tr><td>OpenAI Responses API, structured outputs</td><td>Agents, Scribe, Red Director</td><td>Control Plane</td></tr>
+              <tr><td>Fake LLM client</td><td>Runs agent tests without an API key</td><td>Control Plane Tests &amp; CI</td></tr>
+              <tr><td>Claude Code/Codex</td><td>Implementing scoped tasks from prompts</td><td>Target App &amp; Control Plane</td></tr>
+              <tr><td>Figma Make</td><td>Final UI Design</td><td>Web App</td></tr>
             </tbody>
           </table>
         </div>

@@ -266,3 +266,6 @@ main h4 { margin: 1.25rem 0 0.4rem; font-size: 1rem; }
   :root { --nav-width: 16rem; }
   .site-header .inner { max-width: 73rem; }
 }
+
+/* Requirement tables: keep IDs (FR-01, NFR-01) on one line */
+.req-table td:first-child { white-space: nowrap; }
