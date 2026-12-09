@@ -343,6 +343,13 @@
             </tbody>
           </table>
         </div>
+
+        <p>
+          The white-box suite reached 100% branch coverage and still passed when we deliberately changed the deadline
+          check so it would accept a decision at exactly 120 seconds. Adding a test for that exact moment made the
+          suite catch all seven planted bugs. For future time-based rules, we would check the behavior just before,
+          exactly at, and just after the cutoff, and verify both the final action status and whether a command was sent.
+        </p>
       </section>
 
       <nav class="pager" aria-label="Previous and Next Sections">
