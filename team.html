@@ -45,7 +45,6 @@
     </nav>
 
     <main id="main">
-
       <section id="team">
         <h2>12. Team Contributions</h2>
         <div class="table-wrap">
@@ -78,7 +77,6 @@
                 <td><a href="patterns.html">Design Patterns</a> and <a href="future.html">Future Directions</a> report sections. Control-plane README updates for <a href="https://github.com/BMC-YK/redline-sim/commit/38dc05b">event replay</a>, the <a href="https://github.com/BMC-YK/redline-sim/commit/97fc5db">LLM wrapper</a>, and the <a href="https://github.com/BMC-YK/redline-sim/commit/07f36e0">single-agent baseline</a>.</td>
               </tr>
               <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
-<<<<<<< HEAD
               <tr>
                 <th scope="row">Member D &ndash; Philip Chryssochoos</th>
                 <td>
@@ -99,12 +97,20 @@
                 </td>
                 <td><a href="testing.html">Testing Strategy and Test Cases &amp; Outcomes</a> and <a href="deployment.html">Deployment &amp; Delivery</a> report sections, including the test-suite results, coverage measurements and the CI/CD pipeline diagram (Figure 8).</td>
               </tr>
-=======
-              <tr><td>Santhosh Nalla</td><td>RL-41: multi-step agent loop and step recorder (<a href="https://github.com/BMC-YK/redline-sim/commit/3468496">3468496</a>); RL-42: First Responder (<a href="https://github.com/BMC-YK/redline-sim/commit/037e81c">037e81c</a>); RL-43: Investigator (<a href="https://github.com/BMC-YK/redline-sim/commit/91cf0f6">91cf0f6</a>); RL-44: Remediator (<a href="https://github.com/BMC-YK/redline-sim/commit/6a21855">6a21855</a>); RL-52: evidence/approval card (<a href="https://github.com/BMC-YK/redline-sim/commit/0bb02b5">0bb02b5</a>); RL-53: detection/mitigation timers and budget bars (<a href="https://github.com/BMC-YK/redline-sim/commit/d27ff11">d27ff11</a>). Follow-ups added older evidence lookup and aligned displayed budgets with execution limits.</td><td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/agent_loop.py">agent_loop.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/step_recorder.py">step_recorder.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/first_responder.py">first_responder.py</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/investigator.py">investigator.py</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/remediator.py">remediator.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/actions.py">actions.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/run_progress.py">run_progress.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/components/budgetMath.ts">budgetMath.ts</a>. Original EvidenceCard and timer/budget components were later consolidated into <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/components/console/ApprovalPanel.tsx">ApprovalPanel.tsx</a> and <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/pages/LiveConsole.tsx">LiveConsole.tsx</a> by subsequent team work.</td><td>Project 2 Report: <a href="ai-workflow.html">Section 6: AI-Assisted Implementation and Agentic Workflow</a>; <a href="challenges.html">Section 9: Challenges and Innovations</a>. Feature documentation and tests accompany the linked implementation commits.</td></tr>
+              <tr>
+                <td>Santhosh Nalla</td>
+                <td>RL-41: multi-step agent loop and step recorder (<a href="https://github.com/BMC-YK/redline-sim/commit/3468496">3468496</a>); RL-42: First Responder (<a href="https://github.com/BMC-YK/redline-sim/commit/037e81c">037e81c</a>); RL-43: Investigator (<a href="https://github.com/BMC-YK/redline-sim/commit/91cf0f6">91cf0f6</a>); RL-44: Remediator (<a href="https://github.com/BMC-YK/redline-sim/commit/6a21855">6a21855</a>); RL-52: evidence/approval card (<a href="https://github.com/BMC-YK/redline-sim/commit/0bb02b5">0bb02b5</a>); RL-53: detection/mitigation timers and budget bars (<a href="https://github.com/BMC-YK/redline-sim/commit/d27ff11">d27ff11</a>). Follow-ups added older evidence lookup and aligned displayed budgets with execution limits.</td>
+                <td><a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/agent_loop.py">agent_loop.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/llm/step_recorder.py">step_recorder.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/first_responder.py">first_responder.py</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/investigator.py">investigator.py</a>, <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/responders/multi_agent/remediator.py">remediator.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/actions.py">actions.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/control-plane/app/api/run_progress.py">run_progress.py</a>; <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/components/budgetMath.ts">budgetMath.ts</a>. Original EvidenceCard and timer/budget components were later consolidated into <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/components/console/ApprovalPanel.tsx">ApprovalPanel.tsx</a> and <a href="https://github.com/BMC-YK/redline-sim/blob/main/web/src/pages/LiveConsole.tsx">LiveConsole.tsx</a> by subsequent team work.</td>
+                <td>Project 2 Report: <a href="ai-workflow.html">Section 6: AI-Assisted Implementation and Agentic Workflow</a>; <a href="challenges.html">Section 9: Challenges and Innovations</a>. Feature documentation and tests accompany the linked implementation commits.</td>
+              </tr>
               <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
->>>>>>> 0422e3d (added sections 6, 9, and team contributions)
               <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
-              <tr><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+              <tr>
+                <th scope="row">Member E &ndash; Aditi Kulkarni</th>
+                <td><a href="https://github.com/BMC-YK/redline-sim/pull/45">Benchmark setup and results screen (RL-60)</a>, including scenario and responder selection, benchmark launch, and results display.</td>
+                <td><a href="https://github.com/BMC-YK/redline-sim/pull/15">Runbook Responder (RL-31)</a>, Live Console metrics regression coverage, and baseline Approval Gate black-box cases.</td>
+                <td><a href="testing.html">AI Tools in Testing and Comparative Analysis</a> for the final report, plus the quality-control sections of the Redline Test Plan.</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -113,7 +119,6 @@
       <nav class="pager" aria-label="Previous and Next Sections">
         <a class="prev" href="extra-credit.html"><span>Previous</span>Extra Credit</a>
       </nav>
-
     </main>
   </div>
 
